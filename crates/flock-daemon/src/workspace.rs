@@ -485,42 +485,6 @@ pub fn create_pull_request(
     }
 }
 
-/// Opens a Bot's isolated worktree directory in an external editor (Cursor, VS Code, Zed, or OS default).
-pub fn open_in_external_editor(
-    workdir: &Path,
-    preferred: Option<&str>,
-) -> crate::protocol::OpenEditorResult {
-    let candidates: Vec<&str> = match preferred.map(str::trim).filter(|s| !s.is_empty() && *s != "auto") {
-        Some(explicit) => vec![explicit],
-        None => {
-            if cfg!(target_os = "macos") {
-                vec!["cursor", "code", "zed", "open"]
-            } else {
-                vec!["cursor", "code", "zed", "xdg-open"]
-            }
-        }
-    };
-
-    let path_str = workdir.to_string_lossy().to_string();
-    for bin in candidates {
-        if let Ok(_child) = Command::new(bin).arg(workdir).spawn() {
-            return crate::protocol::OpenEditorResult {
-                launched: true,
-                editor: bin.to_string(),
-                path: path_str,
-                message: format!("Opened workspace in `{bin}`."),
-            };
-        }
-    }
-
-    crate::protocol::OpenEditorResult {
-        launched: false,
-        editor: preferred.unwrap_or("auto").to_string(),
-        path: path_str,
-        message: "No supported external editor (`cursor`, `code`, `zed`) found on PATH.".into(),
-    }
-}
-
 fn is_git_repo(path: &Path) -> bool {
     Command::new("git")
         .arg("-C")

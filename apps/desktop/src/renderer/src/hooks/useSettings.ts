@@ -1,13 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { AgentRuntime, SandboxMode } from '../types/protocol'
 
-export type PreferredEditor = 'auto' | 'cursor' | 'code' | 'zed'
-
 export interface FlockSettings {
   defaultRuntime: AgentRuntime
   defaultSandboxMode: SandboxMode
   defaultRepoPath: string
-  preferredEditor: PreferredEditor
   enableCdpByDefault: boolean
   customCommand: string
 }
@@ -19,7 +16,6 @@ export const DEFAULT_SETTINGS: FlockSettings = {
   defaultRuntime: 'claude_code',
   defaultSandboxMode: 'strict',
   defaultRepoPath: '',
-  preferredEditor: 'auto',
   enableCdpByDefault: true,
   customCommand: ''
 }
@@ -40,7 +36,6 @@ function loadSettings(): FlockSettings {
       defaultSandboxMode:
         parsed.defaultSandboxMode === 'standard' ? 'standard' : 'strict',
       defaultRepoPath: parsed.defaultRepoPath ?? fallbackRepo,
-      preferredEditor: parsed.preferredEditor ?? DEFAULT_SETTINGS.preferredEditor,
       enableCdpByDefault:
         typeof parsed.enableCdpByDefault === 'boolean'
           ? parsed.enableCdpByDefault

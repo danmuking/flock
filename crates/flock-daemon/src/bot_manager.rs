@@ -18,7 +18,7 @@ use crate::hooks::{load_flock_config, run_setup_hooks, run_verify_hooks};
 use crate::protocol::{
     AgentRuntime, BotDiffSummary, BotOverlayHighlight, BotState, BotStatus, BotTimelineStep,
     BrowserAction, CreateBotRequest, CreatePrRequest, DiffCommentRequest, HookRunResult,
-    MergeResult, NormalizedRect, OpenEditorResult, PrResult, SandboxMode, ServerEvent,
+    MergeResult, NormalizedRect, PrResult, SandboxMode, ServerEvent,
     VisualAnnotation, VisualTraceFrame,
 };
 use crate::sandbox::build_sandboxed_command;
@@ -26,7 +26,7 @@ use crate::storage::Storage;
 use crate::vision::format_annotation_prompt;
 use crate::workspace::{
     cleanup_workspace, create_pull_request, get_diff_summary, merge_worktree_to_main,
-    open_in_external_editor, provision_workspace,
+    provision_workspace,
 };
 
 struct PtyHandle {
@@ -1223,17 +1223,6 @@ impl BotManager {
         .await;
 
         Ok(result)
-    }
-
-    /// Launches an external editor (Cursor, VS Code, Zed, or OS default) on the Bot's worktree.
-    pub async fn open_in_editor(
-        &self,
-        bot_id: &str,
-        editor: Option<String>,
-    ) -> Result<OpenEditorResult, String> {
-        let workdir = self.get_workdir(bot_id).await?;
-        let res = open_in_external_editor(&workdir, editor.as_deref());
-        Ok(res)
     }
 
     /// Runs `.flock.json` verify hooks in the Bot's worktree and optionally feeds failures back

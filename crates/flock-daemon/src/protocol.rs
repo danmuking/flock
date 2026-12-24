@@ -222,19 +222,6 @@ pub struct CreatePrRequest {
     pub draft: bool,
 }
 
-#[derive(Debug, Clone, Default, Deserialize)]
-pub struct OpenEditorRequest {
-    pub editor: Option<String>,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct OpenEditorResult {
-    pub launched: bool,
-    pub editor: String,
-    pub path: String,
-    pub message: String,
-}
-
 /// Result of running `.flock.json` setup or verify lifecycle hooks.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HookRunResult {

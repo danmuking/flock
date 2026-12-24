@@ -458,19 +458,6 @@ export function useDaemon() {
     [apiFetch]
   )
 
-  const openInEditor = useCallback(
-    async (botId: string, editor?: string) => {
-      const res = await apiFetch(`/api/bots/${botId}/open-editor`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ editor: editor ?? 'auto' })
-      })
-      if (!res.ok) throw new Error('Failed to open external editor')
-      return (await res.json()) as import('../types/protocol').OpenEditorResult
-    },
-    [apiFetch]
-  )
-
   const verifyBot = useCallback(
     async (botId: string, autoFix = true) => {
       const res = await apiFetch(`/api/bots/${botId}/verify`, {
@@ -627,7 +614,6 @@ export function useDaemon() {
     fetchDiff,
     mergeBot,
     createPr,
-    openInEditor,
     verifyBot,
     fetchFileTree,
     readFile,

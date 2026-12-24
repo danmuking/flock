@@ -40,7 +40,7 @@ use crate::bot_manager::BotManager;
 use crate::mcp::{handle_mcp_request, McpRequest};
 use crate::protocol::{
     BrowserAction, ClientCommand, CreateBotRequest, CreatePrRequest, CreateRoutineRequest,
-    DiffCommentRequest, OpenEditorRequest, ServerEvent, VerifyBotRequest,
+    DiffCommentRequest, ServerEvent, VerifyBotRequest,
 };
 use crate::scheduler::RoutineScheduler;
 use crate::storage::Storage;
@@ -388,7 +388,6 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/bots/{id}/diff/comment", post(diff_comment_handler))
         .route("/api/bots/{id}/merge", post(merge_bot_handler))
         .route("/api/bots/{id}/pr", post(create_pr_handler))
-        .route("/api/bots/{id}/open-editor", post(open_editor_handler))
         .route("/api/bots/{id}/verify", post(verify_bot_handler))
         .route("/api/bots/{id}/trace", get(visual_trace_handler))
         .route(
@@ -781,22 +780,6 @@ async fn create_pr_handler(
 ) -> impl IntoResponse {
     let req = body.map(|b| b.0).unwrap_or_default();
     match manager.create_pr(&bot_id, req).await {
-        Ok(res) => (StatusCode::OK, Json(res)).into_response(),
-        Err(err) => (
-            StatusCode::NOT_FOUND,
-            Json(serde_json::json!({ "error": err })),
-        )
-            .into_response(),
-    }
-}
-
-async fn open_editor_handler(
-    State(manager): State<BotManager>,
-    Path(bot_id): Path<String>,
-    body: Option<Json<OpenEditorRequest>>,
-) -> impl IntoResponse {
-    let editor = body.and_then(|b| b.0.editor);
-    match manager.open_in_editor(&bot_id, editor).await {
         Ok(res) => (StatusCode::OK, Json(res)).into_response(),
         Err(err) => (
             StatusCode::NOT_FOUND,

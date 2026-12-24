@@ -5,7 +5,6 @@ import {
   Bot,
   Check,
   Clock,
-  ExternalLink,
   GitPullRequest,
   Minimize2,
   Moon,
@@ -34,7 +33,6 @@ interface CommandPaletteProps {
   onToggleTheme: () => void
   onEnterHud: () => void
   onRespondApproval: (botId: string, approve: boolean) => void
-  onOpenInEditor: (botId: string) => void
   onVerifyBot: (botId: string) => void
   onCreatePr: (botId: string) => void
   onStopBot: (botId: string) => void
@@ -63,7 +61,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onToggleTheme,
   onEnterHud,
   onRespondApproval,
-  onOpenInEditor,
   onVerifyBot,
   onCreatePr,
   onStopBot
@@ -108,14 +105,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     // Focused Bot quick actions
     if (focusedBot) {
       list.push(
-        {
-          id: 'focused-open-ide',
-          group: `Current Bot (${focusedBot.name})`,
-          label: 'Open Workspace in External IDE (Cursor / VS Code / Zed)',
-          hint: 'IDE',
-          icon: <ExternalLink className="h-3.5 w-3.5 opacity-70" />,
-          run: () => onOpenInEditor(focusedBot.id)
-        },
         {
           id: 'focused-verify',
           group: `Current Bot (${focusedBot.name})`,
@@ -230,7 +219,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onToggleTheme,
     onEnterHud,
     onRespondApproval,
-    onOpenInEditor,
     onVerifyBot,
     onCreatePr,
     onStopBot

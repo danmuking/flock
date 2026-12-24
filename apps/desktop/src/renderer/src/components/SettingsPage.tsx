@@ -20,7 +20,7 @@ import {
   X
 } from 'lucide-react'
 import type { AgentRuntime } from '../types/protocol'
-import type { FlockSettings, PreferredEditor } from '../hooks/useSettings'
+import type { FlockSettings } from '../hooks/useSettings'
 
 interface DaemonSettingsInfo {
   max_concurrency: number
@@ -61,13 +61,6 @@ const RUNTIMES: { id: AgentRuntime; label: string; desc: string }[] = [
   { id: 'open_code', label: 'OpenCode', desc: 'OpenCode CLI (opencode)' },
   { id: 'aider', label: 'Aider', desc: 'Aider CLI (aider)' },
   { id: 'shell', label: 'Shell', desc: 'Interactive local shell ($SHELL)' }
-]
-
-const EDITORS: { id: PreferredEditor; label: string }[] = [
-  { id: 'auto', label: 'Auto-detect (Cursor / VS Code / Zed)' },
-  { id: 'cursor', label: 'Cursor' },
-  { id: 'code', label: 'VS Code' },
-  { id: 'zed', label: 'Zed' }
 ]
 
 const SHORTCUTS: { keys: string; action: string }[] = [
@@ -313,11 +306,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 <section className="flex flex-col gap-3 border-t border-slate-200/80 pt-5 dark:border-white/8">
                   <div>
                     <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      Workspace &amp; External Editor
+                      Workspace
                     </h2>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Default repository path for new Bots and preferred external
-                      IDE when clicking Open in IDE.
+                      Default Git repository path used when dispatching new
+                      Bots.
                     </p>
                   </div>
 
@@ -335,27 +328,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                         placeholder="/path/to/your/git/repo (defaults to daemon cwd)"
                         className="rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-white/10 dark:bg-slate-950 dark:text-slate-100"
                       />
-                    </label>
-
-                    <label className="flex flex-col gap-1.5">
-                      <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
-                        Preferred External Editor
-                      </span>
-                      <select
-                        value={settings.preferredEditor}
-                        onChange={(e) =>
-                          onUpdateSettings({
-                            preferredEditor: e.target.value as PreferredEditor
-                          })
-                        }
-                        className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-800 focus:border-blue-500 focus:outline-none dark:border-white/10 dark:bg-slate-950 dark:text-slate-200"
-                      >
-                        {EDITORS.map((ed) => (
-                          <option key={ed.id} value={ed.id}>
-                            {ed.label}
-                          </option>
-                        ))}
-                      </select>
                     </label>
                   </div>
                 </section>

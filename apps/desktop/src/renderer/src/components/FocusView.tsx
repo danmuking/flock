@@ -34,7 +34,6 @@ import type {
   HookRunResult,
   MergeResult,
   NormalizedRect,
-  OpenEditorResult,
   PrResult,
   VisualTraceFrame
 } from '../types/protocol'
@@ -64,7 +63,6 @@ interface FocusViewProps {
   onFetchVisualTrace: () => Promise<VisualTraceFrame[]>
   onMerge: () => Promise<MergeResult>
   onCreatePr: () => Promise<PrResult>
-  onOpenInEditor: (editor?: string) => Promise<OpenEditorResult>
   onVerifyBot: () => Promise<HookRunResult>
   onFetchFileTree: () => Promise<FileTreeNode[]>
   onReadFile: (path: string) => Promise<FileContentResponse>
@@ -92,7 +90,6 @@ export const FocusView: React.FC<FocusViewProps> = ({
   onFetchVisualTrace,
   onMerge,
   onCreatePr,
-  onOpenInEditor,
   onVerifyBot,
   onFetchFileTree,
   onReadFile,
@@ -250,15 +247,6 @@ export const FocusView: React.FC<FocusViewProps> = ({
     }
   }
 
-  const handleOpenEditor = async () => {
-    try {
-      const res = await onOpenInEditor('auto')
-      flashToast(res.message)
-    } catch {
-      flashToast('Failed to open external editor')
-    }
-  }
-
   const handleVerify = async () => {
     setVerifyBusy(true)
     try {
@@ -385,16 +373,6 @@ export const FocusView: React.FC<FocusViewProps> = ({
               </button>
             </div>
           )}
-
-          <button
-            type="button"
-            onClick={() => void handleOpenEditor()}
-            className="flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-zinc-200 bg-white px-2 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:border-white/10 dark:bg-transparent dark:text-zinc-300 dark:hover:bg-white/5"
-            title="Open Bot worktree in Cursor / VS Code / Zed"
-          >
-            <ExternalLink className="h-3.5 w-3.5" />
-            IDE
-          </button>
 
           <button
             type="button"

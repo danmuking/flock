@@ -40,7 +40,6 @@ import type {
   HookRunResult,
   MergeResult,
   NormalizedRect,
-  OpenEditorResult,
   PrResult,
   SkillConfig,
   VisualTraceFrame
@@ -92,7 +91,6 @@ interface BotStageProps {
   onFetchVisualTrace: () => Promise<VisualTraceFrame[]>
   onMerge: () => Promise<MergeResult>
   onCreatePr: () => Promise<PrResult>
-  onOpenInEditor: (editor?: string) => Promise<OpenEditorResult>
   onVerifyBot: () => Promise<HookRunResult>
   onFetchFileTree: () => Promise<FileTreeNode[]>
   onReadFile: (path: string) => Promise<FileContentResponse>
@@ -132,7 +130,6 @@ export const BotStage: React.FC<BotStageProps> = ({
   onFetchVisualTrace,
   onMerge,
   onCreatePr,
-  onOpenInEditor,
   onVerifyBot,
   onFetchFileTree,
   onReadFile,
@@ -382,15 +379,6 @@ export const BotStage: React.FC<BotStageProps> = ({
     }
   }
 
-  const handleOpenEditor = async () => {
-    try {
-      const res = await onOpenInEditor('auto')
-      flashToast(res.message)
-    } catch {
-      flashToast('Failed to open external editor')
-    }
-  }
-
   const handleVerify = async () => {
     setVerifyBusy(true)
     try {
@@ -475,16 +463,6 @@ export const BotStage: React.FC<BotStageProps> = ({
 
         {/* Right Actions + Collapsible Right Inspector Switcher */}
         <div className="titlebar-no-drag flex shrink-0 items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => void handleOpenEditor()}
-            className="flex h-7 items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2 text-xs font-medium text-slate-700 transition-colors hover:border-blue-300 hover:text-blue-700 dark:border-white/10 dark:bg-transparent dark:text-slate-300 dark:hover:bg-white/5"
-            title="Open Bot worktree in Cursor / VS Code / Zed"
-          >
-            <ExternalLink className="h-3.5 w-3.5 text-slate-500" />
-            IDE
-          </button>
-
           <button
             type="button"
             disabled={verifyBusy}

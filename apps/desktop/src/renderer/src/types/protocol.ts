@@ -83,13 +83,6 @@ export interface PrResult {
   message: string
 }
 
-export interface OpenEditorResult {
-  launched: boolean
-  editor: string
-  path: string
-  message: string
-}
-
 export interface HookRunResult {
   ran: boolean
   passed: boolean

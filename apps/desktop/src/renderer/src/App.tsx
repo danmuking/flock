@@ -40,7 +40,6 @@ export const App: React.FC = () => {
     fetchDiff,
     mergeBot,
     createPr,
-    openInEditor,
     verifyBot,
     fetchFileTree,
     readFile,
@@ -283,15 +282,6 @@ export const App: React.FC = () => {
             onFetchVisualTrace={() => fetchVisualTrace(selectedBot.id)}
             onMerge={() => mergeBot(selectedBot.id)}
             onCreatePr={() => createPr(selectedBot.id)}
-            onOpenInEditor={(editor) =>
-              openInEditor(
-                selectedBot.id,
-                editor ??
-                  (settings.preferredEditor === 'auto'
-                    ? undefined
-                    : settings.preferredEditor)
-              )
-            }
             onVerifyBot={() => verifyBot(selectedBot.id, true)}
             onFetchFileTree={() => fetchFileTree(selectedBot.id)}
             onReadFile={(path) => readFile(selectedBot.id, path)}
@@ -369,14 +359,6 @@ export const App: React.FC = () => {
         }
         onEnterHud={() => void toggleHud(true)}
         onRespondApproval={(id, approve) => respondApproval(id, approve)}
-        onOpenInEditor={(id) =>
-          void openInEditor(
-            id,
-            settings.preferredEditor === 'auto'
-              ? undefined
-              : settings.preferredEditor
-          )
-        }
         onVerifyBot={(id) => void verifyBot(id, true)}
         onCreatePr={(id) => void createPr(id)}
         onStopBot={(id) => stopBot(id)}

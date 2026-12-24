@@ -6,7 +6,6 @@ import {
   Clock,
   ExternalLink,
   GitPullRequest,
-  LayoutGrid,
   Minimize2,
   Moon,
   Plus,
@@ -135,14 +134,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           hint: 'Ctrl+C',
           icon: <Square className="h-3.5 w-3.5 text-rose-500" />,
           run: () => onStopBot(focusedBot.id)
-        },
-        {
-          id: 'go-wall',
-          group: 'Navigation',
-          label: 'Back to All Bots Wall',
-          hint: 'Wall',
-          icon: <LayoutGrid className="h-3.5 w-3.5 text-zinc-500" />,
-          run: onGoToWall
         }
       )
     }

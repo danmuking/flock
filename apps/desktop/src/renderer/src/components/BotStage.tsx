@@ -1,0 +1,1060 @@
+import React, { useEffect, useRef, useState } from 'react'
+import {
+  AlertTriangle,
+  ArrowUp,
+  Bot,
+  Check,
+  Code2,
+  Crosshair,
+  ExternalLink,
+  Eye,
+  Film,
+  GitBranch,
+  GitMerge,
+  GitPullRequest,
+  Globe,
+  MessageSquare,
+  Mic,
+  MicOff,
+  MousePointerClick,
+  PanelRightClose,
+  Pause,
+  Play,
+  RefreshCw,
+  ShieldCheck,
+  Sparkles,
+  Square,
+  Terminal,
+  User,
+  X
+} from 'lucide-react'
+import type {
+  BotDiffSummary,
+  BotState,
+  BotStatus,
+  BrowserAction,
+  DiffCommentRequest,
+  FileContentResponse,
+  FileTreeNode,
+  HookRunResult,
+  MergeResult,
+  NormalizedRect,
+  OpenEditorResult,
+  PrResult,
+  VisualTraceFrame
+} from '../types/protocol'
+import { useVoiceInput } from '../hooks/useVoiceInput'
+import { AnnotationCanvas } from './AnnotationCanvas'
+import { CodeWorkspace } from './CodeWorkspace'
+import { DiffViewer } from './DiffViewer'
+import { TerminalPane } from './TerminalPane'
+
+interface BotStageProps {
+  bot: BotState
+  theme: 'light' | 'dark'
+  terminalLog: string
+  viewportFrame?: string
+  onSendMessage: (text: string) => void
+  onSendTerminalInput: (data: string) => void
+  onResizeTerminal: (cols: number, rows: number) => void
+  onRespondApproval: (approve: boolean) => void
+  onSendAnnotation: (rect: NormalizedRect, note: string, url?: string) => void
+  onSendDiffComment: (req: DiffCommentRequest) => Promise<void>
+  onClearHighlights: () => void
+  onSetPreviewUrl: (url: string) => void
+  onBrowserInteract: (action: BrowserAction) => void
+  onStop: () => void
+  onFetchDiff: () => Promise<BotDiffSummary>
+  onFetchVisualTrace: () => Promise<VisualTraceFrame[]>
+  onMerge: () => Promise<MergeResult>
+  onCreatePr: () => Promise<PrResult>
+  onOpenInEditor: (editor?: string) => Promise<OpenEditorResult>
+  onVerifyBot: () => Promise<HookRunResult>
+  onFetchFileTree: () => Promise<FileTreeNode[]>
+  onReadFile: (path: string) => Promise<FileContentResponse>
+  onWriteFile: (path: string, content: string) => Promise<void>
+  onDeleteFile: (path: string) => Promise<void>
+}
+
+const STATUS_BADGE: Record<BotStatus, { label: string; dot: string }> = {
+  queued: { label: 'Queued', dot: 'bg-violet-500 animate-pulse' },
+  idle: { label: 'Idle', dot: 'bg-zinc-400' },
+  thinking: { label: 'Thinking', dot: 'bg-emerald-500 animate-pulse' },
+  coding: { label: 'Coding', dot: 'bg-emerald-500 animate-pulse' },
+  inspecting_ui: { label: 'Inspecting UI', dot: 'bg-indigo-500 animate-pulse' },
+  needs_input: { label: 'Needs Input', dot: 'bg-amber-500 animate-ping' },
+  done: { label: 'Ready', dot: 'bg-sky-500' },
+  error: { label: 'Error', dot: 'bg-rose-500' }
+}
+
+export const BotStage: React.FC<BotStageProps> = ({
+  bot,
+  theme,
+  terminalLog,
+  viewportFrame,
+  onSendMessage,
+  onSendTerminalInput,
+  onResizeTerminal,
+  onRespondApproval,
+  onSendAnnotation,
+  onSendDiffComment,
+  onClearHighlights,
+  onSetPreviewUrl,
+  onBrowserInteract,
+  onStop,
+  onFetchDiff,
+  onFetchVisualTrace,
+  onMerge,
+  onCreatePr,
+  onOpenInEditor,
+  onVerifyBot,
+  onFetchFileTree,
+  onReadFile,
+  onWriteFile,
+  onDeleteFile
+}) => {
+  const viewportRef = useRef<HTMLDivElement | null>(null)
+  const chatEndRef = useRef<HTMLDivElement | null>(null)
+  const chatInputRef = useRef<HTMLTextAreaElement | null>(null)
+
+  const hasLiveUrl =
+    bot.preview_url &&
+    bot.preview_url !== 'about:blank' &&
+    /^https?:\/\//i.test(bot.preview_url)
+
+  const [centerTab, setCenterTab] = useState<'chat' | 'terminal'>('chat')
+  const [rightPane, setRightPane] = useState<'hidden' | 'preview' | 'code'>(
+    hasLiveUrl ? 'preview' : 'hidden'
+  )
+  const [interactMode, setInteractMode] = useState<'interact' | 'annotate'>(
+    'annotate'
+  )
+  const [urlInput, setUrlInput] = useState(
+    bot.preview_url === 'about:blank'
+      ? 'http://localhost:5173'
+      : bot.preview_url
+  )
+  const [reloadKey, setReloadKey] = useState(0)
+  const [chatInput, setChatInput] = useState('')
+  const voice = useVoiceInput((transcript) => setChatInput(transcript))
+
+  // Review & Merge Drawer state
+  const [reviewOpen, setReviewOpen] = useState(false)
+  const [diffSummary, setDiffSummary] = useState<BotDiffSummary | null>(null)
+  const [traceFrames, setTraceFrames] = useState<VisualTraceFrame[]>([])
+  const [traceIdx, setTraceIdx] = useState(0)
+  const [tracePlaying, setTracePlaying] = useState(false)
+  const [diffLoading, setDiffLoading] = useState(false)
+  const [mergeBusy, setMergeBusy] = useState(false)
+  const [mergeResult, setMergeResult] = useState<MergeResult | null>(null)
+  const [prBusy, setPrBusy] = useState(false)
+  const [prResult, setPrResult] = useState<PrResult | null>(null)
+  const [verifyBusy, setVerifyBusy] = useState(false)
+  const [verifyResult, setVerifyResult] = useState<HookRunResult | null>(null)
+  const [actionToast, setActionToast] = useState<string | null>(null)
+
+  const flashToast = (msg: string) => {
+    setActionToast(msg)
+    window.setTimeout(() => {
+      setActionToast((cur) => (cur === msg ? null : cur))
+    }, 3500)
+  }
+
+  // Keep URL input synced when switching Bots
+  useEffect(() => {
+    setUrlInput(
+      bot.preview_url === 'about:blank'
+        ? 'http://localhost:5173'
+        : bot.preview_url
+    )
+    setReviewOpen(false)
+    setMergeResult(null)
+    setPrResult(null)
+    setVerifyResult(null)
+  }, [bot.id, bot.preview_url])
+
+  // Auto-scroll AI chat stream when new steps arrive
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [bot.steps.length, bot.id])
+
+  useEffect(() => {
+    if (!tracePlaying || traceFrames.length <= 1) return
+    const timer = window.setInterval(() => {
+      setTraceIdx((prev) => (prev + 1) % traceFrames.length)
+    }, 650)
+    return () => window.clearInterval(timer)
+  }, [tracePlaying, traceFrames.length])
+
+  const submitChat = () => {
+    if (!chatInput.trim()) return
+    onSendMessage(chatInput.trim())
+    setChatInput('')
+  }
+
+  const handleUrlSubmit = (e: React.FormEvent) => {
+    e.preventDefault()
+    const trimmed = urlInput.trim()
+    if (!trimmed) return
+    const normalized = /^https?:\/\//i.test(trimmed)
+      ? trimmed
+      : `http://${trimmed}`
+    setUrlInput(normalized)
+    onSetPreviewUrl(normalized)
+  }
+
+  const handleCdpClick = (e: React.MouseEvent<HTMLImageElement>) => {
+    if (interactMode !== 'interact' || !viewportRef.current) return
+    viewportRef.current.focus()
+    const rect = viewportRef.current.getBoundingClientRect()
+    const x = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width))
+    const y = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height))
+    onBrowserInteract({ action: 'click', x, y })
+  }
+
+  const handleCdpWheel = (e: React.WheelEvent<HTMLImageElement>) => {
+    if (interactMode !== 'interact') return
+    onBrowserInteract({
+      action: 'scroll',
+      delta_x: e.deltaX,
+      delta_y: e.deltaY
+    })
+  }
+
+  const handleCdpKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (interactMode !== 'interact' || !viewportFrame) return
+    if (e.metaKey || e.ctrlKey) return
+    const specialKeys = new Set([
+      'Enter',
+      'Backspace',
+      'Tab',
+      'Escape',
+      'ArrowUp',
+      'ArrowDown',
+      'ArrowLeft',
+      'ArrowRight'
+    ])
+    if (specialKeys.has(e.key)) {
+      e.preventDefault()
+      onBrowserInteract({ action: 'key_press', key: e.key })
+    } else if (e.key.length === 1) {
+      e.preventDefault()
+      onBrowserInteract({ action: 'type', text: e.key })
+    }
+  }
+
+  const openReviewDrawer = async () => {
+    setReviewOpen(true)
+    setMergeResult(null)
+    setPrResult(null)
+    setVerifyResult(null)
+    setTracePlaying(false)
+    setTraceIdx(0)
+    setDiffLoading(true)
+    try {
+      const [diff, frames] = await Promise.all([
+        onFetchDiff(),
+        onFetchVisualTrace()
+      ])
+      setDiffSummary(diff)
+      setTraceFrames(frames)
+      if (frames.length > 0) {
+        setTraceIdx(frames.length - 1)
+      }
+    } catch {
+      setDiffSummary(null)
+      setTraceFrames([])
+    } finally {
+      setDiffLoading(false)
+    }
+  }
+
+  const handleMerge = async () => {
+    setMergeBusy(true)
+    try {
+      const res = await onMerge()
+      setMergeResult(res)
+    } finally {
+      setMergeBusy(false)
+    }
+  }
+
+  const handleCreatePr = async () => {
+    setPrBusy(true)
+    try {
+      const res = await onCreatePr()
+      setPrResult(res)
+    } finally {
+      setPrBusy(false)
+    }
+  }
+
+  const handleOpenEditor = async () => {
+    try {
+      const res = await onOpenInEditor('auto')
+      flashToast(res.message)
+    } catch {
+      flashToast('Failed to open external editor')
+    }
+  }
+
+  const handleVerify = async () => {
+    setVerifyBusy(true)
+    try {
+      const res = await onVerifyBot()
+      setVerifyResult(res)
+      if (!res.ran) {
+        flashToast(res.output || 'No .flock.json verify hooks configured')
+      } else if (res.passed) {
+        flashToast('Verify hooks passed!')
+      } else {
+        flashToast('Verify failed — errors sent to Bot to self-heal')
+      }
+    } catch {
+      flashToast('Failed to run verify hooks')
+    } finally {
+      setVerifyBusy(false)
+    }
+  }
+
+  const statusMeta = STATUS_BADGE[bot.status]
+
+  return (
+    <div className="relative flex h-full min-w-0 flex-1 flex-col bg-white dark:bg-zinc-950">
+      {actionToast && (
+        <div className="pointer-events-none absolute right-4 top-14 z-50 rounded-xl border border-zinc-200 bg-white/95 px-3 py-1.5 text-xs font-medium text-zinc-800 shadow-lg backdrop-blur-md dark:border-white/15 dark:bg-zinc-900/95 dark:text-zinc-100">
+          {actionToast}
+        </div>
+      )}
+
+      {/* Stage Top Bar */}
+      <header className="titlebar-drag flex h-12 shrink-0 items-center justify-between gap-2 border-b border-zinc-200/90 bg-white/90 px-4 backdrop-blur-md dark:border-white/10 dark:bg-zinc-950/90">
+        <div className="titlebar-no-drag flex min-w-0 items-center gap-2.5">
+          <div className="flex min-w-0 items-center gap-2">
+            <span className={`h-2 w-2 shrink-0 rounded-full ${statusMeta.dot}`} />
+            <span className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
+              {bot.name}
+            </span>
+          </div>
+
+          {bot.branch && (
+            <span className="hidden items-center gap-1 rounded-md border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[10px] text-zinc-500 xl:inline-flex dark:border-white/10 dark:bg-white/5 dark:text-zinc-400">
+              <GitBranch className="h-2.5 w-2.5" />
+              {bot.branch}
+            </span>
+          )}
+
+          {bot.rate_limited && (
+            <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+              <AlertTriangle className="h-3 w-3" />
+              Rate Limited
+            </span>
+          )}
+
+          {/* Center view switch: Chat | Terminal */}
+          <div className="ml-1 flex shrink-0 items-center rounded-lg border border-zinc-200 bg-zinc-100/80 p-0.5 text-[11px] dark:border-white/10 dark:bg-zinc-900">
+            <button
+              type="button"
+              onClick={() => setCenterTab('chat')}
+              className={`flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors ${
+                centerTab === 'chat'
+                  ? 'bg-white font-medium text-zinc-900 shadow-2xs dark:bg-white/10 dark:text-white'
+                  : 'text-zinc-500 hover:text-zinc-800 dark:text-zinc-400'
+              }`}
+            >
+              <MessageSquare className="h-3 w-3" />
+              Chat
+            </button>
+            <button
+              type="button"
+              onClick={() => setCenterTab('terminal')}
+              className={`flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors ${
+                centerTab === 'terminal'
+                  ? 'bg-white font-medium text-zinc-900 shadow-2xs dark:bg-white/10 dark:text-white'
+                  : 'text-zinc-500 hover:text-zinc-800 dark:text-zinc-400'
+              }`}
+            >
+              <Terminal className="h-3 w-3" />
+              Terminal
+            </button>
+          </div>
+        </div>
+
+        {/* Right Actions + Collapsible Right Inspector Switcher */}
+        <div className="titlebar-no-drag flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => void handleOpenEditor()}
+            className="flex h-7 items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:border-white/10 dark:bg-transparent dark:text-zinc-300 dark:hover:bg-white/5"
+            title="Open Bot worktree in Cursor / VS Code / Zed"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            IDE
+          </button>
+
+          <button
+            type="button"
+            disabled={verifyBusy}
+            onClick={() => void handleVerify()}
+            className="flex h-7 items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 text-xs font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-300"
+            title="Run .flock.json verify hooks (auto-heals Bot on failure)"
+          >
+            <ShieldCheck className="h-3.5 w-3.5" />
+            {verifyBusy ? '…' : 'Verify'}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void openReviewDrawer()}
+            className="flex h-7 items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 text-xs font-medium text-indigo-700 hover:bg-indigo-100 dark:border-indigo-500/40 dark:bg-indigo-500/15 dark:text-indigo-200"
+          >
+            <GitMerge className="h-3.5 w-3.5" />
+            Review
+          </button>
+
+          <button
+            type="button"
+            onClick={onStop}
+            className="flex h-7 w-7 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-500 hover:border-rose-300 hover:text-rose-600 dark:border-white/10 dark:bg-transparent dark:text-zinc-400 dark:hover:text-rose-300"
+            title="Pause Bot (Ctrl+C)"
+          >
+            <Square className="h-3 w-3" />
+          </button>
+
+          <span className="mx-0.5 h-4 w-px bg-zinc-200 dark:bg-white/10" />
+
+          {/* Right Inspector Panel Switcher: Preview | Code | Hide */}
+          <div className="flex shrink-0 items-center rounded-lg border border-zinc-200 bg-zinc-100/80 p-0.5 text-[11px] dark:border-white/10 dark:bg-zinc-900">
+            <button
+              type="button"
+              onClick={() =>
+                setRightPane((p) => (p === 'preview' ? 'hidden' : 'preview'))
+              }
+              className={`flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors ${
+                rightPane === 'preview'
+                  ? 'bg-white font-medium text-indigo-700 shadow-2xs dark:bg-white/10 dark:text-indigo-300'
+                  : 'text-zinc-500 hover:text-zinc-800 dark:text-zinc-400'
+              }`}
+              title="Toggle live Chromium preview & Skydive annotations"
+            >
+              <Eye className="h-3 w-3" />
+              Preview
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                setRightPane((p) => (p === 'code' ? 'hidden' : 'code'))
+              }
+              className={`flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors ${
+                rightPane === 'code'
+                  ? 'bg-white font-medium text-indigo-700 shadow-2xs dark:bg-white/10 dark:text-indigo-300'
+                  : 'text-zinc-500 hover:text-zinc-800 dark:text-zinc-400'
+              }`}
+              title="Toggle workspace file tree & code editor"
+            >
+              <Code2 className="h-3 w-3" />
+              Code
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content Area: Center AI Interaction + Optional Right Inspector */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* CENTER STAGE: Core AI Interaction Canvas */}
+        <section className="flex min-w-0 flex-1 flex-col bg-white dark:bg-zinc-950">
+          {centerTab === 'terminal' ? (
+            <div className="flex-1 overflow-hidden p-3">
+              <div className="h-full overflow-hidden rounded-xl border border-zinc-200 dark:border-white/10">
+                <TerminalPane
+                  log={terminalLog}
+                  theme={theme}
+                  onInput={onSendTerminalInput}
+                  onResize={onResizeTerminal}
+                />
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* Centered AI Conversation Stream */}
+              <div className="flex-1 overflow-y-auto px-6 py-6">
+                <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
+                  {/* Goal Context Header Card */}
+                  <div className="rounded-2xl border border-zinc-200/80 bg-zinc-50/70 px-4 py-3 dark:border-white/10 dark:bg-zinc-900/50">
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-500 dark:text-zinc-400">
+                      <span className="flex items-center gap-1.5 font-medium text-zinc-700 dark:text-zinc-300">
+                        <Sparkles className="h-3.5 w-3.5 text-indigo-500" />
+                        Objective
+                      </span>
+                      <span className="font-mono text-[10px] uppercase tracking-wider">
+                        {bot.runtime.replace('_', ' ')}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-sm font-medium text-zinc-900 dark:text-zinc-100">
+                      {bot.goal}
+                    </p>
+                  </div>
+
+                  {/* Conversation & Activity Steps */}
+                  {bot.steps.map((step) => {
+                    if (step.kind === 'user') {
+                      return (
+                        <div key={step.id} className="flex justify-end">
+                          <div className="flex max-w-[82%] items-start gap-2.5 rounded-2xl rounded-tr-sm bg-indigo-600 px-4 py-2.5 text-sm text-white shadow-xs">
+                            <p className="whitespace-pre-wrap leading-relaxed">
+                              {step.text}
+                            </p>
+                            <User className="mt-0.5 h-4 w-4 shrink-0 opacity-75" />
+                          </div>
+                        </div>
+                      )
+                    }
+
+                    const isAnnotation = step.kind === 'annotation'
+                    const isHandoff = step.kind === 'handoff'
+                    const isGuard = step.kind === 'guard'
+                    const isApproval = step.kind === 'approval'
+
+                    return (
+                      <div key={step.id} className="flex items-start gap-3">
+                        <div
+                          className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border ${
+                            isAnnotation
+                              ? 'border-indigo-200 bg-indigo-50 text-indigo-600 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-300'
+                              : isHandoff
+                                ? 'border-violet-200 bg-violet-50 text-violet-600 dark:border-violet-500/30 dark:bg-violet-500/15 dark:text-violet-300'
+                                : isGuard
+                                  ? 'border-rose-200 bg-rose-50 text-rose-600 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300'
+                                  : isApproval
+                                    ? 'border-emerald-200 bg-emerald-50 text-emerald-600 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300'
+                                    : 'border-zinc-200 bg-zinc-50 text-zinc-600 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-300'
+                          }`}
+                        >
+                          {isAnnotation ? (
+                            <Crosshair className="h-3.5 w-3.5" />
+                          ) : (
+                            <Bot className="h-3.5 w-3.5" />
+                          )}
+                        </div>
+
+                        <div
+                          className={`min-w-0 flex-1 rounded-2xl border px-4 py-2.5 text-sm leading-relaxed ${
+                            isAnnotation
+                              ? 'border-indigo-200/80 bg-indigo-50/60 text-indigo-950 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-100'
+                              : isHandoff
+                                ? 'border-violet-200/80 bg-violet-50/60 text-violet-950 dark:border-violet-500/30 dark:bg-violet-500/10 dark:text-violet-100'
+                                : isGuard
+                                  ? 'border-rose-200 bg-rose-50 text-rose-900 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-100'
+                                  : 'border-zinc-200/80 bg-white text-zinc-800 shadow-2xs dark:border-white/10 dark:bg-zinc-900/70 dark:text-zinc-200'
+                          }`}
+                        >
+                          <div className="mb-1 flex items-center justify-between gap-2 text-[10px] font-medium uppercase tracking-wider text-zinc-400">
+                            <span>
+                              {isAnnotation
+                                ? 'Visual / Diff Feedback'
+                                : isHandoff
+                                  ? 'Agent Handoff'
+                                  : isGuard
+                                    ? 'Command Guard'
+                                    : isApproval
+                                      ? 'Approval'
+                                      : step.kind === 'system'
+                                        ? 'System'
+                                        : bot.name}
+                            </span>
+                            <span className="font-mono font-normal">
+                              {new Date(step.timestamp).toLocaleTimeString([], {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                                second: '2-digit'
+                              })}
+                            </span>
+                          </div>
+                          <p className="whitespace-pre-wrap">{step.text}</p>
+                        </div>
+                      </div>
+                    )
+                  })}
+
+                  {/* Prominent Inline Approval Card in Center Stream */}
+                  {bot.pending_approval && (
+                    <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 shadow-xs dark:border-amber-500/40 dark:bg-amber-500/10">
+                      <div className="text-xs font-semibold text-amber-900 dark:text-amber-200">
+                        Approval Required
+                      </div>
+                      <p className="mt-1 font-mono text-xs text-amber-800 dark:text-amber-100">
+                        {bot.pending_approval.prompt}
+                      </p>
+                      <div className="mt-3 flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => onRespondApproval(true)}
+                          className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                          Allow Action
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onRespondApproval(false)}
+                          className="flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:text-rose-600 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-200"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                          Deny
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <div ref={chatEndRef} />
+                </div>
+              </div>
+
+              {/* Anchored Center AI Composer */}
+              <div className="shrink-0 border-t border-zinc-100 bg-white px-6 pb-5 pt-3 dark:border-white/5 dark:bg-zinc-950">
+                <div className="mx-auto w-full max-w-3xl">
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault()
+                      submitChat()
+                    }}
+                    className="flex flex-col rounded-2xl border border-zinc-200 bg-zinc-50/60 shadow-xs transition-colors focus-within:border-indigo-400 focus-within:bg-white dark:border-white/15 dark:bg-zinc-900/80 dark:focus-within:border-indigo-500/60"
+                  >
+                    <textarea
+                      ref={chatInputRef}
+                      rows={2}
+                      value={chatInput}
+                      onChange={(e) => setChatInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && !e.shiftKey) {
+                          e.preventDefault()
+                          submitChat()
+                        }
+                      }}
+                      placeholder={`Message ${bot.name}… (Enter to send, Shift+Enter for newline)`}
+                      className="w-full resize-none bg-transparent px-4 pt-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none dark:text-zinc-100 dark:placeholder:text-zinc-500"
+                    />
+
+                    <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-1">
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRightPane('preview')
+                            setInteractMode('annotate')
+                          }}
+                          className="flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px] font-medium text-zinc-600 hover:border-indigo-300 hover:text-indigo-700 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300"
+                        >
+                          <Crosshair className="h-3 w-3 text-indigo-500" />
+                          Annotate UI
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRightPane('code')}
+                          className="flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px] font-medium text-zinc-600 hover:border-indigo-300 hover:text-indigo-700 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300"
+                        >
+                          <Code2 className="h-3 w-3 text-zinc-500" />
+                          Inspect Code
+                        </button>
+                      </div>
+
+                      <div className="flex items-center gap-1.5">
+                        {voice.supported && (
+                          <button
+                            type="button"
+                            onClick={voice.toggle}
+                            className={`flex h-8 w-8 items-center justify-center rounded-xl border transition-colors ${
+                              voice.listening
+                                ? 'border-rose-300 bg-rose-50 text-rose-600 animate-pulse dark:border-rose-500/60 dark:bg-rose-500/20 dark:text-rose-300'
+                                : 'border-zinc-200 bg-white text-zinc-500 hover:text-zinc-800 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-400'
+                            }`}
+                            title={
+                              voice.listening ? 'Stop voice input' : 'Talk to Bot'
+                            }
+                          >
+                            {voice.listening ? (
+                              <MicOff className="h-3.5 w-3.5" />
+                            ) : (
+                              <Mic className="h-3.5 w-3.5" />
+                            )}
+                          </button>
+                        )}
+                        <button
+                          type="submit"
+                          disabled={!chatInput.trim()}
+                          className="flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-xs hover:bg-indigo-500 disabled:opacity-40"
+                          title="Send"
+                        >
+                          <ArrowUp className="h-4 w-4" />
+                        </button>
+                      </div>
+                    </div>
+                  </form>
+                </div>
+              </div>
+            </>
+          )}
+        </section>
+
+        {/* RIGHT COLLAPSIBLE INSPECTOR: Skydive Live Preview or Sandboxed Code Editor */}
+        {rightPane !== 'hidden' && (
+          <aside className="flex w-[44%] min-w-[380px] max-w-[660px] shrink-0 flex-col border-l border-zinc-200 bg-zinc-50 dark:border-white/10 dark:bg-zinc-950">
+            {rightPane === 'preview' ? (
+              <>
+                <div className="flex h-10 shrink-0 items-center gap-2 border-b border-zinc-200 bg-white px-3 dark:border-white/10 dark:bg-zinc-900/70">
+                  <form
+                    onSubmit={handleUrlSubmit}
+                    className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-1 dark:border-white/10 dark:bg-zinc-950/80"
+                  >
+                    <Globe className="h-3 w-3 shrink-0 text-zinc-400" />
+                    <input
+                      value={urlInput}
+                      onChange={(e) => setUrlInput(e.target.value)}
+                      placeholder="http://localhost:5173"
+                      className="w-full bg-transparent text-[11px] text-zinc-800 placeholder:text-zinc-400 focus:outline-none dark:text-zinc-200"
+                    />
+                  </form>
+
+                  <div className="flex shrink-0 items-center rounded-md border border-zinc-200 bg-zinc-100 p-0.5 text-[10px] dark:border-white/10 dark:bg-zinc-900">
+                    <button
+                      type="button"
+                      onClick={() => setInteractMode('interact')}
+                      className={`flex items-center gap-1 rounded px-1.5 py-0.5 ${
+                        interactMode === 'interact'
+                          ? 'bg-white font-medium text-zinc-900 shadow-2xs dark:bg-white/10 dark:text-white'
+                          : 'text-zinc-500'
+                      }`}
+                    >
+                      <MousePointerClick className="h-2.5 w-2.5" />
+                      Click
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setInteractMode('annotate')}
+                      className={`flex items-center gap-1 rounded px-1.5 py-0.5 ${
+                        interactMode === 'annotate'
+                          ? 'bg-indigo-600 font-medium text-white'
+                          : 'text-zinc-500'
+                      }`}
+                    >
+                      <Crosshair className="h-2.5 w-2.5" />
+                      Draw
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (bot.cdp_connected) {
+                        onBrowserInteract({ action: 'reload' })
+                      } else {
+                        setReloadKey((k) => k + 1)
+                      }
+                    }}
+                    className="rounded-md p-1 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-white/5"
+                    title="Reload preview"
+                  >
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setRightPane('hidden')}
+                    className="rounded-md p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-white/5"
+                    title="Hide right panel"
+                  >
+                    <PanelRightClose className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+
+                <div
+                  ref={viewportRef}
+                  tabIndex={0}
+                  onKeyDown={handleCdpKeyDown}
+                  className="relative flex flex-1 items-center justify-center overflow-hidden bg-zinc-100 outline-none dark:bg-zinc-950"
+                >
+                  {viewportFrame ? (
+                    <div className="relative aspect-[16/10] max-h-full w-full">
+                      <img
+                        src={viewportFrame}
+                        alt={`${bot.name} CDP viewport`}
+                        onClick={handleCdpClick}
+                        onWheel={handleCdpWheel}
+                        draggable={false}
+                        className={`h-full w-full select-none object-fill ${
+                          interactMode === 'interact'
+                            ? 'cursor-pointer'
+                            : 'cursor-crosshair'
+                        }`}
+                      />
+                      <AnnotationCanvas
+                        active={interactMode === 'annotate'}
+                        annotations={bot.annotations}
+                        botHighlights={bot.bot_highlights ?? []}
+                        onClearHighlights={onClearHighlights}
+                        onSubmit={(rect, note) =>
+                          onSendAnnotation(rect, note, bot.preview_url)
+                        }
+                      />
+                    </div>
+                  ) : hasLiveUrl ? (
+                    <div className="relative h-full w-full">
+                      <iframe
+                        key={`${bot.preview_url}-${reloadKey}`}
+                        src={bot.preview_url}
+                        title={bot.name}
+                        className="h-full w-full border-0 bg-white"
+                      />
+                      <AnnotationCanvas
+                        active={interactMode === 'annotate'}
+                        annotations={bot.annotations}
+                        botHighlights={bot.bot_highlights ?? []}
+                        onClearHighlights={onClearHighlights}
+                        onSubmit={(rect, note) =>
+                          onSendAnnotation(rect, note, bot.preview_url)
+                        }
+                      />
+                    </div>
+                  ) : (
+                    <div className="flex flex-col items-center justify-center gap-2 px-6 text-center text-zinc-400">
+                      <Globe className="h-8 w-8 opacity-40" />
+                      <p className="text-xs font-medium text-zinc-600 dark:text-zinc-300">
+                        Attach a Live Preview URL
+                      </p>
+                      <p className="max-w-xs text-[11px] text-zinc-500">
+                        Enter your local dev server URL above (e.g.{' '}
+                        <code>http://localhost:5173</code>) to inspect and draw
+                        visual annotations straight into the AI chat.
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </>
+            ) : (
+              <div className="relative flex h-full flex-col">
+                <CodeWorkspace
+                  botId={bot.id}
+                  theme={theme}
+                  onFetchTree={onFetchFileTree}
+                  onReadFile={onReadFile}
+                  onWriteFile={onWriteFile}
+                  onDeleteFile={onDeleteFile}
+                />
+              </div>
+            )}
+          </aside>
+        )}
+      </div>
+
+      {/* Review & Merge Slide-Over Drawer */}
+      {reviewOpen && (
+        <div className="absolute inset-0 z-40 flex justify-end bg-zinc-900/25 backdrop-blur-xs dark:bg-black/60">
+          <div className="flex h-full w-full max-w-xl flex-col border-l border-zinc-200 bg-white shadow-2xl dark:border-white/15 dark:bg-zinc-950">
+            <div className="flex h-12 items-center justify-between border-b border-zinc-200 px-4 dark:border-white/10">
+              <div className="flex items-center gap-2">
+                <GitMerge className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
+                <span className="text-sm font-medium text-zinc-900 dark:text-zinc-100">
+                  Review & Merge
+                </span>
+                {diffSummary?.branch && (
+                  <span className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[11px] text-zinc-600 dark:bg-white/5 dark:text-zinc-400">
+                    {diffSummary.branch}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setTracePlaying(false)
+                  setReviewOpen(false)
+                }}
+                className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-white/5 dark:hover:text-zinc-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4">
+              {traceFrames.length > 0 && (
+                <div className="mb-5 overflow-hidden rounded-xl border border-zinc-200 bg-zinc-50 dark:border-white/10 dark:bg-zinc-900/70">
+                  <div className="flex items-center justify-between border-b border-zinc-200 px-3 py-2 dark:border-white/5">
+                    <span className="flex items-center gap-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                      <Film className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+                      Visual Trace ({traceIdx + 1}/{traceFrames.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setTracePlaying((p) => !p)}
+                      className="flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 py-0.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 dark:border-transparent dark:bg-white/10 dark:text-zinc-100"
+                    >
+                      {tracePlaying ? (
+                        <>
+                          <Pause className="h-3 w-3" /> Pause
+                        </>
+                      ) : (
+                        <>
+                          <Play className="h-3 w-3" /> Replay
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  <div className="bg-zinc-100 dark:bg-black">
+                    <img
+                      src={`data:${traceFrames[traceIdx].mime};base64,${traceFrames[traceIdx].data_base64}`}
+                      alt="Visual trace frame"
+                      className="max-h-56 w-full object-contain"
+                    />
+                  </div>
+                  {traceFrames.length > 1 && (
+                    <div className="px-3 py-2">
+                      <input
+                        type="range"
+                        min={0}
+                        max={traceFrames.length - 1}
+                        value={traceIdx}
+                        onChange={(e) => {
+                          setTracePlaying(false)
+                          setTraceIdx(Number(e.target.value))
+                        }}
+                        className="w-full accent-indigo-600"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {diffLoading ? (
+                <p className="text-xs text-zinc-500">Inspecting changes…</p>
+              ) : !diffSummary || !diffSummary.has_changes ? (
+                <p className="text-xs text-zinc-500">
+                  No file changes detected in this Bot&apos;s workspace yet.
+                </p>
+              ) : (
+                <div className="flex flex-col gap-4">
+                  <div className="flex flex-col gap-1.5">
+                    {diffSummary.files.map((f) => (
+                      <div
+                        key={f.path}
+                        className="flex items-center justify-between rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs dark:border-white/10 dark:bg-zinc-900/70"
+                      >
+                        <span className="truncate font-mono text-zinc-800 dark:text-zinc-200">
+                          {f.path}
+                        </span>
+                        <span className="ml-3 shrink-0 font-mono text-[11px]">
+                          <span className="text-emerald-600 dark:text-emerald-400">
+                            +{f.additions}
+                          </span>{' '}
+                          <span className="text-rose-600 dark:text-rose-400">
+                            -{f.deletions}
+                          </span>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+
+                  {diffSummary.unified_diff && (
+                    <DiffViewer
+                      unifiedDiff={diffSummary.unified_diff}
+                      onSubmitComment={onSendDiffComment}
+                    />
+                  )}
+                </div>
+              )}
+
+              {verifyResult && (
+                <div
+                  className={`mt-4 rounded-xl border p-3 text-xs ${
+                    verifyResult.passed
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-200'
+                      : 'border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-200'
+                  }`}
+                >
+                  <div className="font-medium">
+                    {!verifyResult.ran
+                      ? 'Verify Hooks'
+                      : verifyResult.passed
+                        ? `Verify passed (${verifyResult.commands.join(', ')})`
+                        : `Verify failed — sent to Bot to self-heal`}
+                  </div>
+                  {verifyResult.output && (
+                    <pre className="mt-1.5 max-h-36 overflow-auto whitespace-pre-wrap font-mono text-[11px] opacity-90">
+                      {verifyResult.output}
+                    </pre>
+                  )}
+                </div>
+              )}
+
+              {prResult && (
+                <div
+                  className={`mt-4 rounded-xl border p-3 text-xs ${
+                    prResult.created
+                      ? 'border-violet-300 bg-violet-50 text-violet-900 dark:border-violet-500/40 dark:bg-violet-500/10 dark:text-violet-200'
+                      : 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200'
+                  }`}
+                >
+                  <div>{prResult.message}</div>
+                  {prResult.url && (
+                    <a
+                      href={prResult.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="mt-1 inline-flex items-center gap-1 font-medium underline"
+                    >
+                      <ExternalLink className="h-3 w-3" />
+                      Open Pull Request
+                    </a>
+                  )}
+                </div>
+              )}
+
+              {mergeResult && (
+                <div
+                  className={`mt-4 rounded-xl border p-3 text-xs ${
+                    mergeResult.merged
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-200'
+                      : 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200'
+                  }`}
+                >
+                  {mergeResult.message}
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between gap-2 border-t border-zinc-200 p-4 dark:border-white/10">
+              <button
+                type="button"
+                onClick={() => {
+                  setTracePlaying(false)
+                  setReviewOpen(false)
+                }}
+                className="rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-white/10 dark:text-zinc-300 dark:hover:bg-white/5"
+              >
+                Close
+              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={prBusy || !diffSummary?.has_changes}
+                  onClick={() => void handleCreatePr()}
+                  className="flex items-center gap-1.5 rounded-lg border border-violet-200 bg-violet-50 px-3 py-1.5 text-xs font-medium text-violet-700 hover:bg-violet-100 disabled:opacity-40 dark:border-violet-500/40 dark:bg-violet-500/15 dark:text-violet-200"
+                >
+                  <GitPullRequest className="h-3.5 w-3.5" />
+                  {prBusy ? 'Creating PR…' : 'Create PR'}
+                </button>
+                <button
+                  type="button"
+                  disabled={mergeBusy || !diffSummary?.has_changes}
+                  onClick={() => void handleMerge()}
+                  className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-40"
+                >
+                  <GitMerge className="h-3.5 w-3.5" />
+                  {mergeBusy ? 'Merging…' : 'Merge to Main'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

@@ -1,0 +1,332 @@
+import React, { useEffect, useRef, useState } from 'react'
+import {
+  ArrowUp,
+  FolderGit2,
+  Globe,
+  Link2,
+  Mic,
+  MicOff,
+  Shield,
+  Sparkles
+} from 'lucide-react'
+import type {
+  AgentRuntime,
+  BotState,
+  CreateBotRequest,
+  SandboxMode
+} from '../types/protocol'
+import { useVoiceInput } from '../hooks/useVoiceInput'
+
+interface NewBotStageProps {
+  disabled: boolean
+  bots: BotState[]
+  onDispatch: (req: CreateBotRequest) => void
+}
+
+const RUNTIMES: { id: AgentRuntime; label: string }[] = [
+  { id: 'simulated', label: 'Simulated' },
+  { id: 'claude_code', label: 'Claude Code' },
+  { id: 'codex', label: 'Codex' },
+  { id: 'gemini_cli', label: 'Gemini CLI' },
+  { id: 'open_code', label: 'OpenCode' },
+  { id: 'aider', label: 'Aider' },
+  { id: 'shell', label: 'Shell' }
+]
+
+const QUICK_STARTERS = [
+  'Refactor authentication flow and add unit tests',
+  'Polish mobile responsive navigation and check live preview',
+  'Audit API error handling and fix edge cases'
+]
+
+const REPO_STORAGE_KEY = 'flock:last_repo_path'
+
+export const NewBotStage: React.FC<NewBotStageProps> = ({
+  disabled,
+  bots,
+  onDispatch
+}) => {
+  const inputRef = useRef<HTMLTextAreaElement | null>(null)
+  const [goal, setGoal] = useState('')
+  const [previewUrl, setPreviewUrl] = useState('')
+  const [repoPath, setRepoPath] = useState(
+    () => window.localStorage.getItem(REPO_STORAGE_KEY) ?? ''
+  )
+  const [dependsOnId, setDependsOnId] = useState('')
+  const [showUrlField, setShowUrlField] = useState(false)
+  const [showRepoField, setShowRepoField] = useState(false)
+  const [showDepField, setShowDepField] = useState(false)
+  const [runtime, setRuntime] = useState<AgentRuntime>('simulated')
+  const [sandboxMode, setSandboxMode] = useState<SandboxMode>('strict')
+  const voice = useVoiceInput((transcript) => setGoal(transcript))
+
+  useEffect(() => {
+    inputRef.current?.focus()
+    const onFocusDispatch = () => inputRef.current?.focus()
+    window.addEventListener('flock:focus-dispatch', onFocusDispatch)
+    return () =>
+      window.removeEventListener('flock:focus-dispatch', onFocusDispatch)
+  }, [])
+
+  const updateRepoPath = (next: string) => {
+    setRepoPath(next)
+    if (next.trim()) {
+      window.localStorage.setItem(REPO_STORAGE_KEY, next.trim())
+    } else {
+      window.localStorage.removeItem(REPO_STORAGE_KEY)
+    }
+  }
+
+  const handlePickRepo = async () => {
+    if (window.flockNative?.pickDirectory) {
+      const picked = await window.flockNative.pickDirectory()
+      if (picked) {
+        updateRepoPath(picked)
+        return
+      }
+    }
+    setShowRepoField((v) => !v)
+  }
+
+  const submitGoal = () => {
+    if (!goal.trim() || disabled) return
+    onDispatch({
+      goal: goal.trim(),
+      runtime,
+      sandbox_mode: sandboxMode,
+      depends_on: dependsOnId ? [dependsOnId] : [],
+      repo_path: repoPath.trim() || undefined,
+      preview_url: previewUrl.trim() || undefined
+    })
+    setGoal('')
+    setDependsOnId('')
+  }
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault()
+    submitGoal()
+  }
+
+  const shortRepoLabel = repoPath
+    ? repoPath.split(/[/\\]/).filter(Boolean).pop() ?? repoPath
+    : null
+
+  return (
+    <div className="flex h-full w-full flex-col items-center justify-center bg-white px-6 dark:bg-zinc-950">
+      <div className="flex w-full max-w-2xl flex-col items-center">
+        <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-indigo-200/80 bg-indigo-50 text-indigo-600 shadow-xs dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-400">
+          <Sparkles className="h-5 w-5" />
+        </div>
+
+        <h1 className="text-xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
+          What should your next Bot build?
+        </h1>
+        <p className="mt-1.5 text-center text-xs text-zinc-500 dark:text-zinc-400">
+          Each Bot runs in an isolated git worktree with its own AI session,
+          code editor, and live Chromium preview.
+        </p>
+
+        {/* Central AI Prompt Composer */}
+        <form
+          onSubmit={handleSubmit}
+          className="mt-6 flex w-full flex-col rounded-2xl border border-zinc-200 bg-white shadow-[0_8px_30px_rgba(15,23,42,0.06)] transition-colors focus-within:border-indigo-400 dark:border-white/15 dark:bg-zinc-900/90 dark:shadow-none dark:focus-within:border-indigo-500/60"
+        >
+          <textarea
+            ref={inputRef}
+            rows={3}
+            value={goal}
+            onChange={(e) => setGoal(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault()
+                submitGoal()
+              }
+            }}
+            placeholder="Describe a task, bugfix, or feature… (Enter to dispatch, Shift+Enter for newline)"
+            className="w-full resize-none bg-transparent px-4 pt-3.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none dark:text-zinc-100 dark:placeholder:text-zinc-500"
+          />
+
+          {/* Expandable optional fields */}
+          {showRepoField && (
+            <div className="mx-3 mb-2 flex items-center gap-2 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 dark:border-white/10 dark:bg-zinc-950/60">
+              <span className="text-[11px] font-medium text-zinc-500">
+                Project Path
+              </span>
+              <input
+                value={repoPath}
+                onChange={(e) => updateRepoPath(e.target.value)}
+                placeholder="/path/to/your/git-repo"
+                className="flex-1 bg-transparent font-mono text-xs text-zinc-800 placeholder:text-zinc-400 focus:outline-none dark:text-zinc-200"
+              />
+            </div>
+          )}
+
+          {showUrlField && (
+            <div className="mx-3 mb-2 flex items-center gap-2 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 dark:border-white/10 dark:bg-zinc-950/60">
+              <span className="text-[11px] font-medium text-zinc-500">
+                Preview URL
+              </span>
+              <input
+                value={previewUrl}
+                onChange={(e) => setPreviewUrl(e.target.value)}
+                placeholder="http://localhost:5173"
+                className="flex-1 bg-transparent text-xs text-zinc-800 placeholder:text-zinc-400 focus:outline-none dark:text-zinc-200"
+              />
+            </div>
+          )}
+
+          {showDepField && bots.length > 0 && (
+            <div className="mx-3 mb-2 flex items-center gap-2 rounded-lg border border-zinc-200 bg-zinc-50 px-2.5 py-1.5 dark:border-white/10 dark:bg-zinc-950/60">
+              <span className="text-[11px] font-medium text-zinc-500">
+                Run After Bot
+              </span>
+              <select
+                value={dependsOnId}
+                onChange={(e) => setDependsOnId(e.target.value)}
+                className="flex-1 bg-transparent text-xs text-zinc-800 focus:outline-none dark:text-zinc-200"
+              >
+                <option value="">None (start immediately)</option>
+                {bots.map((b) => (
+                  <option key={b.id} value={b.id}>
+                    {b.name} — {b.goal.slice(0, 42)}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {/* Composer Bottom Toolbar */}
+          <div className="flex items-center justify-between gap-2 border-t border-zinc-100 px-3 py-2 dark:border-white/5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <select
+                value={runtime}
+                onChange={(e) => setRuntime(e.target.value as AgentRuntime)}
+                className="h-7 rounded-lg border border-zinc-200 bg-zinc-50 px-2 text-[11px] font-medium text-zinc-700 focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-300"
+              >
+                {RUNTIMES.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.label}
+                  </option>
+                ))}
+              </select>
+
+              <button
+                type="button"
+                onClick={() => void handlePickRepo()}
+                className={`flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition-colors ${
+                  repoPath || showRepoField
+                    ? 'border-sky-300 bg-sky-50 text-sky-700 dark:border-sky-500/40 dark:bg-sky-500/15 dark:text-sky-200'
+                    : 'border-zinc-200 text-zinc-500 hover:bg-zinc-50 hover:text-zinc-800 dark:border-white/10 dark:text-zinc-400 dark:hover:text-zinc-200'
+                }`}
+                title={repoPath ? `Project: ${repoPath}` : 'Choose project folder'}
+              >
+                <FolderGit2 className="h-3.5 w-3.5" />
+                <span className="max-w-[110px] truncate">
+                  {shortRepoLabel ?? 'Project'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowUrlField((v) => !v)}
+                className={`flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition-colors ${
+                  showUrlField || previewUrl
+                    ? 'border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-500/50 dark:bg-indigo-500/15 dark:text-indigo-300'
+                    : 'border-zinc-200 text-zinc-500 hover:bg-zinc-50 hover:text-zinc-800 dark:border-white/10 dark:text-zinc-400 dark:hover:text-zinc-200'
+                }`}
+                title="Attach live browser preview URL"
+              >
+                <Globe className="h-3.5 w-3.5" />
+                Preview
+              </button>
+
+              {bots.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowDepField((v) => !v)}
+                  className={`flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition-colors ${
+                    dependsOnId || showDepField
+                      ? 'border-violet-300 bg-violet-50 text-violet-700 dark:border-violet-500/50 dark:bg-violet-500/15 dark:text-violet-300'
+                      : 'border-zinc-200 text-zinc-500 hover:bg-zinc-50 hover:text-zinc-800 dark:border-white/10 dark:text-zinc-400 dark:hover:text-zinc-200'
+                  }`}
+                  title="Chain after an existing Bot"
+                >
+                  <Link2 className="h-3.5 w-3.5" />
+                  Chain
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() =>
+                  setSandboxMode((m) =>
+                    m === 'strict' ? 'standard' : 'strict'
+                  )
+                }
+                className={`flex h-7 w-7 items-center justify-center rounded-lg border transition-colors ${
+                  sandboxMode === 'strict'
+                    ? 'border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300'
+                    : 'border-zinc-200 text-zinc-400 hover:text-zinc-700 dark:border-white/10 dark:text-zinc-500'
+                }`}
+                title={
+                  sandboxMode === 'strict'
+                    ? 'OS Sandbox: Strict (confined to Bot worktree)'
+                    : 'OS Sandbox: Standard'
+                }
+              >
+                <Shield className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {voice.supported && (
+                <button
+                  type="button"
+                  onClick={voice.toggle}
+                  className={`flex h-8 w-8 items-center justify-center rounded-xl border transition-colors ${
+                    voice.listening
+                      ? 'border-rose-300 bg-rose-50 text-rose-600 animate-pulse dark:border-rose-500/60 dark:bg-rose-500/20 dark:text-rose-300'
+                      : 'border-zinc-200 text-zinc-500 hover:bg-zinc-50 hover:text-zinc-800 dark:border-white/10 dark:text-zinc-400'
+                  }`}
+                  title={voice.listening ? 'Stop listening' : 'Voice dispatch'}
+                >
+                  {voice.listening ? (
+                    <MicOff className="h-4 w-4" />
+                  ) : (
+                    <Mic className="h-4 w-4" />
+                  )}
+                </button>
+              )}
+
+              <button
+                type="submit"
+                disabled={!goal.trim() || disabled}
+                className="flex h-8 items-center gap-1.5 rounded-xl bg-indigo-600 px-3 text-xs font-medium text-white shadow-xs hover:bg-indigo-500 disabled:opacity-40"
+              >
+                Dispatch
+                <ArrowUp className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        </form>
+
+        {/* Quick starter prompts */}
+        <div className="mt-4 flex flex-wrap justify-center gap-2">
+          {QUICK_STARTERS.map((starter) => (
+            <button
+              key={starter}
+              type="button"
+              onClick={() => {
+                setGoal(starter)
+                inputRef.current?.focus()
+              }}
+              className="rounded-full border border-zinc-200 bg-zinc-50 px-3 py-1 text-[11px] text-zinc-600 transition-colors hover:border-indigo-300 hover:bg-indigo-50/50 hover:text-indigo-700 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:border-indigo-500/40 dark:hover:text-indigo-300"
+            >
+              {starter}
+            </button>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}

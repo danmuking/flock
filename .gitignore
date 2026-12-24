@@ -1,0 +1,19 @@
+# Dependencies
+node_modules/
+.pnpm-store/
+
+# Rust build artifacts
+target/
+Cargo.lock
+
+# Electron / Vite build outputs
+apps/desktop/out/
+apps/desktop/dist/
+apps/desktop/release/
+
+# Local runtime state & worktrees
+.flock/
+*.log
+.DS_Store
+.env
+.env.local

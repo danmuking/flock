@@ -1,0 +1,11 @@
+{
+  "name": "flock-workspace",
+  "private": true,
+  "scripts": {
+    "dev:daemon": "cargo run --manifest-path crates/flock-daemon/Cargo.toml",
+    "build:daemon": "cargo build --release --manifest-path crates/flock-daemon/Cargo.toml",
+    "test:daemon": "cargo test --manifest-path crates/flock-daemon/Cargo.toml",
+    "dev:desktop": "pnpm --filter @flock/desktop dev",
+    "build:desktop": "pnpm --filter @flock/desktop build"
+  }
+}

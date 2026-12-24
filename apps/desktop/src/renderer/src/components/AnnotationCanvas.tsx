@@ -1,0 +1,172 @@
+import React, { useRef, useState } from 'react'
+import { Send, X } from 'lucide-react'
+import type { NormalizedRect, VisualAnnotation } from '../types/protocol'
+
+interface AnnotationCanvasProps {
+  active: boolean
+  annotations: VisualAnnotation[]
+  onSubmit: (rect: NormalizedRect, note: string) => void
+}
+
+export const AnnotationCanvas: React.FC<AnnotationCanvasProps> = ({
+  active,
+  annotations,
+  onSubmit
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null)
+  const [dragging, setDragging] = useState(false)
+  const [startPt, setStartPt] = useState<{ x: number; y: number } | null>(null)
+  const [draftRect, setDraftRect] = useState<NormalizedRect | null>(null)
+  const [pendingRect, setPendingRect] = useState<NormalizedRect | null>(null)
+  const [note, setNote] = useState('')
+
+  const toNormalized = (clientX: number, clientY: number) => {
+    const el = containerRef.current
+    if (!el) return { x: 0, y: 0 }
+    const bounds = el.getBoundingClientRect()
+    return {
+      x: Math.min(1, Math.max(0, (clientX - bounds.left) / bounds.width)),
+      y: Math.min(1, Math.max(0, (clientY - bounds.top) / bounds.height))
+    }
+  }
+
+  const handleMouseDown = (e: React.MouseEvent) => {
+    if (!active || pendingRect) return
+    const pt = toNormalized(e.clientX, e.clientY)
+    setDragging(true)
+    setStartPt(pt)
+    setDraftRect({ x: pt.x, y: pt.y, width: 0, height: 0 })
+  }
+
+  const handleMouseMove = (e: React.MouseEvent) => {
+    if (!dragging || !startPt) return
+    const pt = toNormalized(e.clientX, e.clientY)
+    setDraftRect({
+      x: Math.min(startPt.x, pt.x),
+      y: Math.min(startPt.y, pt.y),
+      width: Math.abs(pt.x - startPt.x),
+      height: Math.abs(pt.y - startPt.y)
+    })
+  }
+
+  const handleMouseUp = () => {
+    if (!dragging || !draftRect) return
+    setDragging(false)
+    // Support quick single-click pin as well as drag-to-box
+    const normalized: NormalizedRect =
+      draftRect.width < 0.015 && draftRect.height < 0.015
+        ? {
+            x: Math.max(0, draftRect.x - 0.03),
+            y: Math.max(0, draftRect.y - 0.03),
+            width: 0.06,
+            height: 0.06
+          }
+        : draftRect
+
+    setDraftRect(null)
+    setPendingRect(normalized)
+  }
+
+  const handleSend = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!pendingRect || !note.trim()) return
+    onSubmit(pendingRect, note.trim())
+    setPendingRect(null)
+    setNote('')
+  }
+
+  return (
+    <div
+      ref={containerRef}
+      onMouseDown={handleMouseDown}
+      onMouseMove={handleMouseMove}
+      onMouseUp={handleMouseUp}
+      className={`absolute inset-0 z-20 ${
+        active
+          ? 'cursor-crosshair pointer-events-auto'
+          : 'pointer-events-none'
+      }`}
+    >
+      {/* Existing annotations rendered as subtle translucent pins */}
+      {annotations.slice(-6).map((ann, idx) => (
+        <div
+          key={ann.id}
+          title={ann.note}
+          style={{
+            left: `${ann.rect.x * 100}%`,
+            top: `${ann.rect.y * 100}%`,
+            width: `${ann.rect.width * 100}%`,
+            height: `${ann.rect.height * 100}%`
+          }}
+          className="absolute rounded-md border border-indigo-400/60 bg-indigo-500/10 pointer-events-none transition-opacity"
+        >
+          <span className="absolute -top-2.5 -left-2.5 flex h-5 w-5 items-center justify-center rounded-full bg-indigo-500 text-[10px] font-semibold text-white shadow">
+            {idx + 1}
+          </span>
+        </div>
+      ))}
+
+      {/* Active drag rectangle */}
+      {draftRect && (
+        <div
+          style={{
+            left: `${draftRect.x * 100}%`,
+            top: `${draftRect.y * 100}%`,
+            width: `${draftRect.width * 100}%`,
+            height: `${draftRect.height * 100}%`
+          }}
+          className="absolute rounded-md border-2 border-indigo-400 bg-indigo-500/15 shadow-[0_0_24px_rgba(99,102,241,0.35)]"
+        />
+      )}
+
+      {/* Pending annotation with inline glassmorphic input bubble */}
+      {pendingRect && (
+        <>
+          <div
+            style={{
+              left: `${pendingRect.x * 100}%`,
+              top: `${pendingRect.y * 100}%`,
+              width: `${pendingRect.width * 100}%`,
+              height: `${pendingRect.height * 100}%`
+            }}
+            className="absolute rounded-md border-2 border-indigo-400 bg-indigo-500/15"
+          />
+          <form
+            onSubmit={handleSend}
+            onMouseDown={(e) => e.stopPropagation()}
+            style={{
+              left: `${Math.min(68, Math.max(2, pendingRect.x * 100))}%`,
+              top: `${Math.min(80, (pendingRect.y + pendingRect.height) * 100 + 2)}%`
+            }}
+            className="absolute z-30 flex w-72 items-center gap-1.5 rounded-xl border border-white/15 bg-zinc-900/95 p-1.5 shadow-2xl backdrop-blur-xl pointer-events-auto"
+          >
+            <input
+              autoFocus
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+              placeholder="Tell this Bot what to fix here…"
+              className="flex-1 bg-transparent px-2 py-1 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+            />
+            <button
+              type="submit"
+              disabled={!note.trim()}
+              className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-500 text-white hover:bg-indigo-400 disabled:opacity-40"
+            >
+              <Send className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPendingRect(null)
+                setNote('')
+              }}
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/10 hover:text-zinc-200"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </form>
+        </>
+      )}
+    </div>
+  )
+}

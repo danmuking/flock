@@ -384,6 +384,7 @@ pub fn build_router(state: AppState) -> Router {
     let protected = Router::new()
         .route("/mcp", post(mcp_handler))
         .route("/api/bots", get(list_bots_handler).post(create_bot_handler))
+        .route("/api/bots/{id}/model", patch(update_bot_model_handler))
         .route("/api/bots/{id}/message", post(message_bot_handler))
         .route("/api/bots/{id}/diff", get(diff_bot_handler))
         .route("/api/bots/{id}/diff/comment", post(diff_comment_handler))
@@ -542,6 +543,26 @@ async fn create_bot_handler(
         Ok(bot) => (StatusCode::CREATED, Json(serde_json::to_value(bot).unwrap())).into_response(),
         Err(err) => (
             StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct UpdateBotModelBody {
+    model: Option<String>,
+}
+
+async fn update_bot_model_handler(
+    State(manager): State<BotManager>,
+    Path(bot_id): Path<String>,
+    Json(body): Json<UpdateBotModelBody>,
+) -> impl IntoResponse {
+    match manager.update_bot_model(&bot_id, body.model).await {
+        Ok(bot) => (StatusCode::OK, Json(serde_json::to_value(bot).unwrap())).into_response(),
+        Err(err) => (
+            StatusCode::NOT_FOUND,
             Json(serde_json::json!({ "error": err })),
         )
             .into_response(),

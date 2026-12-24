@@ -285,6 +285,19 @@ export function useDaemon() {
     [send]
   )
 
+  const updateBotModel = useCallback(
+    async (botId: string, model: string | null) => {
+      const res = await apiFetch(`/api/bots/${botId}/model`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model })
+      })
+      if (!res.ok) throw new Error('Failed to update bot model')
+      return (await res.json()) as BotState
+    },
+    [apiFetch]
+  )
+
   const fetchDiff = useCallback(
     async (botId: string): Promise<BotDiffSummary> => {
       const res = await apiFetch(`/api/bots/${botId}/diff`)
@@ -656,6 +669,7 @@ export function useDaemon() {
     browserInteract,
     stopBot,
     removeBot,
+    updateBotModel,
     fetchDiff,
     mergeBot,
     createPr,

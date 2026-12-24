@@ -42,10 +42,12 @@ import type {
   MergeResult,
   NormalizedRect,
   PrResult,
+  RuntimeInfo,
   SkillConfig,
   VisualTraceFrame
 } from '../types/protocol'
 import { useVoiceInput } from '../hooks/useVoiceInput'
+import { getModelsForRuntime } from '../utils/models'
 import { AnnotationCanvas } from './AnnotationCanvas'
 import { CodeWorkspace } from './CodeWorkspace'
 import { DiffViewer } from './DiffViewer'
@@ -74,11 +76,13 @@ function flattenTreeFiles(nodes: FileTreeNode[]): string[] {
 interface BotStageProps {
   bot: BotState
   bots: BotState[]
+  runtimes: RuntimeInfo[]
   skills: SkillConfig[]
   theme: 'light' | 'dark'
   terminalLog: string
   viewportFrame?: string
   onSendMessage: (text: string) => void
+  onUpdateModel: (model: string | null) => Promise<void>
   onSendTerminalInput: (data: string) => void
   onResizeTerminal: (cols: number, rows: number) => void
   onRespondApproval: (approve: boolean) => void
@@ -113,11 +117,13 @@ const STATUS_BADGE: Record<BotStatus, { label: string; dot: string }> = {
 export const BotStage: React.FC<BotStageProps> = ({
   bot,
   bots,
+  runtimes,
   skills,
   theme,
   terminalLog,
   viewportFrame,
   onSendMessage,
+  onUpdateModel,
   onSendTerminalInput,
   onResizeTerminal,
   onRespondApproval,
@@ -721,16 +727,45 @@ export const BotStage: React.FC<BotStageProps> = ({
                       )}
                     </div>
 
-                    {(bot.diff_files ?? 0) > 0 && (
-                      <span className="shrink-0 font-mono text-[10px]">
-                        <span className="text-emerald-600 dark:text-emerald-400">
-                          +{bot.diff_additions ?? 0}
-                        </span>{' '}
-                        <span className="text-rose-600 dark:text-rose-400">
-                          -{bot.diff_deletions ?? 0}
+                    <div className="flex shrink-0 items-center gap-2">
+                      {bot.runtime !== 'shell' &&
+                        bot.runtime !== 'simulated' && (
+                          <select
+                            value={bot.model ?? ''}
+                            onChange={(e) =>
+                              void onUpdateModel(e.target.value || null)
+                            }
+                            title="Select AI model for this Bot"
+                            className="max-w-[175px] truncate rounded-md border border-black/[0.07] bg-white px-1.5 py-0.5 font-mono text-[10px] font-medium text-neutral-600 transition-colors hover:border-black/[0.18] hover:text-neutral-950 focus:outline-none dark:border-white/[0.08] dark:bg-[#141417] dark:text-neutral-300 dark:hover:border-white/[0.2] dark:hover:text-neutral-50"
+                          >
+                            <option value="">Model: Default</option>
+                            {bot.model &&
+                              !getModelsForRuntime(bot.runtime, runtimes).includes(
+                                bot.model
+                              ) && (
+                                <option value={bot.model}>{bot.model}</option>
+                              )}
+                            {getModelsForRuntime(bot.runtime, runtimes).map(
+                              (m) => (
+                                <option key={m} value={m}>
+                                  {m}
+                                </option>
+                              )
+                            )}
+                          </select>
+                        )}
+
+                      {(bot.diff_files ?? 0) > 0 && (
+                        <span className="shrink-0 font-mono text-[10px]">
+                          <span className="text-emerald-600 dark:text-emerald-400">
+                            +{bot.diff_additions ?? 0}
+                          </span>{' '}
+                          <span className="text-rose-600 dark:text-rose-400">
+                            -{bot.diff_deletions ?? 0}
+                          </span>
                         </span>
-                      </span>
-                    )}
+                      )}
+                    </div>
                   </div>
 
                   <form

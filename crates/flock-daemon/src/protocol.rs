@@ -260,6 +260,8 @@ pub struct BotState {
     pub name: String,
     pub goal: String,
     pub runtime: AgentRuntime,
+    #[serde(default)]
+    pub model: Option<String>,
     pub sandbox_mode: SandboxMode,
     pub status: BotStatus,
     /// Single-line distilled status shown on the Bot Wall card.
@@ -306,6 +308,7 @@ pub struct CreateBotRequest {
     #[serde(default)]
     pub goal: String,
     pub runtime: Option<AgentRuntime>,
+    pub model: Option<String>,
     pub sandbox_mode: Option<SandboxMode>,
     pub parent_bot_id: Option<String>,
     #[serde(default)]
@@ -373,6 +376,8 @@ pub struct Routine {
     pub name: String,
     pub goal: String,
     pub runtime: AgentRuntime,
+    #[serde(default)]
+    pub model: Option<String>,
     pub sandbox_mode: SandboxMode,
     pub repo_path: String,
     pub preview_url: Option<String>,
@@ -419,6 +424,7 @@ pub struct CreateRoutineRequest {
     pub name: Option<String>,
     pub goal: String,
     pub runtime: Option<AgentRuntime>,
+    pub model: Option<String>,
     pub sandbox_mode: Option<SandboxMode>,
     pub repo_path: Option<String>,
     pub preview_url: Option<String>,
@@ -438,6 +444,7 @@ pub struct UpdateRoutineRequest {
     pub name: Option<String>,
     pub goal: Option<String>,
     pub runtime: Option<AgentRuntime>,
+    pub model: Option<String>,
     pub sandbox_mode: Option<SandboxMode>,
     pub repo_path: Option<String>,
     pub preview_url: Option<String>,

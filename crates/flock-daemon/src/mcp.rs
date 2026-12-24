@@ -268,6 +268,7 @@ async fn execute_tool(manager: &BotManager, name: &str, args: &Value) -> Result<
                     name: args.get("name").and_then(|v| v.as_str()).map(String::from),
                     goal: goal.to_string(),
                     runtime,
+                    model: args.get("model").and_then(|v| v.as_str()).map(String::from),
                     sandbox_mode: None,
                     parent_bot_id: args
                         .get("parent_bot_id")

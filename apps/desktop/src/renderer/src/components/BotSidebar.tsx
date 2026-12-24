@@ -214,6 +214,14 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
                       <span className="truncate uppercase tracking-wide">
                         {bot.runtime.replace('_', ' ')}
                       </span>
+                      {bot.model && (
+                        <span
+                          className="truncate font-mono text-[9px] text-neutral-500 dark:text-neutral-400"
+                          title={`Model: ${bot.model}`}
+                        >
+                          · {bot.model}
+                        </span>
+                      )}
                       {bot.depends_on.length > 0 && (
                         <span className="truncate rounded bg-black/[0.05] px-1 text-[9px] font-medium text-neutral-600 dark:bg-white/[0.08] dark:text-neutral-300">
                           After{' '}

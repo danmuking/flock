@@ -37,6 +37,7 @@ export const App: React.FC = () => {
     browserInteract,
     stopBot,
     removeBot,
+    updateBotModel,
     fetchDiff,
     mergeBot,
     createPr,
@@ -372,11 +373,15 @@ export const App: React.FC = () => {
             <BotStage
               bot={selectedBot}
               bots={bots}
+              runtimes={runtimes}
               skills={skills}
               theme={theme}
               terminalLog={terminalLogs[selectedBot.id] ?? ''}
               viewportFrame={viewportFrames[selectedBot.id]}
               onSendMessage={(text) => sendMessage(selectedBot.id, text)}
+              onUpdateModel={async (model) => {
+                await updateBotModel(selectedBot.id, model)
+              }}
               onSendTerminalInput={(data) =>
                 sendTerminalInput(selectedBot.id, data)
               }

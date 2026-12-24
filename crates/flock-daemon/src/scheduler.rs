@@ -110,6 +110,10 @@ impl RoutineScheduler {
             name,
             goal: req.goal.trim().to_string(),
             runtime: req.runtime.unwrap_or_default(),
+            model: req
+                .model
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default")),
             sandbox_mode: req.sandbox_mode.unwrap_or_default(),
             repo_path,
             preview_url: req.preview_url.filter(|s| !s.trim().is_empty()),
@@ -154,6 +158,14 @@ impl RoutineScheduler {
         }
         if let Some(rt) = req.runtime {
             routine.runtime = rt;
+        }
+        if let Some(m) = req.model {
+            let trimmed = m.trim();
+            routine.model = if trimmed.is_empty() || trimmed.eq_ignore_ascii_case("default") {
+                None
+            } else {
+                Some(trimmed.to_string())
+            };
         }
         if let Some(sb) = req.sandbox_mode {
             routine.sandbox_mode = sb;
@@ -336,6 +348,7 @@ impl RoutineScheduler {
                 name: Some(format!("{} (Auto)", routine.name)),
                 goal: routine.goal.clone(),
                 runtime: Some(routine.runtime.clone()),
+                model: routine.model.clone(),
                 sandbox_mode: Some(routine.sandbox_mode),
                 parent_bot_id: None,
                 depends_on: vec![],
@@ -709,6 +722,7 @@ mod tests {
                 name: Some("Nightly-QA".into()),
                 goal: "Run test suite and fix failures".into(),
                 runtime: Some(AgentRuntime::Simulated),
+                model: None,
                 sandbox_mode: None,
                 repo_path: Some("/tmp".into()),
                 preview_url: None,
@@ -754,6 +768,7 @@ mod tests {
                 name: Some("Guarded-Audit".into()),
                 goal: "Check PRs".into(),
                 runtime: Some(AgentRuntime::Simulated),
+                model: None,
                 sandbox_mode: None,
                 repo_path: Some("/tmp".into()),
                 preview_url: None,
@@ -803,6 +818,7 @@ mod tests {
                 name: Some("One-Off-Release".into()),
                 goal: "Cut release tag".into(),
                 runtime: Some(AgentRuntime::Simulated),
+                model: None,
                 sandbox_mode: None,
                 repo_path: Some("/tmp".into()),
                 preview_url: None,

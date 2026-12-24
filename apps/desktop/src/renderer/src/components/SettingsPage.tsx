@@ -33,6 +33,7 @@ import type {
   SkillConfig
 } from '../types/protocol'
 import type { FlockSettings } from '../hooks/useSettings'
+import { getModelsForRuntime } from '../utils/models'
 
 interface DaemonSettingsInfo {
   max_concurrency: number
@@ -560,6 +561,73 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     })}
                   </div>
                 </section>
+
+                {/* Default Model */}
+                {settings.defaultRuntime !== 'shell' && (
+                  <section className="flex flex-col gap-3 border-t border-black/[0.06] pt-5 dark:border-white/[0.06]">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <h2 className="text-sm font-medium text-neutral-950 dark:text-neutral-100">
+                          Default Model
+                        </h2>
+                        <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                          Passed via <code className="font-mono">--model</code>{' '}
+                          when creating new Bots or Automations. Leave blank to
+                          use the CLI&apos;s built-in default.
+                        </p>
+                      </div>
+                      {settings.defaultModel && (
+                        <button
+                          type="button"
+                          onClick={() => onUpdateSettings({ defaultModel: '' })}
+                          className="rounded-md px-2 py-1 text-[11px] font-medium text-neutral-500 hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+                        >
+                          Use CLI Default
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onUpdateSettings({ defaultModel: '' })}
+                        className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors ${
+                          !settings.defaultModel
+                            ? 'bg-neutral-950 text-white dark:bg-neutral-100 dark:text-neutral-950'
+                            : 'border border-black/[0.08] bg-white text-neutral-600 hover:text-neutral-950 dark:border-white/[0.08] dark:bg-[#141417] dark:text-neutral-400 dark:hover:text-neutral-100'
+                        }`}
+                      >
+                        Default (Auto)
+                      </button>
+                      {getModelsForRuntime(
+                        settings.defaultRuntime,
+                        runtimeList
+                      ).map((m) => (
+                        <button
+                          key={m}
+                          type="button"
+                          onClick={() => onUpdateSettings({ defaultModel: m })}
+                          className={`rounded-lg px-2.5 py-1 font-mono text-xs transition-colors ${
+                            settings.defaultModel === m
+                              ? 'bg-neutral-950 font-medium text-white dark:bg-neutral-100 dark:text-neutral-950'
+                              : 'border border-black/[0.08] bg-white text-neutral-600 hover:text-neutral-950 dark:border-white/[0.08] dark:bg-[#141417] dark:text-neutral-400 dark:hover:text-neutral-100'
+                          }`}
+                        >
+                          {m}
+                        </button>
+                      ))}
+                    </div>
+
+                    <input
+                      value={settings.defaultModel}
+                      onChange={(e) =>
+                        onUpdateSettings({ defaultModel: e.target.value })
+                      }
+                      placeholder="Or enter any custom model ID (e.g. claude-opus-4-6, gpt-5.3-codex)..."
+                      className="rounded-xl border border-black/[0.09] bg-[#FAFAFA] px-3 py-2 font-mono text-xs text-neutral-950 placeholder:font-sans placeholder:text-neutral-400 focus:border-neutral-900/35 focus:bg-white focus:outline-none dark:border-white/[0.09] dark:bg-[#141417] dark:text-neutral-100 dark:focus:border-white/30"
+                    />
+                  </section>
+                )}
 
                 {availableRuntimes.length > 0 && (
                   <section className="flex flex-col gap-3 border-t border-black/[0.06] pt-5 dark:border-white/[0.06]">

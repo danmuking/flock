@@ -32,6 +32,7 @@ import type {
   UpdateRoutineRequest
 } from '../types/protocol'
 import type { FlockSettings } from '../hooks/useSettings'
+import { getModelsForRuntime } from '../utils/models'
 
 interface RoutinesDrawerProps {
   open: boolean
@@ -278,6 +279,7 @@ export const RoutinesDrawer: React.FC<RoutinesDrawerProps> = ({
   const [name, setName] = useState('')
   const [goal, setGoal] = useState('')
   const [runtime, setRuntime] = useState<AgentRuntime>(settings.defaultRuntime)
+  const [model, setModel] = useState(settings.defaultModel || '')
   const [sandboxMode, setSandboxMode] = useState<SandboxMode>(settings.defaultSandboxMode)
   const [repoPath, setRepoPath] = useState('')
   const [scheduleKind, setScheduleKind] = useState<ScheduleKind>('daily')
@@ -363,6 +365,7 @@ export const RoutinesDrawer: React.FC<RoutinesDrawerProps> = ({
     setName(template?.name ?? '')
     setGoal(template?.goal ?? '')
     setRuntime(settings.defaultRuntime)
+    setModel(settings.defaultModel || '')
     setSandboxMode(settings.defaultSandboxMode)
     setRepoPath(
       settings.defaultRepoPath ||
@@ -389,6 +392,7 @@ export const RoutinesDrawer: React.FC<RoutinesDrawerProps> = ({
     setName(r.name)
     setGoal(r.goal)
     setRuntime(r.runtime)
+    setModel(r.model || '')
     setSandboxMode(r.sandbox_mode)
     setRepoPath(r.repo_path)
     setScheduleKind(r.schedule_kind || 'interval')
@@ -448,6 +452,7 @@ export const RoutinesDrawer: React.FC<RoutinesDrawerProps> = ({
         name: name.trim(),
         goal: goal.trim(),
         runtime,
+        model: runtime === 'shell' ? undefined : model.trim() || undefined,
         sandbox_mode: sandboxMode,
         repo_path: repoPath.trim() || undefined,
         preview_url: previewUrl.trim() || undefined,
@@ -468,6 +473,7 @@ export const RoutinesDrawer: React.FC<RoutinesDrawerProps> = ({
       } else if (editing) {
         const updated = await onUpdateRoutine(editing.id, {
           ...payload,
+          model: runtime === 'shell' ? '' : model.trim(),
           precheck_cmd: precheckCmd.trim(),
           preview_url: previewUrl.trim()
         })
@@ -786,8 +792,8 @@ export const RoutinesDrawer: React.FC<RoutinesDrawerProps> = ({
                 )}
               </div>
 
-              {/* Workspace & Agent */}
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              {/* Workspace, Agent & Model */}
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                 <div>
                   <label className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-neutral-600 dark:text-neutral-400">
                     <FolderGit2 className="h-3 w-3" />
@@ -818,7 +824,14 @@ export const RoutinesDrawer: React.FC<RoutinesDrawerProps> = ({
                   </label>
                   <select
                     value={runtime}
-                    onChange={(e) => setRuntime(e.target.value as AgentRuntime)}
+                    onChange={(e) => {
+                      const nextRt = e.target.value as AgentRuntime
+                      setRuntime(nextRt)
+                      const nextModels = getModelsForRuntime(nextRt, runtimes)
+                      if (model && !nextModels.includes(model)) {
+                        setModel('')
+                      }
+                    }}
                     className="w-full rounded-lg border border-black/[0.09] bg-white px-3 py-2 text-xs text-neutral-950 focus:border-neutral-900/40 focus:outline-none dark:border-white/[0.09] dark:bg-[#141417] dark:text-neutral-100"
                   >
                     {runtimes.length > 0 ? (
@@ -850,6 +863,34 @@ export const RoutinesDrawer: React.FC<RoutinesDrawerProps> = ({
                       ))
                     )}
                   </select>
+                </div>
+
+                <div>
+                  <label className="mb-1.5 block text-[11px] font-medium text-neutral-600 dark:text-neutral-400">
+                    Model
+                  </label>
+                  {runtime === 'shell' ? (
+                    <div className="flex h-[34px] items-center rounded-lg border border-black/[0.06] bg-[#FAFAFA] px-3 text-xs text-neutral-400 dark:border-white/[0.06] dark:bg-[#141417] dark:text-neutral-500">
+                      N/A
+                    </div>
+                  ) : (
+                    <select
+                      value={model}
+                      onChange={(e) => setModel(e.target.value)}
+                      className="w-full rounded-lg border border-black/[0.09] bg-white px-3 py-2 font-mono text-xs text-neutral-950 focus:border-neutral-900/40 focus:outline-none dark:border-white/[0.09] dark:bg-[#141417] dark:text-neutral-100"
+                    >
+                      <option value="">Default (CLI Auto)</option>
+                      {model &&
+                        !getModelsForRuntime(runtime, runtimes).includes(
+                          model
+                        ) && <option value={model}>{model}</option>}
+                      {getModelsForRuntime(runtime, runtimes).map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                 </div>
               </div>
 
@@ -1134,6 +1175,11 @@ export const RoutinesDrawer: React.FC<RoutinesDrawerProps> = ({
                               <span className="uppercase tracking-wide">
                                 {r.runtime.replace('_', ' ')}
                               </span>
+                              {r.model && (
+                                <span className="font-mono text-neutral-500 dark:text-neutral-400">
+                                  {r.model}
+                                </span>
+                              )}
                               <span className="truncate font-mono">
                                 {folderBasename(r.repo_path)}
                               </span>

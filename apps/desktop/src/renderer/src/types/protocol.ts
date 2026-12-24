@@ -29,6 +29,7 @@ export interface RuntimeInfo {
   resolved_path?: string | null
   install_cmd?: string | null
   docs_url?: string | null
+  models?: string[]
 }
 
 export interface WorkspaceGitInfo {
@@ -143,6 +144,7 @@ export interface BotState {
   name: string
   goal: string
   runtime: AgentRuntime
+  model?: string | null
   sandbox_mode: SandboxMode
   status: BotStatus
   summary: string
@@ -171,6 +173,7 @@ export interface CreateBotRequest {
   name?: string
   goal: string
   runtime?: AgentRuntime
+  model?: string
   sandbox_mode?: SandboxMode
   parent_bot_id?: string
   depends_on?: string[]
@@ -194,6 +197,7 @@ export interface Routine {
   name: string
   goal: string
   runtime: AgentRuntime
+  model?: string | null
   sandbox_mode: SandboxMode
   repo_path: string
   preview_url?: string | null
@@ -227,6 +231,7 @@ export interface CreateRoutineRequest {
   name?: string
   goal: string
   runtime?: AgentRuntime
+  model?: string
   sandbox_mode?: SandboxMode
   repo_path?: string
   preview_url?: string
@@ -244,6 +249,7 @@ export interface UpdateRoutineRequest {
   name?: string
   goal?: string
   runtime?: AgentRuntime
+  model?: string
   sandbox_mode?: SandboxMode
   repo_path?: string
   preview_url?: string

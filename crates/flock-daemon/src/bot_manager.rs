@@ -147,6 +147,10 @@ impl BotManager {
         let bot_id = Uuid::new_v4().to_string();
 
         let runtime = req.runtime.unwrap_or_default();
+        let model = req
+            .model
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
         let sandbox_mode = req.sandbox_mode.unwrap_or_default();
         let repo_path = req
             .repo_path
@@ -235,6 +239,7 @@ impl BotManager {
             name,
             goal: trimmed_goal.clone(),
             runtime: runtime.clone(),
+            model,
             sandbox_mode,
             status: initial_status,
             summary: queue_summary,
@@ -338,6 +343,7 @@ impl BotManager {
 
             (
                 entry.state.runtime.clone(),
+                entry.state.model.clone(),
                 entry.state.sandbox_mode,
                 PathBuf::from(&entry.state.repo_path),
                 PathBuf::from(&entry.state.workdir),
@@ -348,8 +354,17 @@ impl BotManager {
             )
         };
 
-        let (runtime, sandbox_mode, repo_path, workdir, custom_cmd, goal, preview_url, enable_cdp) =
-            info;
+        let (
+            runtime,
+            model,
+            sandbox_mode,
+            repo_path,
+            workdir,
+            custom_cmd,
+            goal,
+            preview_url,
+            enable_cdp,
+        ) = info;
 
         // Run optional `.flock.json` worktree setup hooks (e.g. copy `.env`, install deps)
         let rp = repo_path.clone();
@@ -394,7 +409,8 @@ impl BotManager {
             | AgentRuntime::OpenCode
             | AgentRuntime::Aider
             | AgentRuntime::Shell => {
-                let cmd_line = resolve_runtime_command(&runtime, custom_cmd.as_deref());
+                let cmd_line =
+                    resolve_runtime_command(&runtime, model.as_deref(), custom_cmd.as_deref());
                 match self.spawn_pty_process(bot_id, &runtime, sandbox_mode, &workdir, &cmd_line) {
                     Ok(handle) => {
                         let w = handle.writer.clone();
@@ -547,6 +563,38 @@ impl BotManager {
     }
 
     /// Automatically re-spawns a real PTY for a persisted non-simulated Bot after daemon restart.
+    pub async fn update_bot_model(
+        &self,
+        bot_id: &str,
+        model: Option<String>,
+    ) -> Result<BotState, String> {
+        let normalized = model
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
+
+        let snapshot = {
+            let mut map = self.bots.write().await;
+            let entry = map
+                .get_mut(bot_id)
+                .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+            if entry.state.model != normalized {
+                entry.state.model = normalized.clone();
+                entry.state.updated_at = Utc::now();
+                // If not actively running, reset PTY so the next turn launches with the new --model flag
+                if !entry.state.status.is_active() {
+                    entry.pty = None;
+                }
+            }
+            entry.state.clone()
+        };
+
+        let _ = self.storage.upsert_bot(&snapshot);
+        let _ = self.events.send(ServerEvent::BotUpdated {
+            bot: snapshot.clone(),
+        });
+        Ok(snapshot)
+    }
+
     async fn ensure_pty_writer(
         &self,
         bot_id: &str,
@@ -564,14 +612,15 @@ impl BotManager {
             }
             (
                 entry.state.runtime.clone(),
+                entry.state.model.clone(),
                 entry.state.sandbox_mode,
                 PathBuf::from(&entry.state.workdir),
                 entry.custom_command.clone(),
             )
         };
 
-        let (runtime, sandbox_mode, workdir, custom_cmd) = need_spawn;
-        let cmd_line = resolve_runtime_command(&runtime, custom_cmd.as_deref());
+        let (runtime, model, sandbox_mode, workdir, custom_cmd) = need_spawn;
+        let cmd_line = resolve_runtime_command(&runtime, model.as_deref(), custom_cmd.as_deref());
         match self.spawn_pty_process(bot_id, &runtime, sandbox_mode, &workdir, &cmd_line) {
             Ok(handle) => {
                 let writer = handle.writer.clone();
@@ -1765,33 +1814,54 @@ impl BotManager {
     }
 }
 
-fn resolve_runtime_command(runtime: &AgentRuntime, custom: Option<&str>) -> String {
-    if let Some(c) = custom.filter(|s| !s.trim().is_empty()) {
-        return c.to_string();
-    }
-    let candidates: Vec<&str> = match runtime {
-        AgentRuntime::Antigravity => vec!["agy"],
-        AgentRuntime::CodeBuddy => vec!["codebuddy", "cbc"],
-        AgentRuntime::CursorCli => vec!["cursor-agent", "agent"],
-        AgentRuntime::ClaudeCode => vec!["claude"],
-        AgentRuntime::Codex => vec!["codex"],
-        AgentRuntime::GeminiCli => vec!["gemini"],
-        AgentRuntime::OpenCode => vec!["opencode"],
-        AgentRuntime::Aider => vec!["aider"],
-        AgentRuntime::Shell => {
-            let shell = std::env::var("SHELL").unwrap_or_else(|_| "bash".into());
-            return crate::runtimes::find_binary(&shell)
-                .map(|p| p.display().to_string())
-                .unwrap_or(shell);
+fn resolve_runtime_command(
+    runtime: &AgentRuntime,
+    model: Option<&str>,
+    custom: Option<&str>,
+) -> String {
+    let base = if let Some(c) = custom.filter(|s| !s.trim().is_empty()) {
+        c.trim().to_string()
+    } else {
+        let candidates: Vec<&str> = match runtime {
+            AgentRuntime::Antigravity => vec!["agy"],
+            AgentRuntime::CodeBuddy => vec!["codebuddy", "cbc"],
+            AgentRuntime::CursorCli => vec!["cursor-agent", "agent"],
+            AgentRuntime::ClaudeCode => vec!["claude"],
+            AgentRuntime::Codex => vec!["codex"],
+            AgentRuntime::GeminiCli => vec!["gemini"],
+            AgentRuntime::OpenCode => vec!["opencode"],
+            AgentRuntime::Aider => vec!["aider"],
+            AgentRuntime::Shell => {
+                let shell = std::env::var("SHELL").unwrap_or_else(|_| "bash".into());
+                return crate::runtimes::find_binary(&shell)
+                    .map(|p| p.display().to_string())
+                    .unwrap_or(shell);
+            }
+            AgentRuntime::Simulated => return String::new(),
+        };
+        let mut found = candidates[0].to_string();
+        for bin in &candidates {
+            if let Some(path) = crate::runtimes::find_binary(bin) {
+                found = path.display().to_string();
+                break;
+            }
         }
-        AgentRuntime::Simulated => return String::new(),
+        found
     };
-    for bin in &candidates {
-        if let Some(path) = crate::runtimes::find_binary(bin) {
-            return path.display().to_string();
+
+    if matches!(runtime, AgentRuntime::Shell | AgentRuntime::Simulated) {
+        return base;
+    }
+
+    if let Some(m) = model
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"))
+    {
+        if !base.contains("--model") && !base.contains(" -m ") {
+            return format!("{base} --model {m}");
         }
     }
-    candidates[0].to_string()
+    base
 }
 
 fn truncate(s: &str, max_chars: usize) -> String {
@@ -1838,6 +1908,7 @@ mod tests {
                 name: Some("Backend-Bot".into()),
                 goal: "Build REST API".into(),
                 runtime: Some(AgentRuntime::Simulated),
+                model: None,
                 sandbox_mode: None,
                 parent_bot_id: None,
                 depends_on: vec![],
@@ -1856,6 +1927,7 @@ mod tests {
                 name: Some("Frontend-Bot".into()),
                 goal: "Wire UI to REST API".into(),
                 runtime: Some(AgentRuntime::Simulated),
+                model: None,
                 sandbox_mode: None,
                 parent_bot_id: Some(bot_a.id.clone()),
                 depends_on: vec![bot_a.id.clone()],
@@ -1900,6 +1972,7 @@ mod tests {
                 name: None,
                 goal: "Do work".into(),
                 runtime: Some(AgentRuntime::Simulated),
+                model: None,
                 sandbox_mode: None,
                 parent_bot_id: None,
                 depends_on: vec![],
@@ -1917,6 +1990,7 @@ mod tests {
                 name: Some("   ".into()),
                 goal: "Do work".into(),
                 runtime: Some(AgentRuntime::Simulated),
+                model: None,
                 sandbox_mode: None,
                 parent_bot_id: None,
                 depends_on: vec![],
@@ -1940,6 +2014,7 @@ mod tests {
                 name: Some("checkout-ui".into()),
                 goal: String::new(),
                 runtime: Some(AgentRuntime::Simulated),
+                model: None,
                 sandbox_mode: None,
                 parent_bot_id: None,
                 depends_on: vec![],
@@ -1953,5 +2028,31 @@ mod tests {
         assert_eq!(bot.name, "checkout-ui");
         assert_eq!(bot.status, BotStatus::Idle);
         assert!(bot.steps.is_empty());
+
+        let updated = mgr
+            .update_bot_model(&bot.id, Some("claude-opus-4-6".into()))
+            .await
+            .unwrap();
+        assert_eq!(updated.model.as_deref(), Some("claude-opus-4-6"));
+    }
+
+    #[test]
+    fn resolve_runtime_command_appends_model_flag() {
+        let cmd = resolve_runtime_command(
+            &AgentRuntime::ClaudeCode,
+            Some("claude-sonnet-4-6"),
+            None,
+        );
+        assert!(cmd.ends_with("--model claude-sonnet-4-6"), "got: {cmd}");
+
+        // "default" omits --model
+        let cmd_default =
+            resolve_runtime_command(&AgentRuntime::Codex, Some("default"), None);
+        assert!(!cmd_default.contains("--model"), "got: {cmd_default}");
+
+        // Shell runtime never appends --model
+        let cmd_shell =
+            resolve_runtime_command(&AgentRuntime::Shell, Some("gpt-5"), None);
+        assert!(!cmd_shell.contains("--model"), "got: {cmd_shell}");
     }
 }

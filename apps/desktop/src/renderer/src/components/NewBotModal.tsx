@@ -22,6 +22,7 @@ import type {
   WorkspaceGitInfo
 } from '../types/protocol'
 import type { FlockSettings } from '../hooks/useSettings'
+import { getModelsForRuntime } from '../utils/models'
 
 interface NewBotModalProps {
   open: boolean
@@ -68,6 +69,8 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
   const [name, setName] = useState('')
   const [nameError, setNameError] = useState(false)
   const [runtime, setRuntime] = useState<AgentRuntime>(settings.defaultRuntime)
+  const [model, setModel] = useState(settings.defaultModel || '')
+  const [customModelMode, setCustomModelMode] = useState(false)
   const [repoPath, setRepoPath] = useState(
     () =>
       settings.defaultRepoPath ||
@@ -155,6 +158,7 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
       name: name.trim(),
       goal: initialGoal.trim(),
       runtime,
+      model: runtime === 'shell' ? undefined : model.trim() || undefined,
       sandbox_mode: sandboxMode,
       depends_on: dependsOnId ? [dependsOnId] : [],
       repo_path: repoPath.trim() || undefined,
@@ -164,6 +168,9 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
     })
     onClose()
   }
+
+  const availableModels = getModelsForRuntime(runtime, runtimes)
+  const isPresetModel = !model || availableModels.includes(model)
 
   return (
     <div
@@ -223,64 +230,119 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
             />
           </label>
 
-          {/* Agent Runtime */}
-          <div className="flex flex-col gap-1.5">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-medium text-neutral-800 dark:text-neutral-200">
-                Agent Runtime
-              </span>
-              <button
-                type="button"
-                onClick={async () => {
-                  setRefreshing(true)
-                  try {
-                    await onRefreshRuntimes()
-                  } finally {
-                    window.setTimeout(() => setRefreshing(false), 300)
+          {/* Agent Runtime + Model */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-neutral-800 dark:text-neutral-200">
+                  Agent Runtime
+                </span>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    setRefreshing(true)
+                    try {
+                      await onRefreshRuntimes()
+                    } finally {
+                      window.setTimeout(() => setRefreshing(false), 300)
+                    }
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+                >
+                  <RefreshCw
+                    className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`}
+                  />
+                  Refresh
+                </button>
+              </div>
+              <select
+                value={runtime}
+                onChange={(e) => {
+                  const nextRt = e.target.value as AgentRuntime
+                  setRuntime(nextRt)
+                  const nextModels = getModelsForRuntime(nextRt, runtimes)
+                  if (model && !nextModels.includes(model) && !customModelMode) {
+                    setModel('')
                   }
                 }}
-                className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+                className="rounded-xl border border-black/[0.09] bg-[#FAFAFA] px-3 py-2 text-xs font-medium text-neutral-900 focus:border-neutral-900/35 focus:bg-white focus:outline-none dark:border-white/[0.09] dark:bg-[#121216] dark:text-neutral-100 dark:focus:border-white/30"
               >
-                <RefreshCw
-                  className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`}
-                />
-                Refresh
-              </button>
+                {runtimes.length > 0 ? (
+                  <>
+                    {installedRuntimes.length > 0 && (
+                      <optgroup label="Installed">
+                        {installedRuntimes.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.label} ({r.binary})
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {uninstalledRuntimes.length > 0 && (
+                      <optgroup label="Not Installed">
+                        {uninstalledRuntimes.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.label} — not installed
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </>
+                ) : (
+                  FALLBACK_RUNTIMES.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.label}
+                    </option>
+                  ))
+                )}
+              </select>
             </div>
-            <select
-              value={runtime}
-              onChange={(e) => setRuntime(e.target.value as AgentRuntime)}
-              className="rounded-xl border border-black/[0.09] bg-[#FAFAFA] px-3 py-2 text-xs font-medium text-neutral-900 focus:border-neutral-900/35 focus:bg-white focus:outline-none dark:border-white/[0.09] dark:bg-[#121216] dark:text-neutral-100 dark:focus:border-white/30"
-            >
-              {runtimes.length > 0 ? (
-                <>
-                  {installedRuntimes.length > 0 && (
-                    <optgroup label="Installed">
-                      {installedRuntimes.map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {r.label} ({r.binary})
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                  {uninstalledRuntimes.length > 0 && (
-                    <optgroup label="Not Installed">
-                      {uninstalledRuntimes.map((r) => (
-                        <option key={r.id} value={r.id}>
-                          {r.label} — not installed
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                </>
+
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-neutral-800 dark:text-neutral-200">
+                  Model
+                </span>
+                {runtime !== 'shell' && (
+                  <button
+                    type="button"
+                    onClick={() => setCustomModelMode((v) => !v)}
+                    className="rounded-md px-1.5 py-0.5 text-[10px] font-medium text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+                  >
+                    {customModelMode ? 'Presets' : 'Custom'}
+                  </button>
+                )}
+              </div>
+
+              {runtime === 'shell' ? (
+                <div className="flex h-[34px] items-center rounded-xl border border-black/[0.06] bg-[#FAFAFA] px-3 text-xs text-neutral-400 dark:border-white/[0.06] dark:bg-[#121216] dark:text-neutral-500">
+                  N/A (local shell)
+                </div>
+              ) : customModelMode || !isPresetModel ? (
+                <input
+                  value={model}
+                  onChange={(e) => setModel(e.target.value)}
+                  placeholder="e.g. claude-opus-4-6, gpt-5.3-codex"
+                  className="rounded-xl border border-black/[0.09] bg-[#FAFAFA] px-3 py-2 font-mono text-xs text-neutral-950 placeholder:font-sans placeholder:text-neutral-400 focus:border-neutral-900/35 focus:bg-white focus:outline-none dark:border-white/[0.09] dark:bg-[#121216] dark:text-neutral-100 dark:focus:border-white/30"
+                />
               ) : (
-                FALLBACK_RUNTIMES.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    {r.label}
-                  </option>
-                ))
+                <select
+                  value={model}
+                  onChange={(e) => setModel(e.target.value)}
+                  className="rounded-xl border border-black/[0.09] bg-[#FAFAFA] px-3 py-2 font-mono text-xs text-neutral-900 focus:border-neutral-900/35 focus:bg-white focus:outline-none dark:border-white/[0.09] dark:bg-[#121216] dark:text-neutral-100 dark:focus:border-white/30"
+                >
+                  <option value="">Default (CLI Auto)</option>
+                  {availableModels.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
               )}
-            </select>
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
 
             {selectedRuntimeInfo && !selectedRuntimeInfo.installed && (
               <div className="flex items-center justify-between gap-2 rounded-lg border border-black/[0.07] bg-[#FAFAFA] px-2.5 py-1.5 text-[11px] dark:border-white/[0.08] dark:bg-[#121216]">

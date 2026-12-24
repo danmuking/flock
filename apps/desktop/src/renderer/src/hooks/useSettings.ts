@@ -3,6 +3,7 @@ import type { AgentRuntime, SandboxMode } from '../types/protocol'
 
 export interface FlockSettings {
   defaultRuntime: AgentRuntime
+  defaultModel: string
   defaultSandboxMode: SandboxMode
   defaultRepoPath: string
   enableCdpByDefault: boolean
@@ -14,6 +15,7 @@ const REPO_STORAGE_KEY = 'flock:last_repo_path'
 
 export const DEFAULT_SETTINGS: FlockSettings = {
   defaultRuntime: 'claude_code',
+  defaultModel: '',
   defaultSandboxMode: 'strict',
   defaultRepoPath: '',
   enableCdpByDefault: true,
@@ -33,6 +35,7 @@ function loadSettings(): FlockSettings {
         parsed.defaultRuntime && parsed.defaultRuntime !== 'simulated'
           ? parsed.defaultRuntime
           : DEFAULT_SETTINGS.defaultRuntime,
+      defaultModel: typeof parsed.defaultModel === 'string' ? parsed.defaultModel : '',
       defaultSandboxMode:
         parsed.defaultSandboxMode === 'standard' ? 'standard' : 'strict',
       defaultRepoPath: parsed.defaultRepoPath ?? fallbackRepo,

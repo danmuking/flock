@@ -15,6 +15,7 @@ pub struct RuntimeInfo {
     pub resolved_path: Option<String>,
     pub install_cmd: Option<String>,
     pub docs_url: Option<String>,
+    pub models: Vec<String>,
 }
 
 /// Returns hydrated PATH directories combining `PATH` with common user/macOS/Linux
@@ -87,6 +88,7 @@ pub fn detect_runtimes() -> Vec<RuntimeInfo> {
         Vec<&str>,
         Option<&str>,
         Option<&str>,
+        Vec<&str>,
     )> = vec![
         (
             AgentRuntime::Antigravity,
@@ -95,6 +97,12 @@ pub fn detect_runtimes() -> Vec<RuntimeInfo> {
             vec!["agy"],
             Some("https://antigravity.google/"),
             Some("https://antigravity.google/"),
+            vec![
+                "gemini-3.1-pro",
+                "gemini-3-flash",
+                "claude-sonnet-4-6",
+                "claude-opus-4-6",
+            ],
         ),
         (
             AgentRuntime::CodeBuddy,
@@ -103,6 +111,12 @@ pub fn detect_runtimes() -> Vec<RuntimeInfo> {
             vec!["codebuddy", "cbc"],
             Some("npm install -g @tencent-ai/codebuddy-code"),
             Some("https://www.codebuddy.ai/cli"),
+            vec![
+                "claude-sonnet-4-6",
+                "deepseek-v3",
+                "hunyuan-turbo",
+                "gpt-5",
+            ],
         ),
         (
             AgentRuntime::CursorCli,
@@ -111,6 +125,13 @@ pub fn detect_runtimes() -> Vec<RuntimeInfo> {
             vec!["cursor-agent", "agent"],
             Some("curl https://cursor.com/install -fsS | bash"),
             Some("https://cursor.com/cli"),
+            vec![
+                "auto",
+                "claude-4.6-sonnet",
+                "claude-4.6-opus",
+                "gpt-5.3-codex",
+                "gemini-2.5-pro",
+            ],
         ),
         (
             AgentRuntime::ClaudeCode,
@@ -119,6 +140,13 @@ pub fn detect_runtimes() -> Vec<RuntimeInfo> {
             vec!["claude"],
             Some("npm install -g @anthropic-ai/claude-code"),
             Some("https://docs.anthropic.com/en/docs/claude-code"),
+            vec![
+                "claude-sonnet-4-6",
+                "claude-opus-4-6",
+                "claude-haiku-4-5",
+                "sonnet",
+                "opus",
+            ],
         ),
         (
             AgentRuntime::Codex,
@@ -127,6 +155,13 @@ pub fn detect_runtimes() -> Vec<RuntimeInfo> {
             vec!["codex"],
             Some("npm install -g @openai/codex"),
             Some("https://github.com/openai/codex"),
+            vec![
+                "gpt-5.3-codex",
+                "gpt-5.2-codex",
+                "o3",
+                "o4-mini",
+                "gpt-4.1",
+            ],
         ),
         (
             AgentRuntime::GeminiCli,
@@ -135,6 +170,11 @@ pub fn detect_runtimes() -> Vec<RuntimeInfo> {
             vec!["gemini"],
             Some("npm install -g @google/gemini-cli"),
             Some("https://github.com/google-gemini/gemini-cli"),
+            vec![
+                "gemini-2.5-pro",
+                "gemini-2.5-flash",
+                "gemini-3-pro-preview",
+            ],
         ),
         (
             AgentRuntime::OpenCode,
@@ -143,6 +183,11 @@ pub fn detect_runtimes() -> Vec<RuntimeInfo> {
             vec!["opencode"],
             Some("curl -fsSL https://opencode.ai/install | bash"),
             Some("https://opencode.ai"),
+            vec![
+                "anthropic/claude-sonnet-4-6",
+                "openai/gpt-5",
+                "google/gemini-2.5-pro",
+            ],
         ),
         (
             AgentRuntime::Aider,
@@ -151,12 +196,19 @@ pub fn detect_runtimes() -> Vec<RuntimeInfo> {
             vec!["aider"],
             Some("python3 -m pip install -U aider-install && aider-install"),
             Some("https://aider.chat"),
+            vec![
+                "sonnet",
+                "opus",
+                "o3-mini",
+                "deepseek",
+                "gemini/gemini-2.5-pro",
+            ],
         ),
     ];
 
     let mut out: Vec<RuntimeInfo> = specs
         .into_iter()
-        .map(|(id, label, desc, bins, install_cmd, docs_url)| {
+        .map(|(id, label, desc, bins, install_cmd, docs_url, models)| {
             let mut matched_bin = bins[0].to_string();
             let mut resolved: Option<PathBuf> = None;
             for b in &bins {
@@ -175,6 +227,7 @@ pub fn detect_runtimes() -> Vec<RuntimeInfo> {
                 resolved_path: resolved.map(|p| p.display().to_string()),
                 install_cmd: install_cmd.map(ToString::to_string),
                 docs_url: docs_url.map(ToString::to_string),
+                models: models.into_iter().map(ToString::to_string).collect(),
             }
         })
         .collect();
@@ -189,6 +242,7 @@ pub fn detect_runtimes() -> Vec<RuntimeInfo> {
         resolved_path: shell_resolved.map(|p| p.display().to_string()),
         install_cmd: None,
         docs_url: None,
+        models: vec![],
     });
 
     out

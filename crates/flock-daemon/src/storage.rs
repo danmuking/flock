@@ -109,12 +109,13 @@ impl Storage {
         )
         .map_err(|e| format!("Failed to initialize SQLite schema: {e}"))?;
 
-        // Smooth idempotent migration for databases created before orchestration fields existed
+        // Smooth idempotent migration for databases created before orchestration/model fields existed
         let _ = conn.execute("ALTER TABLE bots ADD COLUMN parent_bot_id TEXT", []);
         let _ = conn.execute(
             "ALTER TABLE bots ADD COLUMN depends_on_json TEXT NOT NULL DEFAULT '[]'",
             [],
         );
+        let _ = conn.execute("ALTER TABLE bots ADD COLUMN model TEXT", []);
 
         conn.execute_batch(
             "
@@ -123,6 +124,7 @@ impl Storage {
                 name TEXT NOT NULL,
                 goal TEXT NOT NULL,
                 runtime TEXT NOT NULL,
+                model TEXT,
                 sandbox_mode TEXT NOT NULL,
                 repo_path TEXT NOT NULL,
                 preview_url TEXT,
@@ -179,6 +181,7 @@ impl Storage {
         .map_err(|e| format!("Failed to create routines/extensions tables: {e}"))?;
 
         // Smooth idempotent migrations for routines created before Orca-style scheduling
+        let _ = conn.execute("ALTER TABLE routines ADD COLUMN model TEXT", []);
         let _ = conn.execute(
             "ALTER TABLE routines ADD COLUMN schedule_kind TEXT NOT NULL DEFAULT 'interval'",
             [],
@@ -230,14 +233,15 @@ impl Storage {
         conn.execute(
             "
             INSERT INTO bots (
-                id, name, goal, runtime, sandbox_mode, status, summary,
+                id, name, goal, runtime, model, sandbox_mode, status, summary,
                 parent_bot_id, depends_on_json,
                 repo_path, workdir, branch, is_worktree, preview_url, created_at, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
             ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name,
                 goal = excluded.goal,
                 runtime = excluded.runtime,
+                model = excluded.model,
                 sandbox_mode = excluded.sandbox_mode,
                 status = excluded.status,
                 summary = excluded.summary,
@@ -255,6 +259,7 @@ impl Storage {
                 bot.name,
                 bot.goal,
                 bot.runtime.as_str(),
+                bot.model,
                 sandbox_str,
                 bot.status.as_str(),
                 bot.summary,
@@ -327,7 +332,7 @@ impl Storage {
         let mut stmt = conn
             .prepare(
                 "
-                SELECT id, name, goal, runtime, sandbox_mode, status, summary,
+                SELECT id, name, goal, runtime, model, sandbox_mode, status, summary,
                        parent_bot_id, depends_on_json,
                        repo_path, workdir, branch, is_worktree, preview_url, created_at, updated_at
                 FROM bots
@@ -340,13 +345,14 @@ impl Storage {
             .query_map([], |row| {
                 let id: String = row.get(0)?;
                 let runtime_str: String = row.get(3)?;
-                let sandbox_str: String = row.get(4)?;
-                let status_str: String = row.get(5)?;
-                let parent_bot_id: Option<String> = row.get(7)?;
-                let deps_json: String = row.get(8)?;
-                let is_wt: i64 = row.get(12)?;
-                let created_str: String = row.get(14)?;
-                let updated_str: String = row.get(15)?;
+                let model: Option<String> = row.get(4)?;
+                let sandbox_str: String = row.get(5)?;
+                let status_str: String = row.get(6)?;
+                let parent_bot_id: Option<String> = row.get(8)?;
+                let deps_json: String = row.get(9)?;
+                let is_wt: i64 = row.get(13)?;
+                let created_str: String = row.get(15)?;
+                let updated_str: String = row.get(16)?;
 
                 let mut status = BotStatus::from_str(&status_str);
                 if status.is_active() {
@@ -358,20 +364,21 @@ impl Storage {
                     name: row.get(1)?,
                     goal: row.get(2)?,
                     runtime: AgentRuntime::from_str(&runtime_str),
+                    model,
                     sandbox_mode: if sandbox_str == "strict" {
                         SandboxMode::Strict
                     } else {
                         SandboxMode::Standard
                     },
                     status,
-                    summary: row.get(6)?,
+                    summary: row.get(7)?,
                     parent_bot_id,
                     depends_on: serde_json::from_str(&deps_json).unwrap_or_default(),
-                    repo_path: row.get(9)?,
-                    workdir: row.get(10)?,
-                    branch: row.get(11)?,
+                    repo_path: row.get(10)?,
+                    workdir: row.get(11)?,
+                    branch: row.get(12)?,
                     is_worktree: is_wt != 0,
-                    preview_url: row.get(13)?,
+                    preview_url: row.get(14)?,
                     cdp_connected: false,
                     cdp_port: None,
                     pending_approval: None,
@@ -410,15 +417,16 @@ impl Storage {
         conn.execute(
             "
             INSERT INTO routines (
-                id, name, goal, runtime, sandbox_mode, repo_path, preview_url,
+                id, name, goal, runtime, model, sandbox_mode, repo_path, preview_url,
                 schedule_kind, cron_expr, interval_minutes, run_at, timezone_offset_minutes,
                 precheck_cmd, precheck_timeout_secs, enabled, last_run_at, last_run_status,
                 next_run_at, created_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
             ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name,
                 goal = excluded.goal,
                 runtime = excluded.runtime,
+                model = excluded.model,
                 sandbox_mode = excluded.sandbox_mode,
                 repo_path = excluded.repo_path,
                 preview_url = excluded.preview_url,
@@ -439,6 +447,7 @@ impl Storage {
                 r.name,
                 r.goal,
                 r.runtime.as_str(),
+                r.model,
                 sandbox_str,
                 r.repo_path,
                 r.preview_url,
@@ -472,7 +481,7 @@ impl Storage {
         let mut stmt = conn
             .prepare(
                 "
-                SELECT id, name, goal, runtime, sandbox_mode, repo_path, preview_url,
+                SELECT id, name, goal, runtime, model, sandbox_mode, repo_path, preview_url,
                        schedule_kind, cron_expr, interval_minutes, run_at, timezone_offset_minutes,
                        precheck_cmd, precheck_timeout_secs, enabled, last_run_at, last_run_status,
                        next_run_at, created_at
@@ -485,36 +494,38 @@ impl Storage {
         let rows = stmt
             .query_map([], |row| {
                 let runtime_str: String = row.get(3)?;
-                let sandbox_str: String = row.get(4)?;
-                let schedule_kind_str: String = row.get(7)?;
-                let interval: i64 = row.get(9)?;
-                let run_at: Option<String> = row.get(10)?;
-                let tz_offset: i32 = row.get(11)?;
-                let precheck_timeout: i64 = row.get(13)?;
-                let enabled: i64 = row.get(14)?;
-                let last_run: Option<String> = row.get(15)?;
-                let last_run_status: Option<String> = row.get(16)?;
-                let next_run: String = row.get(17)?;
-                let created: String = row.get(18)?;
+                let model: Option<String> = row.get(4)?;
+                let sandbox_str: String = row.get(5)?;
+                let schedule_kind_str: String = row.get(8)?;
+                let interval: i64 = row.get(10)?;
+                let run_at: Option<String> = row.get(11)?;
+                let tz_offset: i32 = row.get(12)?;
+                let precheck_timeout: i64 = row.get(14)?;
+                let enabled: i64 = row.get(15)?;
+                let last_run: Option<String> = row.get(16)?;
+                let last_run_status: Option<String> = row.get(17)?;
+                let next_run: String = row.get(18)?;
+                let created: String = row.get(19)?;
 
                 Ok(Routine {
                     id: row.get(0)?,
                     name: row.get(1)?,
                     goal: row.get(2)?,
                     runtime: AgentRuntime::from_str(&runtime_str),
+                    model,
                     sandbox_mode: if sandbox_str == "strict" {
                         SandboxMode::Strict
                     } else {
                         SandboxMode::Standard
                     },
-                    repo_path: row.get(5)?,
-                    preview_url: row.get(6)?,
+                    repo_path: row.get(6)?,
+                    preview_url: row.get(7)?,
                     schedule_kind: ScheduleKind::from_str(&schedule_kind_str),
-                    cron_expr: row.get(8)?,
+                    cron_expr: row.get(9)?,
                     interval_minutes: interval.max(1) as u64,
                     run_at: run_at.map(|s| parse_dt(&s)),
                     timezone_offset_minutes: tz_offset,
-                    precheck_cmd: row.get(12)?,
+                    precheck_cmd: row.get(13)?,
                     precheck_timeout_secs: precheck_timeout.max(1) as u64,
                     enabled: enabled != 0,
                     last_run_at: last_run.map(|s| parse_dt(&s)),
@@ -832,6 +843,7 @@ mod tests {
             name: "UI-Polisher".into(),
             goal: "Fix header alignment".into(),
             runtime: AgentRuntime::ClaudeCode,
+            model: Some("claude-sonnet-4-6".into()),
             sandbox_mode: SandboxMode::Strict,
             status: BotStatus::Coding,
             summary: "Editing header.tsx".into(),

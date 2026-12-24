@@ -1,4 +1,5 @@
 export type BotStatus =
+  | 'queued'
   | 'idle'
   | 'thinking'
   | 'coding'
@@ -86,6 +87,8 @@ export interface BotState {
   sandbox_mode: SandboxMode
   status: BotStatus
   summary: string
+  parent_bot_id?: string | null
+  depends_on: string[]
   repo_path: string
   workdir: string
   branch?: string | null
@@ -105,6 +108,8 @@ export interface CreateBotRequest {
   goal: string
   runtime?: AgentRuntime
   sandbox_mode?: SandboxMode
+  parent_bot_id?: string
+  depends_on?: string[]
   repo_path?: string
   preview_url?: string
   command?: string

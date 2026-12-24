@@ -140,7 +140,11 @@ export const App: React.FC = () => {
                   respondApproval(id, approve)
                 }
               />
-              <CommandBar disabled={!connected} onDispatch={createBot} />
+              <CommandBar
+                disabled={!connected}
+                bots={bots}
+                onDispatch={createBot}
+              />
             </>
           )}
         </main>

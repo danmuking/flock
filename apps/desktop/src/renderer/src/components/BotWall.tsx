@@ -24,6 +24,11 @@ const STATUS_META: Record<
   BotStatus,
   { label: string; dot: string; ring: string }
 > = {
+  queued: {
+    label: 'Queued',
+    dot: 'bg-violet-400 animate-pulse',
+    ring: 'border-violet-500/35'
+  },
   idle: {
     label: 'Idle',
     dot: 'bg-zinc-500',
@@ -177,6 +182,30 @@ export const BotWall: React.FC<BotWallProps> = ({
                 <p className="line-clamp-1 text-xs text-zinc-400">
                   {bot.summary}
                 </p>
+
+                {(bot.parent_bot_id || bot.depends_on.length > 0) && (
+                  <div className="flex flex-wrap items-center gap-1.5 text-[10px]">
+                    {bot.parent_bot_id && (
+                      <span className="rounded border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-indigo-300">
+                        ↳ Worker of{' '}
+                        {bots.find((b) => b.id === bot.parent_bot_id)?.name ??
+                          bot.parent_bot_id.slice(0, 6)}
+                      </span>
+                    )}
+                    {bot.depends_on.length > 0 && (
+                      <span className="rounded border border-violet-500/30 bg-violet-500/10 px-1.5 py-0.5 text-violet-300">
+                        After{' '}
+                        {bot.depends_on
+                          .map(
+                            (id) =>
+                              bots.find((b) => b.id === id)?.name ??
+                              id.slice(0, 6)
+                          )
+                          .join(', ')}
+                      </span>
+                    )}
+                  </div>
+                )}
 
                 {/* Inline one-click approval bar when CLI asks [y/n] */}
                 {bot.pending_approval ? (

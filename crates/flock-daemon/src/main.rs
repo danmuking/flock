@@ -35,17 +35,28 @@ use crate::storage::Storage;
 
 #[tokio::main]
 async fn main() {
+    let port: u16 = std::env::var("FLOCK_PORT")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(17420);
+
+    // Lightweight CLI mode so Lead Bots or developers can orchestrate directly from shell:
+    //   flock-daemon ls | spawn <goal> [--parent <id>] [--after <id>] | msg <bot_id> <text> | diff <bot_id> | merge <bot_id>
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if !args.is_empty() && args[0] != "serve" {
+        if let Err(err) = run_cli_subcommand(port, &args).await {
+            eprintln!("flock cli error: {err}");
+            std::process::exit(1);
+        }
+        return;
+    }
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
                 .unwrap_or_else(|_| "flock_daemon=info".into()),
         )
         .init();
-
-    let port: u16 = std::env::var("FLOCK_PORT")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(17420);
 
     let storage = Arc::new(
         Storage::open_default().expect("Failed to initialize SQLite storage"),
@@ -68,11 +79,132 @@ async fn main() {
         .expect("flock-daemon server error");
 }
 
+async fn run_cli_subcommand(port: u16, args: &[String]) -> Result<(), String> {
+    let base = format!("http://127.0.0.1:{port}");
+    let client = reqwest::Client::new();
+
+    match args[0].as_str() {
+        "ls" => {
+            let txt = client
+                .get(format!("{base}/api/bots"))
+                .send()
+                .await
+                .map_err(|e| e.to_string())?
+                .text()
+                .await
+                .map_err(|e| e.to_string())?;
+            println!("{txt}");
+            Ok(())
+        }
+        "spawn" => {
+            let goal = args
+                .get(1)
+                .ok_or_else(|| "Usage: flock-daemon spawn <goal> [--name <n>] [--parent <id>] [--after <id>]".to_string())?;
+            let mut name: Option<String> = None;
+            let mut parent_bot_id: Option<String> = std::env::var("FLOCK_BOT_ID").ok();
+            let mut depends_on: Vec<String> = Vec::new();
+            let mut i = 2;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--name" if i + 1 < args.len() => {
+                        name = Some(args[i + 1].clone());
+                        i += 2;
+                    }
+                    "--parent" if i + 1 < args.len() => {
+                        parent_bot_id = Some(args[i + 1].clone());
+                        i += 2;
+                    }
+                    "--after" if i + 1 < args.len() => {
+                        depends_on.push(args[i + 1].clone());
+                        i += 2;
+                    }
+                    _ => i += 1,
+                }
+            }
+            let body = serde_json::json!({
+                "name": name,
+                "goal": goal,
+                "parent_bot_id": parent_bot_id,
+                "depends_on": depends_on,
+            });
+            let txt = client
+                .post(format!("{base}/api/bots"))
+                .json(&body)
+                .send()
+                .await
+                .map_err(|e| e.to_string())?
+                .text()
+                .await
+                .map_err(|e| e.to_string())?;
+            println!("{txt}");
+            Ok(())
+        }
+        "msg" => {
+            let bot_id = args
+                .get(1)
+                .ok_or_else(|| "Usage: flock-daemon msg <bot_id> <message>".to_string())?;
+            let text = args[2..].join(" ");
+            if text.is_empty() {
+                return Err("Usage: flock-daemon msg <bot_id> <message>".into());
+            }
+            let body = serde_json::json!({
+                "from_bot_id": std::env::var("FLOCK_BOT_ID").ok(),
+                "text": text,
+            });
+            let txt = client
+                .post(format!("{base}/api/bots/{bot_id}/message"))
+                .json(&body)
+                .send()
+                .await
+                .map_err(|e| e.to_string())?
+                .text()
+                .await
+                .map_err(|e| e.to_string())?;
+            println!("{txt}");
+            Ok(())
+        }
+        "diff" => {
+            let bot_id = args
+                .get(1)
+                .ok_or_else(|| "Usage: flock-daemon diff <bot_id>".to_string())?;
+            let txt = client
+                .get(format!("{base}/api/bots/{bot_id}/diff"))
+                .send()
+                .await
+                .map_err(|e| e.to_string())?
+                .text()
+                .await
+                .map_err(|e| e.to_string())?;
+            println!("{txt}");
+            Ok(())
+        }
+        "merge" => {
+            let bot_id = args
+                .get(1)
+                .ok_or_else(|| "Usage: flock-daemon merge <bot_id>".to_string())?;
+            let txt = client
+                .post(format!("{base}/api/bots/{bot_id}/merge"))
+                .send()
+                .await
+                .map_err(|e| e.to_string())?
+                .text()
+                .await
+                .map_err(|e| e.to_string())?;
+            println!("{txt}");
+            Ok(())
+        }
+        other => Err(format!(
+            "Unknown subcommand `{other}`. Supported: serve, ls, spawn, msg, diff, merge"
+        )),
+    }
+}
+
 pub fn build_router(manager: BotManager) -> Router {
     Router::new()
         .route("/health", get(health_handler))
         .route("/mcp", post(mcp_handler))
         .route("/api/bots", get(list_bots_handler).post(create_bot_handler))
+        .route("/api/bots/{id}/message", post(message_bot_handler))
         .route("/api/bots/{id}/diff", get(diff_bot_handler))
         .route("/api/bots/{id}/merge", post(merge_bot_handler))
         .route("/api/bots/{id}/files", get(list_files_handler))
@@ -88,12 +220,13 @@ pub fn build_router(manager: BotManager) -> Router {
         .with_state(manager)
 }
 
-async fn health_handler() -> impl IntoResponse {
+async fn health_handler(State(manager): State<BotManager>) -> impl IntoResponse {
     Json(serde_json::json!({
         "status": "ok",
         "service": "flock-daemon",
         "version": env!("CARGO_PKG_VERSION"),
         "chrome_available": cdp::find_chrome_binary().is_some(),
+        "max_concurrency": manager.max_concurrency(),
         "mcp_endpoint": "/mcp"
     }))
 }
@@ -115,6 +248,30 @@ async fn create_bot_handler(
 ) -> impl IntoResponse {
     match manager.create_bot(req).await {
         Ok(bot) => (StatusCode::CREATED, Json(serde_json::to_value(bot).unwrap())).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct MessageBotBody {
+    from_bot_id: Option<String>,
+    text: String,
+}
+
+async fn message_bot_handler(
+    State(manager): State<BotManager>,
+    Path(bot_id): Path<String>,
+    Json(body): Json<MessageBotBody>,
+) -> impl IntoResponse {
+    match manager
+        .message_bot(body.from_bot_id.as_deref(), &bot_id, body.text)
+        .await
+    {
+        Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response(),
         Err(err) => (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "error": err })),

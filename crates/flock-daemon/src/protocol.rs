@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BotStatus {
+    Queued,
     Idle,
     Thinking,
     Coding,
@@ -17,6 +18,7 @@ pub enum BotStatus {
 impl BotStatus {
     pub fn as_str(&self) -> &'static str {
         match self {
+            Self::Queued => "queued",
             Self::Idle => "idle",
             Self::Thinking => "thinking",
             Self::Coding => "coding",
@@ -29,6 +31,7 @@ impl BotStatus {
 
     pub fn from_str(s: &str) -> Self {
         match s {
+            "queued" => Self::Queued,
             "thinking" => Self::Thinking,
             "coding" => Self::Coding,
             "inspecting_ui" => Self::InspectingUi,
@@ -37,6 +40,10 @@ impl BotStatus {
             "error" => Self::Error,
             _ => Self::Idle,
         }
+    }
+
+    pub fn is_active(&self) -> bool {
+        matches!(self, Self::Thinking | Self::Coding | Self::InspectingUi)
     }
 }
 
@@ -173,6 +180,10 @@ pub struct BotState {
     pub status: BotStatus,
     /// Single-line distilled status shown on the Bot Wall card.
     pub summary: String,
+    /// Optional Lead Bot ID when this Bot was spawned as a Worker in a swarm.
+    pub parent_bot_id: Option<String>,
+    /// Optional list of upstream Bot IDs that must reach `Done` before this Bot starts.
+    pub depends_on: Vec<String>,
     /// Project root requested by the user.
     pub repo_path: String,
     /// Actual isolated working directory (auto-managed git worktree or repo_path).
@@ -192,13 +203,16 @@ pub struct BotState {
     pub updated_at: DateTime<Utc>,
 }
 
-/// Request payload from UI to create a new Bot.
+/// Request payload from UI, MCP, or CLI to create a new Bot.
 #[derive(Debug, Clone, Deserialize)]
 pub struct CreateBotRequest {
     pub name: Option<String>,
     pub goal: String,
     pub runtime: Option<AgentRuntime>,
     pub sandbox_mode: Option<SandboxMode>,
+    pub parent_bot_id: Option<String>,
+    #[serde(default)]
+    pub depends_on: Vec<String>,
     pub repo_path: Option<String>,
     pub preview_url: Option<String>,
     pub command: Option<String>,

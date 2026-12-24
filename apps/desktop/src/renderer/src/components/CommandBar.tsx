@@ -1,13 +1,15 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { ArrowUp, FolderGit2, Globe, Shield, Sparkles } from 'lucide-react'
+import { ArrowUp, FolderGit2, Globe, Link2, Shield, Sparkles } from 'lucide-react'
 import type {
   AgentRuntime,
+  BotState,
   CreateBotRequest,
   SandboxMode
 } from '../types/protocol'
 
 interface CommandBarProps {
   disabled: boolean
+  bots: BotState[]
   onDispatch: (req: CreateBotRequest) => void
 }
 
@@ -22,6 +24,7 @@ const REPO_STORAGE_KEY = 'flock:last_repo_path'
 
 export const CommandBar: React.FC<CommandBarProps> = ({
   disabled,
+  bots,
   onDispatch
 }) => {
   const inputRef = useRef<HTMLInputElement | null>(null)
@@ -30,8 +33,10 @@ export const CommandBar: React.FC<CommandBarProps> = ({
   const [repoPath, setRepoPath] = useState(
     () => window.localStorage.getItem(REPO_STORAGE_KEY) ?? ''
   )
+  const [dependsOnId, setDependsOnId] = useState('')
   const [showUrlField, setShowUrlField] = useState(false)
   const [showRepoField, setShowRepoField] = useState(false)
+  const [showDepField, setShowDepField] = useState(false)
   const [runtime, setRuntime] = useState<AgentRuntime>('simulated')
   const [sandboxMode, setSandboxMode] = useState<SandboxMode>('strict')
 
@@ -74,10 +79,12 @@ export const CommandBar: React.FC<CommandBarProps> = ({
       goal: goal.trim(),
       runtime,
       sandbox_mode: sandboxMode,
+      depends_on: dependsOnId ? [dependsOnId] : [],
       repo_path: repoPath.trim() || undefined,
       preview_url: previewUrl.trim() || undefined
     })
     setGoal('')
+    setDependsOnId('')
   }
 
   const shortRepoLabel = repoPath
@@ -128,6 +135,21 @@ export const CommandBar: React.FC<CommandBarProps> = ({
             )}
           </button>
 
+          {bots.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowDepField((v) => !v)}
+              className={`flex h-7 w-7 items-center justify-center rounded-lg border text-xs transition-colors ${
+                dependsOnId || showDepField
+                  ? 'border-violet-500/50 bg-violet-500/15 text-violet-300'
+                  : 'border-white/10 text-zinc-400 hover:text-zinc-200'
+              }`}
+              title="Chain after an existing Bot (depends_on handoff)"
+            >
+              <Link2 className="h-3.5 w-3.5" />
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() =>
@@ -168,6 +190,24 @@ export const CommandBar: React.FC<CommandBarProps> = ({
             <ArrowUp className="h-4 w-4" />
           </button>
         </div>
+
+        {showDepField && bots.length > 0 && (
+          <div className="flex items-center gap-2 border-t border-white/5 px-2 pt-2">
+            <span className="text-[11px] text-zinc-500">Run After Bot</span>
+            <select
+              value={dependsOnId}
+              onChange={(e) => setDependsOnId(e.target.value)}
+              className="flex-1 rounded-md border border-white/10 bg-zinc-950/90 px-2 py-1 text-xs text-zinc-200 focus:outline-none"
+            >
+              <option value="">None (start immediately)</option>
+              {bots.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.name} — {b.goal.slice(0, 40)}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         {showRepoField && (
           <div className="flex items-center gap-2 border-t border-white/5 px-2 pt-2">

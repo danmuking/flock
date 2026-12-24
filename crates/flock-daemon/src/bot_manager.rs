@@ -32,6 +32,7 @@ struct PtyHandle {
 struct LiveBotEntry {
     state: BotState,
     custom_command: Option<String>,
+    enable_cdp: Option<bool>,
     pty: Option<PtyHandle>,
     cdp: Option<Arc<CdpSession>>,
 }
@@ -42,22 +43,41 @@ pub struct BotManager {
     events: broadcast::Sender<ServerEvent>,
     storage: Arc<Storage>,
     daemon_port: u16,
+    max_concurrency: usize,
 }
 
 impl BotManager {
     pub fn new(storage: Arc<Storage>, daemon_port: u16) -> Self {
+        let max_concurrency = std::env::var("FLOCK_MAX_CONCURRENCY")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|&n| n >= 1)
+            .unwrap_or(4);
+        Self::with_max_concurrency(storage, daemon_port, max_concurrency)
+    }
+
+    pub fn with_max_concurrency(
+        storage: Arc<Storage>,
+        daemon_port: u16,
+        max_concurrency: usize,
+    ) -> Self {
         let (events, _) = broadcast::channel(512);
         let mut initial_map = HashMap::new();
 
         match storage.load_all_bots() {
             Ok(persisted) => {
-                info!("Restored {} persisted Bot(s) from SQLite", persisted.len());
+                info!(
+                    "Restored {} persisted Bot(s) from SQLite (max_concurrency={})",
+                    persisted.len(),
+                    max_concurrency
+                );
                 for bot in persisted {
                     initial_map.insert(
                         bot.id.clone(),
                         LiveBotEntry {
                             state: bot,
                             custom_command: None,
+                            enable_cdp: None,
                             pty: None,
                             cdp: None,
                         },
@@ -72,7 +92,12 @@ impl BotManager {
             events,
             storage,
             daemon_port,
+            max_concurrency: max_concurrency.max(1),
         }
+    }
+
+    pub fn max_concurrency(&self) -> usize {
+        self.max_concurrency
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<ServerEvent> {
@@ -84,6 +109,10 @@ impl BotManager {
         let mut list: Vec<BotState> = map.values().map(|e| e.state.clone()).collect();
         list.sort_by(|a, b| b.created_at.cmp(&a.created_at));
         list
+    }
+
+    pub async fn get_bot(&self, bot_id: &str) -> Option<BotState> {
+        self.bots.read().await.get(bot_id).map(|e| e.state.clone())
     }
 
     pub async fn get_workdir(&self, bot_id: &str) -> Result<PathBuf, String> {
@@ -128,14 +157,64 @@ impl BotManager {
             timestamp: now,
         };
 
+        let depends_on = req.depends_on;
+        let parent_bot_id = req.parent_bot_id.filter(|s| !s.trim().is_empty());
+
+        // Check whether this Bot must wait in the queue (unmet dependencies OR concurrency cap)
+        let (should_queue, queue_summary) = {
+            let map = self.bots.read().await;
+            let pending_deps: Vec<String> = depends_on
+                .iter()
+                .filter_map(|dep_id| {
+                    map.get(dep_id).and_then(|d| {
+                        if d.state.status != BotStatus::Done {
+                            Some(d.state.name.clone())
+                        } else {
+                            None
+                        }
+                    })
+                })
+                .collect();
+
+            let active_count = map.values().filter(|e| e.state.status.is_active()).count();
+
+            if !pending_deps.is_empty() {
+                (
+                    true,
+                    format!("Queued — waiting for {}", pending_deps.join(", ")),
+                )
+            } else if active_count >= self.max_concurrency {
+                (
+                    true,
+                    format!(
+                        "Queued — concurrency limit ({}) reached",
+                        self.max_concurrency
+                    ),
+                )
+            } else {
+                (
+                    false,
+                    format!("Starting task: {}", truncate(&req.goal, 64)),
+                )
+            }
+        };
+
+        let initial_status = if should_queue {
+            BotStatus::Queued
+        } else {
+            BotStatus::Thinking
+        };
+
         let bot_state = BotState {
             id: bot_id.clone(),
             name,
             goal: req.goal.clone(),
             runtime: runtime.clone(),
             sandbox_mode,
-            status: BotStatus::Thinking,
-            summary: format!("Starting task: {}", truncate(&req.goal, 64)),
+            status: initial_status,
+            summary: queue_summary,
+            parent_bot_id: parent_bot_id.clone(),
+            depends_on: depends_on.clone(),
             repo_path: repo_path.clone(),
             workdir: isolated.workdir.to_string_lossy().to_string(),
             branch: isolated.branch,
@@ -150,37 +229,15 @@ impl BotManager {
             updated_at: now,
         };
 
-        let custom_command = req.command.clone();
-        let pty = match runtime {
-            AgentRuntime::Simulated => None,
-            AgentRuntime::ClaudeCode | AgentRuntime::Codex | AgentRuntime::Shell => {
-                let cmd_line = resolve_runtime_command(&runtime, custom_command.as_deref());
-                match self.spawn_pty_process(
-                    &bot_id,
-                    &runtime,
-                    sandbox_mode,
-                    &isolated.workdir,
-                    &cmd_line,
-                ) {
-                    Ok(handle) => Some(handle),
-                    Err(err) => {
-                        warn!("PTY spawn failed for {bot_id}: {err}; falling back to simulated");
-                        None
-                    }
-                }
-            }
-        };
-
-        let writer_opt = pty.as_ref().map(|p| p.writer.clone());
-
         {
             let mut map = self.bots.write().await;
             map.insert(
                 bot_id.clone(),
                 LiveBotEntry {
                     state: bot_state.clone(),
-                    custom_command,
-                    pty,
+                    custom_command: req.command.clone(),
+                    enable_cdp: req.enable_cdp,
+                    pty: None,
                     cdp: None,
                 },
             );
@@ -189,34 +246,232 @@ impl BotManager {
         let _ = self.storage.upsert_bot(&bot_state);
         let _ = self.storage.insert_step(&bot_id, &initial_step);
 
+        // Notify parent Lead Bot's timeline when a Worker is spawned under it
+        if let Some(parent_id) = &parent_bot_id {
+            self.push_step(
+                parent_id,
+                "system",
+                format!("Spawned worker Bot `{}`: {}", bot_state.name, truncate(&req.goal, 48)),
+                None,
+                None,
+            )
+            .await;
+        }
+
         let _ = self.events.send(ServerEvent::BotUpdated {
             bot: bot_state.clone(),
         });
 
-        let should_attach_cdp = req
-            .enable_cdp
+        if !should_queue {
+            self.start_bot_execution(&bot_id, None).await;
+        }
+
+        info!(
+            "Created bot {} ({:?}, status={:?}, parent={:?}, deps={})",
+            bot_state.id,
+            bot_state.runtime,
+            bot_state.status,
+            bot_state.parent_bot_id,
+            bot_state.depends_on.len()
+        );
+        Ok(self.get_bot(&bot_id).await.unwrap_or(bot_state))
+    }
+
+    /// Launches PTY + optional CDP session for a Bot and kicks off its goal (with optional
+    /// upstream handoff context when woken up by `depends_on`).
+    async fn start_bot_execution(&self, bot_id: &str, handoff_context: Option<String>) {
+        let info = {
+            let mut map = self.bots.write().await;
+            let Some(entry) = map.get_mut(bot_id) else {
+                return;
+            };
+            entry.state.status = BotStatus::Thinking;
+            entry.state.summary = format!("Starting task: {}", truncate(&entry.state.goal, 64));
+            entry.state.updated_at = Utc::now();
+            if let Some(ctx) = &handoff_context {
+                let step = BotTimelineStep {
+                    id: Uuid::new_v4().to_string(),
+                    kind: "handoff".into(),
+                    text: truncate(ctx, 180),
+                    timestamp: entry.state.updated_at,
+                };
+                entry.state.steps.push(step.clone());
+                let _ = self.storage.insert_step(bot_id, &step);
+            }
+            let snapshot = entry.state.clone();
+            let _ = self.storage.upsert_bot(&snapshot);
+            let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
+
+            (
+                entry.state.runtime.clone(),
+                entry.state.sandbox_mode,
+                PathBuf::from(&entry.state.workdir),
+                entry.custom_command.clone(),
+                entry.state.goal.clone(),
+                entry.state.preview_url.clone(),
+                entry.enable_cdp,
+            )
+        };
+
+        let (runtime, sandbox_mode, workdir, custom_cmd, goal, preview_url, enable_cdp) = info;
+
+        let effective_prompt = match handoff_context {
+            Some(ctx) => format!("{ctx}\n\n[YOUR TASK]\n{goal}"),
+            None => goal.clone(),
+        };
+
+        let pty_writer = match runtime {
+            AgentRuntime::Simulated => None,
+            AgentRuntime::ClaudeCode | AgentRuntime::Codex | AgentRuntime::Shell => {
+                let cmd_line = resolve_runtime_command(&runtime, custom_cmd.as_deref());
+                match self.spawn_pty_process(bot_id, &runtime, sandbox_mode, &workdir, &cmd_line) {
+                    Ok(handle) => {
+                        let w = handle.writer.clone();
+                        if let Some(entry) = self.bots.write().await.get_mut(bot_id) {
+                            entry.pty = Some(handle);
+                        }
+                        Some(w)
+                    }
+                    Err(err) => {
+                        warn!("PTY spawn failed for {bot_id}: {err}; falling back to simulated");
+                        None
+                    }
+                }
+            }
+        };
+
+        let should_attach_cdp = enable_cdp
             .unwrap_or_else(|| preview_url.starts_with("http://") || preview_url.starts_with("https://"));
 
         if should_attach_cdp {
             let mgr = self.clone();
-            let id_c = bot_id.clone();
+            let id_c = bot_id.to_string();
             let url_c = preview_url.clone();
             tokio::spawn(async move {
                 mgr.attach_cdp_session(&id_c, &url_c).await;
             });
         }
 
-        if let Some(writer) = writer_opt {
+        if let Some(writer) = pty_writer {
             if let Ok(mut guard) = writer.lock() {
-                let _ = writeln!(guard, "{}", req.goal);
+                let _ = writeln!(guard, "{effective_prompt}");
                 let _ = guard.flush();
             }
         } else {
-            self.spawn_simulated_turn(bot_id.clone(), req.goal.clone());
+            self.spawn_simulated_turn(bot_id.to_string(), goal);
+        }
+    }
+
+    /// Scans all `Queued` Bots in FIFO order and starts any whose upstream dependencies are
+    /// satisfied while respecting `max_concurrency`.
+    pub async fn schedule_queued_bots(&self) {
+        let to_start: Vec<(String, Option<String>)> = {
+            let map = self.bots.read().await;
+            let mut active_count = map.values().filter(|e| e.state.status.is_active()).count();
+            if active_count >= self.max_concurrency {
+                return;
+            }
+
+            let mut queued: Vec<&LiveBotEntry> = map
+                .values()
+                .filter(|e| e.state.status == BotStatus::Queued)
+                .collect();
+            queued.sort_by(|a, b| a.state.created_at.cmp(&b.state.created_at));
+
+            let mut ready = Vec::new();
+            for entry in queued {
+                if active_count >= self.max_concurrency {
+                    break;
+                }
+
+                let deps_satisfied = entry.state.depends_on.iter().all(|dep_id| {
+                    map.get(dep_id)
+                        .map(|d| d.state.status == BotStatus::Done)
+                        .unwrap_or(true)
+                });
+
+                if deps_satisfied {
+                    let handoff = if entry.state.depends_on.is_empty() {
+                        None
+                    } else {
+                        let summaries: Vec<String> = entry
+                            .state
+                            .depends_on
+                            .iter()
+                            .filter_map(|dep_id| map.get(dep_id))
+                            .map(|d| {
+                                let br = d
+                                    .state
+                                    .branch
+                                    .as_deref()
+                                    .map(|b| format!(" (branch `{b}`)"))
+                                    .unwrap_or_default();
+                                format!("- {}{br}: {}", d.state.name, d.state.summary)
+                            })
+                            .collect();
+                        if summaries.is_empty() {
+                            None
+                        } else {
+                            Some(format!(
+                                "[UPSTREAM HANDOFF — DEPENDENCIES COMPLETED]\n{}",
+                                summaries.join("\n")
+                            ))
+                        }
+                    };
+                    ready.push((entry.state.id.clone(), handoff));
+                    active_count += 1;
+                }
+            }
+            ready
+        };
+
+        for (bot_id, handoff) in to_start {
+            info!("Scheduler waking queued Bot {bot_id}");
+            self.start_bot_execution(&bot_id, handoff).await;
+        }
+    }
+
+    /// Sends a direct Bot-to-Bot handoff message (used by Lead/Worker MCP tools and CLI).
+    pub async fn message_bot(
+        &self,
+        from_bot_id: Option<&str>,
+        to_bot_id: &str,
+        text: String,
+    ) -> Result<(), String> {
+        let sender_label = match from_bot_id {
+            Some(fid) => self
+                .get_bot(fid)
+                .await
+                .map(|b| b.name)
+                .unwrap_or_else(|| fid.to_string()),
+            None => "Orchestrator".to_string(),
+        };
+
+        let formatted = format!("[MESSAGE FROM {sender_label}]: {text}");
+        if let GuardDecision::Block { reason } = evaluate_command(&text) {
+            return Err(reason);
         }
 
-        info!("Created bot {} ({:?}, {:?})", bot_state.id, bot_state.runtime, sandbox_mode);
-        Ok(bot_state)
+        let writer = self.ensure_pty_writer(to_bot_id).await?;
+        self.push_step(
+            to_bot_id,
+            "handoff",
+            formatted.clone(),
+            Some(BotStatus::Thinking),
+            Some(format!("Message from {sender_label}: {}", truncate(&text, 48))),
+        )
+        .await;
+
+        if let Some(writer) = writer {
+            if let Ok(mut guard) = writer.lock() {
+                let _ = writeln!(guard, "{formatted}");
+                let _ = guard.flush();
+            }
+        } else {
+            self.spawn_simulated_turn(to_bot_id.to_string(), text);
+        }
+
+        Ok(())
     }
 
     /// Automatically re-spawns a real PTY for a persisted non-simulated Bot after daemon restart.
@@ -389,6 +644,10 @@ impl BotManager {
                 let _ = writeln!(guard, "{reply_text}");
                 let _ = guard.flush();
             }
+        }
+
+        if !approve {
+            self.schedule_queued_bots().await;
         }
 
         Ok(())
@@ -646,23 +905,27 @@ impl BotManager {
     }
 
     pub async fn stop_bot(&self, bot_id: &str) -> Result<(), String> {
-        let mut map = self.bots.write().await;
-        let entry = map
-            .get_mut(bot_id)
-            .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
-        if let Some(pty) = &entry.pty {
-            if let Ok(mut guard) = pty.writer.lock() {
-                let _ = guard.write_all(&[0x03]);
-                let _ = guard.flush();
+        {
+            let mut map = self.bots.write().await;
+            let entry = map
+                .get_mut(bot_id)
+                .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+            if let Some(pty) = &entry.pty {
+                if let Ok(mut guard) = pty.writer.lock() {
+                    let _ = guard.write_all(&[0x03]);
+                    let _ = guard.flush();
+                }
             }
+            entry.state.status = BotStatus::Idle;
+            entry.state.pending_approval = None;
+            entry.state.summary = "Paused by user".to_string();
+            entry.state.updated_at = Utc::now();
+            let snapshot = entry.state.clone();
+            let _ = self.storage.upsert_bot(&snapshot);
+            let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
         }
-        entry.state.status = BotStatus::Idle;
-        entry.state.pending_approval = None;
-        entry.state.summary = "Paused by user".to_string();
-        entry.state.updated_at = Utc::now();
-        let snapshot = entry.state.clone();
-        let _ = self.storage.upsert_bot(&snapshot);
-        let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
+
+        self.schedule_queued_bots().await;
         Ok(())
     }
 
@@ -686,6 +949,7 @@ impl BotManager {
             let _ = self.events.send(ServerEvent::BotRemoved {
                 bot_id: bot_id.to_string(),
             });
+            self.schedule_queued_bots().await;
             Ok(())
         } else {
             Err(format!("Bot not found: {bot_id}"))
@@ -723,7 +987,6 @@ impl BotManager {
                     }
                 }
 
-                // Trigger one immediate initial frame so static pages paint right away
                 tokio::time::sleep(std::time::Duration::from_millis(350)).await;
                 self.capture_and_broadcast_frame(bot_id, &session).await;
             }
@@ -833,28 +1096,34 @@ impl BotManager {
     }
 
     async fn apply_cli_signal(&self, bot_id: &str, signal: crate::cli_parser::ParsedCliSignal) {
-        let mut map = self.bots.write().await;
-        if let Some(entry) = map.get_mut(bot_id) {
-            let now = Utc::now();
-            entry.state.status = signal.status;
-            entry.state.summary = signal.summary.clone();
-            entry.state.pending_approval = signal.approval;
-            entry.state.updated_at = now;
+        let should_schedule = !signal.status.is_active();
+        {
+            let mut map = self.bots.write().await;
+            if let Some(entry) = map.get_mut(bot_id) {
+                let now = Utc::now();
+                entry.state.status = signal.status;
+                entry.state.summary = signal.summary.clone();
+                entry.state.pending_approval = signal.approval;
+                entry.state.updated_at = now;
 
-            if signal.notable_step {
-                let step = BotTimelineStep {
-                    id: Uuid::new_v4().to_string(),
-                    kind: "bot".into(),
-                    text: signal.summary,
-                    timestamp: now,
-                };
-                entry.state.steps.push(step.clone());
-                let _ = self.storage.insert_step(bot_id, &step);
+                if signal.notable_step {
+                    let step = BotTimelineStep {
+                        id: Uuid::new_v4().to_string(),
+                        kind: "bot".into(),
+                        text: signal.summary,
+                        timestamp: now,
+                    };
+                    entry.state.steps.push(step.clone());
+                    let _ = self.storage.insert_step(bot_id, &step);
+                }
+
+                let snapshot = entry.state.clone();
+                let _ = self.storage.upsert_bot(&snapshot);
+                let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
             }
-
-            let snapshot = entry.state.clone();
-            let _ = self.storage.upsert_bot(&snapshot);
-            let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
+        }
+        if should_schedule {
+            self.schedule_queued_bots().await;
         }
     }
 
@@ -866,34 +1135,40 @@ impl BotManager {
         status: Option<BotStatus>,
         summary: Option<String>,
     ) {
-        let mut map = self.bots.write().await;
-        if let Some(entry) = map.get_mut(bot_id) {
-            let now = Utc::now();
-            let step = BotTimelineStep {
-                id: Uuid::new_v4().to_string(),
-                kind: kind.to_string(),
-                text,
-                timestamp: now,
-            };
-            entry.state.steps.push(step.clone());
-            if let Some(st) = status {
-                entry.state.status = st;
+        let should_schedule = status.map(|s| !s.is_active()).unwrap_or(false);
+        {
+            let mut map = self.bots.write().await;
+            if let Some(entry) = map.get_mut(bot_id) {
+                let now = Utc::now();
+                let step = BotTimelineStep {
+                    id: Uuid::new_v4().to_string(),
+                    kind: kind.to_string(),
+                    text,
+                    timestamp: now,
+                };
+                entry.state.steps.push(step.clone());
+                if let Some(st) = status {
+                    entry.state.status = st;
+                }
+                if let Some(sum) = summary {
+                    entry.state.summary = sum;
+                }
+                entry.state.updated_at = now;
+                let snapshot = entry.state.clone();
+                let _ = self.storage.upsert_bot(&snapshot);
+                let _ = self.storage.insert_step(bot_id, &step);
+                let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
             }
-            if let Some(sum) = summary {
-                entry.state.summary = sum;
-            }
-            entry.state.updated_at = now;
-            let snapshot = entry.state.clone();
-            let _ = self.storage.upsert_bot(&snapshot);
-            let _ = self.storage.insert_step(bot_id, &step);
-            let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
+        }
+        if should_schedule {
+            self.schedule_queued_bots().await;
         }
     }
 
     fn spawn_simulated_turn(&self, bot_id: String, goal: String) {
         let manager = self.clone();
         tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(350)).await;
             manager
                 .push_step(
                     &bot_id,
@@ -904,7 +1179,7 @@ impl BotManager {
                 )
                 .await;
 
-            tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(450)).await;
             manager
                 .push_step(
                     &bot_id,
@@ -915,7 +1190,7 @@ impl BotManager {
                 )
                 .await;
 
-            tokio::time::sleep(std::time::Duration::from_millis(900)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(400)).await;
             manager
                 .push_step(
                     &bot_id,
@@ -936,7 +1211,7 @@ impl BotManager {
     ) {
         let manager = self.clone();
         tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(350)).await;
             let target = selector
                 .map(|s| format!("`{s}`"))
                 .unwrap_or_else(|| "highlighted UI region".into());
@@ -950,7 +1225,7 @@ impl BotManager {
                 )
                 .await;
 
-            tokio::time::sleep(std::time::Duration::from_millis(900)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(450)).await;
             manager
                 .push_step(
                     &bot_id,
@@ -1004,4 +1279,71 @@ fn strip_ansi_basic(input: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn enforces_max_concurrency_and_wakes_queued_dependency_with_handoff() {
+        let store = Arc::new(Storage::open_in_memory().unwrap());
+        let mgr = BotManager::with_max_concurrency(store, 17420, 1);
+
+        let bot_a = mgr
+            .create_bot(CreateBotRequest {
+                name: Some("Backend-Bot".into()),
+                goal: "Build REST API".into(),
+                runtime: Some(AgentRuntime::Simulated),
+                sandbox_mode: None,
+                parent_bot_id: None,
+                depends_on: vec![],
+                repo_path: Some("/tmp".into()),
+                preview_url: None,
+                command: None,
+                enable_cdp: Some(false),
+            })
+            .await
+            .unwrap();
+        assert_eq!(bot_a.status, BotStatus::Thinking);
+
+        // Second bot depends on bot_a AND exceeds max_concurrency=1 -> must start Queued
+        let bot_b = mgr
+            .create_bot(CreateBotRequest {
+                name: Some("Frontend-Bot".into()),
+                goal: "Wire UI to REST API".into(),
+                runtime: Some(AgentRuntime::Simulated),
+                sandbox_mode: None,
+                parent_bot_id: Some(bot_a.id.clone()),
+                depends_on: vec![bot_a.id.clone()],
+                repo_path: Some("/tmp".into()),
+                preview_url: None,
+                command: None,
+                enable_cdp: Some(false),
+            })
+            .await
+            .unwrap();
+        assert_eq!(bot_b.status, BotStatus::Queued);
+
+        // Wait for bot_a to complete (~1.2s) and automatically wake bot_b with handoff context
+        tokio::time::sleep(std::time::Duration::from_millis(1600)).await;
+        let a_after = mgr.get_bot(&bot_a.id).await.unwrap();
+        let b_after = mgr.get_bot(&bot_b.id).await.unwrap();
+        assert_eq!(a_after.status, BotStatus::Done);
+        assert_ne!(b_after.status, BotStatus::Queued);
+        assert!(
+            b_after.steps.iter().any(|s| s.kind == "handoff" && s.text.contains("Backend-Bot")),
+            "Expected upstream handoff context in Frontend-Bot steps"
+        );
+
+        // Bot-to-Bot direct message
+        mgr.message_bot(Some(&bot_a.id), &bot_b.id, "Endpoint ready at /api/v1".into())
+            .await
+            .unwrap();
+        let b_msg = mgr.get_bot(&bot_b.id).await.unwrap();
+        assert!(b_msg
+            .steps
+            .iter()
+            .any(|s| s.text.contains("[MESSAGE FROM Backend-Bot]: Endpoint ready at /api/v1")));
+    }
 }

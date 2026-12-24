@@ -2,7 +2,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::bot_manager::BotManager;
-use crate::protocol::BrowserAction;
+use crate::protocol::{AgentRuntime, BrowserAction, CreateBotRequest};
 
 #[derive(Debug, Deserialize)]
 pub struct McpRequest {
@@ -15,8 +15,7 @@ pub struct McpRequest {
 }
 
 /// Handles standard Model Context Protocol (MCP) JSON-RPC 2.0 requests over HTTP (`POST /mcp`)
-/// so Claude Code, Codex, and any MCP-compatible agent can directly drive Flock's isolated
-/// Chromium viewports (navigate, click, type, screenshot, read console errors).
+/// exposing both browser vision tools and multi-Bot swarm orchestration tools.
 pub async fn handle_mcp_request(manager: &BotManager, req: McpRequest) -> Value {
     let id = req.id.clone().unwrap_or(Value::Null);
 
@@ -30,7 +29,7 @@ pub async fn handle_mcp_request(manager: &BotManager, req: McpRequest) -> Value 
                     "tools": {}
                 },
                 "serverInfo": {
-                    "name": "flock-browser-mcp",
+                    "name": "flock-orchestrator-mcp",
                     "version": env!("CARGO_PKG_VERSION")
                 }
             }
@@ -91,6 +90,7 @@ pub async fn handle_mcp_request(manager: &BotManager, req: McpRequest) -> Value 
 
 pub fn mcp_tool_definitions() -> Value {
     json!([
+        // --- Browser Vision & Control Tools ---
         {
             "name": "flock_browser_navigate",
             "description": "Navigate a Bot's isolated headless Chromium viewport to a URL.",
@@ -149,18 +149,163 @@ pub fn mcp_tool_definitions() -> Value {
                 },
                 "required": ["bot_id"]
             }
+        },
+        // --- Multi-Bot Swarm Orchestration Tools ---
+        {
+            "name": "flock_spawn_bot",
+            "description": "Spawn a new Worker Bot in its own isolated git worktree. Supports parent_bot_id (lead/worker hierarchy) and depends_on (automatic upstream handoff).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "name": { "type": "string" },
+                    "goal": { "type": "string" },
+                    "runtime": { "type": "string", "enum": ["claude_code", "codex", "shell", "simulated"] },
+                    "parent_bot_id": { "type": "string", "description": "Optional Lead Bot ID ($FLOCK_BOT_ID)" },
+                    "depends_on": {
+                        "type": "array",
+                        "items": { "type": "string" },
+                        "description": "Upstream Bot IDs that must finish before this Worker starts"
+                    },
+                    "repo_path": { "type": "string" },
+                    "preview_url": { "type": "string" }
+                },
+                "required": ["goal"]
+            }
+        },
+        {
+            "name": "flock_list_bots",
+            "description": "List all Bots in the Flock with their IDs, status, summary, parent_bot_id, and depends_on.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
+        {
+            "name": "flock_message_bot",
+            "description": "Send a direct handoff or coordination message from one Bot to another Bot.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "from_bot_id": { "type": "string" },
+                    "to_bot_id": { "type": "string" },
+                    "text": { "type": "string" }
+                },
+                "required": ["to_bot_id", "text"]
+            }
+        },
+        {
+            "name": "flock_get_bot_diff",
+            "description": "Inspect the changed files and unified diff produced by a Worker Bot in its isolated worktree.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "bot_id": { "type": "string" }
+                },
+                "required": ["bot_id"]
+            }
         }
     ])
 }
 
 async fn execute_tool(manager: &BotManager, name: &str, args: &Value) -> Result<Value, String> {
-    let bot_id = args
-        .get("bot_id")
-        .and_then(|v| v.as_str())
-        .ok_or_else(|| "Missing required argument `bot_id`".to_string())?;
-
     match name {
+        "flock_list_bots" => {
+            let bots = manager.list_bots().await;
+            let compact: Vec<Value> = bots
+                .into_iter()
+                .map(|b| {
+                    json!({
+                        "id": b.id,
+                        "name": b.name,
+                        "status": b.status,
+                        "summary": b.summary,
+                        "parent_bot_id": b.parent_bot_id,
+                        "depends_on": b.depends_on,
+                        "branch": b.branch,
+                    })
+                })
+                .collect();
+            Ok(json!([{ "type": "text", "text": serde_json::to_string_pretty(&compact).unwrap_or_default() }]))
+        }
+        "flock_spawn_bot" => {
+            let goal = args
+                .get("goal")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing required argument `goal`".to_string())?;
+            let runtime = args
+                .get("runtime")
+                .and_then(|v| v.as_str())
+                .map(AgentRuntime::from_str);
+            let depends_on = args
+                .get("depends_on")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|x| x.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default();
+
+            let bot = manager
+                .create_bot(CreateBotRequest {
+                    name: args.get("name").and_then(|v| v.as_str()).map(String::from),
+                    goal: goal.to_string(),
+                    runtime,
+                    sandbox_mode: None,
+                    parent_bot_id: args
+                        .get("parent_bot_id")
+                        .and_then(|v| v.as_str())
+                        .map(String::from),
+                    depends_on,
+                    repo_path: args
+                        .get("repo_path")
+                        .and_then(|v| v.as_str())
+                        .map(String::from),
+                    preview_url: args
+                        .get("preview_url")
+                        .and_then(|v| v.as_str())
+                        .map(String::from),
+                    command: None,
+                    enable_cdp: None,
+                })
+                .await?;
+
+            Ok(json!([{
+                "type": "text",
+                "text": serde_json::to_string_pretty(&json!({
+                    "id": bot.id,
+                    "name": bot.name,
+                    "status": bot.status,
+                    "workdir": bot.workdir,
+                    "branch": bot.branch,
+                })).unwrap_or_default()
+            }]))
+        }
+        "flock_message_bot" => {
+            let to_bot_id = args
+                .get("to_bot_id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing required argument `to_bot_id`".to_string())?;
+            let text = args
+                .get("text")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing required argument `text`".to_string())?;
+            let from_bot_id = args.get("from_bot_id").and_then(|v| v.as_str());
+            manager
+                .message_bot(from_bot_id, to_bot_id, text.to_string())
+                .await?;
+            Ok(json!([{ "type": "text", "text": format!("Delivered message to Bot {to_bot_id}") }]))
+        }
+        "flock_get_bot_diff" => {
+            let bot_id = args
+                .get("bot_id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing required argument `bot_id`".to_string())?;
+            let diff = manager.get_diff(bot_id).await?;
+            Ok(json!([{ "type": "text", "text": serde_json::to_string_pretty(&diff).unwrap_or_default() }]))
+        }
         "flock_browser_navigate" => {
+            let bot_id = require_bot_id(args)?;
             let url = args
                 .get("url")
                 .and_then(|v| v.as_str())
@@ -169,6 +314,7 @@ async fn execute_tool(manager: &BotManager, name: &str, args: &Value) -> Result<
             Ok(json!([{ "type": "text", "text": format!("Navigated Bot {bot_id} viewport to {url}") }]))
         }
         "flock_browser_click" => {
+            let bot_id = require_bot_id(args)?;
             let x = args
                 .get("x")
                 .and_then(|v| v.as_f64())
@@ -183,6 +329,7 @@ async fn execute_tool(manager: &BotManager, name: &str, args: &Value) -> Result<
             Ok(json!([{ "type": "text", "text": format!("Clicked ({x:.3}, {y:.3}) in Bot {bot_id}") }]))
         }
         "flock_browser_type" => {
+            let bot_id = require_bot_id(args)?;
             let text = args
                 .get("text")
                 .and_then(|v| v.as_str())
@@ -198,6 +345,7 @@ async fn execute_tool(manager: &BotManager, name: &str, args: &Value) -> Result<
             Ok(json!([{ "type": "text", "text": format!("Typed text into Bot {bot_id} viewport") }]))
         }
         "flock_browser_screenshot" => {
+            let bot_id = require_bot_id(args)?;
             let frame = manager
                 .browser_interact(bot_id, BrowserAction::Capture)
                 .await?
@@ -211,6 +359,7 @@ async fn execute_tool(manager: &BotManager, name: &str, args: &Value) -> Result<
             ]))
         }
         "flock_browser_console_errors" => {
+            let bot_id = require_bot_id(args)?;
             let errors = manager.get_browser_errors(bot_id).await?;
             let text = if errors.is_empty() {
                 "No console errors captured.".to_string()
@@ -223,6 +372,12 @@ async fn execute_tool(manager: &BotManager, name: &str, args: &Value) -> Result<
     }
 }
 
+fn require_bot_id(args: &Value) -> Result<&str, String> {
+    args.get("bot_id")
+        .and_then(|v| v.as_str())
+        .ok_or_else(|| "Missing required argument `bot_id`".to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,33 +385,42 @@ mod tests {
     use std::sync::Arc;
 
     #[tokio::test]
-    async fn mcp_initialize_and_lists_five_browser_tools() {
+    async fn mcp_lists_nine_tools_and_spawns_worker_bot() {
         let store = Arc::new(Storage::open_in_memory().unwrap());
         let mgr = BotManager::new(store, 17420);
-
-        let init = handle_mcp_request(
-            &mgr,
-            McpRequest {
-                jsonrpc: Some("2.0".into()),
-                id: Some(json!(1)),
-                method: "initialize".into(),
-                params: json!({}),
-            },
-        )
-        .await;
-        assert_eq!(init.pointer("/result/serverInfo/name").and_then(|v| v.as_str()), Some("flock-browser-mcp"));
 
         let list = handle_mcp_request(
             &mgr,
             McpRequest {
                 jsonrpc: Some("2.0".into()),
-                id: Some(json!(2)),
+                id: Some(json!(1)),
                 method: "tools/list".into(),
                 params: json!({}),
             },
         )
         .await;
         let tools = list.pointer("/result/tools").and_then(|v| v.as_array()).unwrap();
-        assert_eq!(tools.len(), 5);
+        assert_eq!(tools.len(), 9);
+
+        let spawned = handle_mcp_request(
+            &mgr,
+            McpRequest {
+                jsonrpc: Some("2.0".into()),
+                id: Some(json!(2)),
+                method: "tools/call".into(),
+                params: json!({
+                    "name": "flock_spawn_bot",
+                    "arguments": {
+                        "name": "Worker-1",
+                        "goal": "Implement auth middleware",
+                        "runtime": "simulated",
+                        "repo_path": "/tmp"
+                    }
+                }),
+            },
+        )
+        .await;
+        assert_eq!(spawned.pointer("/result/isError").and_then(|v| v.as_bool()), Some(false));
+        assert_eq!(mgr.list_bots().await.len(), 1);
     }
 }

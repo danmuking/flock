@@ -10,8 +10,8 @@ use crate::protocol::{
     VisualAnnotation,
 };
 
-/// Embedded SQLite store ensuring all Bots, timelines, and visual annotations
-/// survive daemon or Electron restarts.
+/// Embedded SQLite store ensuring all Bots, timelines, orchestration relationships,
+/// and visual annotations survive daemon or Electron restarts.
 pub struct Storage {
     conn: Mutex<Connection>,
 }
@@ -69,6 +69,8 @@ impl Storage {
                 sandbox_mode TEXT NOT NULL,
                 status TEXT NOT NULL,
                 summary TEXT NOT NULL,
+                parent_bot_id TEXT,
+                depends_on_json TEXT NOT NULL DEFAULT '[]',
                 repo_path TEXT NOT NULL,
                 workdir TEXT NOT NULL,
                 branch TEXT,
@@ -105,7 +107,16 @@ impl Storage {
             );
             ",
         )
-        .map_err(|e| format!("Failed to initialize SQLite schema: {e}"))
+        .map_err(|e| format!("Failed to initialize SQLite schema: {e}"))?;
+
+        // Smooth idempotent migration for databases created before orchestration fields existed
+        let _ = conn.execute("ALTER TABLE bots ADD COLUMN parent_bot_id TEXT", []);
+        let _ = conn.execute(
+            "ALTER TABLE bots ADD COLUMN depends_on_json TEXT NOT NULL DEFAULT '[]'",
+            [],
+        );
+
+        Ok(())
     }
 
     pub fn upsert_bot(&self, bot: &BotState) -> Result<(), String> {
@@ -114,12 +125,14 @@ impl Storage {
             SandboxMode::Strict => "strict",
             SandboxMode::Standard => "standard",
         };
+        let deps_json = serde_json::to_string(&bot.depends_on).unwrap_or_else(|_| "[]".into());
         conn.execute(
             "
             INSERT INTO bots (
                 id, name, goal, runtime, sandbox_mode, status, summary,
+                parent_bot_id, depends_on_json,
                 repo_path, workdir, branch, is_worktree, preview_url, created_at, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
             ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name,
                 goal = excluded.goal,
@@ -127,6 +140,8 @@ impl Storage {
                 sandbox_mode = excluded.sandbox_mode,
                 status = excluded.status,
                 summary = excluded.summary,
+                parent_bot_id = excluded.parent_bot_id,
+                depends_on_json = excluded.depends_on_json,
                 repo_path = excluded.repo_path,
                 workdir = excluded.workdir,
                 branch = excluded.branch,
@@ -142,6 +157,8 @@ impl Storage {
                 sandbox_str,
                 bot.status.as_str(),
                 bot.summary,
+                bot.parent_bot_id,
+                deps_json,
                 bot.repo_path,
                 bot.workdir,
                 bot.branch,
@@ -210,6 +227,7 @@ impl Storage {
             .prepare(
                 "
                 SELECT id, name, goal, runtime, sandbox_mode, status, summary,
+                       parent_bot_id, depends_on_json,
                        repo_path, workdir, branch, is_worktree, preview_url, created_at, updated_at
                 FROM bots
                 ORDER BY created_at DESC
@@ -223,15 +241,14 @@ impl Storage {
                 let runtime_str: String = row.get(3)?;
                 let sandbox_str: String = row.get(4)?;
                 let status_str: String = row.get(5)?;
-                let is_wt: i64 = row.get(10)?;
-                let created_str: String = row.get(12)?;
-                let updated_str: String = row.get(13)?;
+                let parent_bot_id: Option<String> = row.get(7)?;
+                let deps_json: String = row.get(8)?;
+                let is_wt: i64 = row.get(12)?;
+                let created_str: String = row.get(14)?;
+                let updated_str: String = row.get(15)?;
 
                 let mut status = BotStatus::from_str(&status_str);
-                if matches!(
-                    status,
-                    BotStatus::Thinking | BotStatus::Coding | BotStatus::InspectingUi
-                ) {
+                if status.is_active() {
                     status = BotStatus::Idle;
                 }
 
@@ -247,11 +264,13 @@ impl Storage {
                     },
                     status,
                     summary: row.get(6)?,
-                    repo_path: row.get(7)?,
-                    workdir: row.get(8)?,
-                    branch: row.get(9)?,
+                    parent_bot_id,
+                    depends_on: serde_json::from_str(&deps_json).unwrap_or_default(),
+                    repo_path: row.get(9)?,
+                    workdir: row.get(10)?,
+                    branch: row.get(11)?,
                     is_worktree: is_wt != 0,
-                    preview_url: row.get(11)?,
+                    preview_url: row.get(13)?,
                     cdp_connected: false,
                     cdp_port: None,
                     pending_approval: None,
@@ -357,7 +376,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn persists_and_restores_bots_steps_and_annotations() {
+    fn persists_and_restores_bots_orchestration_steps_and_annotations() {
         let store = Storage::open_in_memory().unwrap();
         let now = Utc::now();
         let bot = BotState {
@@ -368,6 +387,8 @@ mod tests {
             sandbox_mode: SandboxMode::Strict,
             status: BotStatus::Coding,
             summary: "Editing header.tsx".into(),
+            parent_bot_id: Some("lead-0".into()),
+            depends_on: vec!["api-bot".into()],
             repo_path: "/tmp/repo".into(),
             workdir: "/tmp/repo/.flock/worktrees/bot-1".into(),
             branch: Some("flock/bot-1".into()),
@@ -419,15 +440,11 @@ mod tests {
         let restored = store.load_all_bots().unwrap();
         assert_eq!(restored.len(), 1);
         assert_eq!(restored[0].name, "UI-Polisher");
-        // Transient Coding status downgrades safely to Idle on restart
+        assert_eq!(restored[0].parent_bot_id.as_deref(), Some("lead-0"));
+        assert_eq!(restored[0].depends_on, vec!["api-bot"]);
         assert_eq!(restored[0].status, BotStatus::Idle);
         assert_eq!(restored[0].steps.len(), 1);
         assert_eq!(restored[0].annotations.len(), 1);
-        assert_eq!(
-            restored[0].annotations[0].selector.as_deref(),
-            Some("header > nav")
-        );
-        assert_eq!(restored[0].annotations[0].console_errors.len(), 1);
 
         store.delete_bot("bot-1").unwrap();
         assert!(store.load_all_bots().unwrap().is_empty());

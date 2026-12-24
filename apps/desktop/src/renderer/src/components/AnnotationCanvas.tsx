@@ -143,7 +143,7 @@ export const AnnotationCanvas: React.FC<AnnotationCanvasProps> = ({
           type="button"
           onMouseDown={(e) => e.stopPropagation()}
           onClick={onClearHighlights}
-          className="pointer-events-auto absolute right-3 bottom-3 z-30 flex items-center gap-1 rounded-full border border-white/15 bg-zinc-950/90 px-2.5 py-1 text-[11px] text-zinc-300 shadow-lg backdrop-blur-md hover:text-white"
+          className="pointer-events-auto absolute right-3 bottom-3 z-30 flex items-center gap-1 rounded-full border border-zinc-200 bg-white/95 px-2.5 py-1 text-[11px] font-medium text-zinc-700 shadow-lg backdrop-blur-md hover:text-zinc-950 dark:border-white/15 dark:bg-zinc-950/90 dark:text-zinc-300 dark:hover:text-white"
         >
           <X className="h-3 w-3" />
           Clear Bot Marks
@@ -161,9 +161,9 @@ export const AnnotationCanvas: React.FC<AnnotationCanvasProps> = ({
             width: `${ann.rect.width * 100}%`,
             height: `${ann.rect.height * 100}%`
           }}
-          className="absolute rounded-md border border-indigo-400/60 bg-indigo-500/10 pointer-events-none transition-opacity"
+          className="absolute rounded-md border border-indigo-500/70 bg-indigo-500/10 pointer-events-none transition-opacity"
         >
-          <span className="absolute -top-2.5 -left-2.5 flex h-5 w-5 items-center justify-center rounded-full bg-indigo-500 text-[10px] font-semibold text-white shadow">
+          <span className="absolute -top-2.5 -left-2.5 flex h-5 w-5 items-center justify-center rounded-full bg-indigo-600 text-[10px] font-semibold text-white shadow">
             {idx + 1}
           </span>
         </div>
@@ -178,7 +178,7 @@ export const AnnotationCanvas: React.FC<AnnotationCanvasProps> = ({
             width: `${draftRect.width * 100}%`,
             height: `${draftRect.height * 100}%`
           }}
-          className="absolute rounded-md border-2 border-indigo-400 bg-indigo-500/15 shadow-[0_0_24px_rgba(99,102,241,0.35)]"
+          className="absolute rounded-md border-2 border-indigo-500 bg-indigo-500/15 shadow-[0_0_24px_rgba(99,102,241,0.28)]"
         />
       )}
 
@@ -192,7 +192,7 @@ export const AnnotationCanvas: React.FC<AnnotationCanvasProps> = ({
               width: `${pendingRect.width * 100}%`,
               height: `${pendingRect.height * 100}%`
             }}
-            className="absolute rounded-md border-2 border-indigo-400 bg-indigo-500/15"
+            className="absolute rounded-md border-2 border-indigo-500 bg-indigo-500/15"
           />
           <form
             onSubmit={handleSend}
@@ -201,19 +201,19 @@ export const AnnotationCanvas: React.FC<AnnotationCanvasProps> = ({
               left: `${Math.min(68, Math.max(2, pendingRect.x * 100))}%`,
               top: `${Math.min(80, (pendingRect.y + pendingRect.height) * 100 + 2)}%`
             }}
-            className="absolute z-30 flex w-72 items-center gap-1.5 rounded-xl border border-white/15 bg-zinc-900/95 p-1.5 shadow-2xl backdrop-blur-xl pointer-events-auto"
+            className="absolute z-30 flex w-72 items-center gap-1.5 rounded-xl border border-zinc-200 bg-white/95 p-1.5 shadow-2xl backdrop-blur-xl pointer-events-auto dark:border-white/15 dark:bg-zinc-900/95"
           >
             <input
               autoFocus
               value={note}
               onChange={(e) => setNote(e.target.value)}
               placeholder="Tell this Bot what to fix here…"
-              className="flex-1 bg-transparent px-2 py-1 text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+              className="flex-1 bg-transparent px-2 py-1 text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none dark:text-zinc-100 dark:placeholder:text-zinc-500"
             />
             <button
               type="submit"
               disabled={!note.trim()}
-              className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-500 text-white hover:bg-indigo-400 disabled:opacity-40"
+              className="flex h-7 w-7 items-center justify-center rounded-lg bg-indigo-600 text-white hover:bg-indigo-500 disabled:opacity-40"
             >
               <Send className="h-3.5 w-3.5" />
             </button>
@@ -223,7 +223,7 @@ export const AnnotationCanvas: React.FC<AnnotationCanvasProps> = ({
                 setPendingRect(null)
                 setNote('')
               }}
-              className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-white/10 hover:text-zinc-200"
+              className="flex h-7 w-7 items-center justify-center rounded-lg text-zinc-400 hover:bg-zinc-100 hover:text-zinc-700 dark:hover:bg-white/10 dark:hover:text-zinc-200"
             >
               <X className="h-3.5 w-3.5" />
             </button>

@@ -1,5 +1,7 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 @layer base {
   html,
   body,
@@ -20,7 +22,7 @@
   }
 }
 
-/* Subtle custom scrollbars for timeline panels */
+/* Subtle custom scrollbars for light & dark themes */
 ::-webkit-scrollbar {
   width: 6px;
   height: 6px;
@@ -29,10 +31,16 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(24, 24, 27, 0.14);
   border-radius: 9999px;
 }
 ::-webkit-scrollbar-thumb:hover {
+  background: rgba(24, 24, 27, 0.26);
+}
+.dark ::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.12);
+}
+.dark ::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.24);
 }
 ::-webkit-scrollbar-corner {

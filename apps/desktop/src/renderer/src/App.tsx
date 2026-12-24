@@ -1,11 +1,13 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { LayoutGroup } from 'framer-motion'
-import { Minimize2, Radio } from 'lucide-react'
+import { Minimize2, Moon, Radio, Sun } from 'lucide-react'
 import { useDaemon } from './hooks/useDaemon'
 import { BotWall } from './components/BotWall'
 import { FocusView } from './components/FocusView'
 import { CommandBar } from './components/CommandBar'
 import { HudPill } from './components/HudPill'
+
+const THEME_STORAGE_KEY = 'flock:theme'
 
 export const App: React.FC = () => {
   const {
@@ -35,6 +37,20 @@ export const App: React.FC = () => {
 
   const [focusedBotId, setFocusedBotId] = useState<string | null>(null)
   const [hudMode, setHudMode] = useState(false)
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    const saved = window.localStorage.getItem(THEME_STORAGE_KEY)
+    return saved === 'dark' ? 'dark' : 'light'
+  })
+
+  useEffect(() => {
+    const root = document.documentElement
+    if (theme === 'dark') {
+      root.classList.add('dark')
+    } else {
+      root.classList.remove('dark')
+    }
+    window.localStorage.setItem(THEME_STORAGE_KEY, theme)
+  }, [theme])
 
   const focusedBot = useMemo(
     () => bots.find((b) => b.id === focusedBotId) ?? null,
@@ -64,23 +80,23 @@ export const App: React.FC = () => {
 
   return (
     <LayoutGroup>
-      <div className="flex h-full w-full flex-col bg-zinc-950 text-zinc-100">
+      <div className="flex h-full w-full flex-col bg-zinc-50 text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
         {/* Minimal macOS-friendly translucent top chrome */}
-        <header className="titlebar-drag flex h-11 shrink-0 items-center justify-between border-b border-white/5 px-4 pl-20">
+        <header className="titlebar-drag flex h-11 shrink-0 items-center justify-between border-b border-zinc-200/80 bg-white/80 px-4 pl-20 backdrop-blur-md dark:border-white/5 dark:bg-zinc-950/80">
           <div className="flex items-center gap-2.5">
-            <span className="text-sm font-semibold tracking-tight text-zinc-100">
+            <span className="text-sm font-semibold tracking-tight text-zinc-900 dark:text-zinc-100">
               Flock
             </span>
-            <span className="rounded-full border border-white/10 bg-white/5 px-2 py-0.5 text-[10px] text-zinc-400">
+            <span className="rounded-full border border-zinc-200 bg-zinc-100 px-2 py-0.5 text-[10px] font-medium text-zinc-600 dark:border-white/10 dark:bg-white/5 dark:text-zinc-400">
               {bots.length} {bots.length === 1 ? 'Bot' : 'Bots'}
             </span>
           </div>
 
-          <div className="titlebar-no-drag flex items-center gap-3">
-            <div className="flex items-center gap-1.5 text-[11px] text-zinc-400">
+          <div className="titlebar-no-drag flex items-center gap-2.5">
+            <div className="flex items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">
               <Radio
                 className={`h-3 w-3 ${
-                  connected ? 'text-emerald-400' : 'text-rose-400'
+                  connected ? 'text-emerald-500 dark:text-emerald-400' : 'text-rose-500 dark:text-rose-400'
                 }`}
               />
               {connected ? 'Rust Core Connected' : 'Daemon Offline'}
@@ -88,8 +104,27 @@ export const App: React.FC = () => {
 
             <button
               type="button"
+              onClick={() =>
+                setTheme((t) => (t === 'light' ? 'dark' : 'light'))
+              }
+              className="flex h-7 w-7 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300 dark:hover:bg-white/10"
+              title={
+                theme === 'light'
+                  ? 'Switch to dark mode'
+                  : 'Switch to light mode'
+              }
+            >
+              {theme === 'light' ? (
+                <Moon className="h-3.5 w-3.5" />
+              ) : (
+                <Sun className="h-3.5 w-3.5" />
+              )}
+            </button>
+
+            <button
+              type="button"
               onClick={() => void toggleHud(true)}
-              className="flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2 py-1 text-[11px] text-zinc-300 hover:bg-white/10"
+              className="flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300 dark:hover:bg-white/10"
               title="Switch to floating HUD Pill mode"
             >
               <Minimize2 className="h-3 w-3" />
@@ -103,6 +138,7 @@ export const App: React.FC = () => {
           {focusedBot ? (
             <FocusView
               bot={focusedBot}
+              theme={theme}
               terminalLog={terminalLogs[focusedBot.id] ?? ''}
               viewportFrame={viewportFrames[focusedBot.id]}
               onBack={() => setFocusedBotId(null)}

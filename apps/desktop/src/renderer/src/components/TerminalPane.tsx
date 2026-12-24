@@ -5,16 +5,31 @@ import '@xterm/xterm/css/xterm.css'
 
 interface TerminalPaneProps {
   log: string
+  theme: 'light' | 'dark'
   onInput: (data: string) => void
   onResize: (cols: number, rows: number) => void
 }
 
+const LIGHT_XTERM_THEME = {
+  background: '#ffffff',
+  foreground: '#18181b',
+  cursor: '#4f46e5',
+  selectionBackground: 'rgba(99, 102, 241, 0.22)'
+}
+
+const DARK_XTERM_THEME = {
+  background: '#09090b',
+  foreground: '#e4e4e7',
+  cursor: '#818cf8',
+  selectionBackground: 'rgba(99, 102, 241, 0.35)'
+}
+
 /**
  * Interactive ANSI terminal mounted strictly on-demand when the user toggles `CLI` view.
- * Keeps the main Bot UI clean by default while providing full keyboard/arrow-key PTY access.
  */
 export const TerminalPane: React.FC<TerminalPaneProps> = ({
   log,
+  theme,
   onInput,
   onResize
 }) => {
@@ -31,12 +46,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       fontSize: 12,
       fontFamily:
         'ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace',
-      theme: {
-        background: '#09090b',
-        foreground: '#e4e4e7',
-        cursor: '#818cf8',
-        selectionBackground: 'rgba(99, 102, 241, 0.35)'
-      },
+      theme: theme === 'dark' ? DARK_XTERM_THEME : LIGHT_XTERM_THEME,
       convertEol: true
     })
 
@@ -77,9 +87,15 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       term.dispose()
       termRef.current = null
     }
-    // Mount once per CLI toggle; incremental log updates are handled below
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  useEffect(() => {
+    if (termRef.current) {
+      termRef.current.options.theme =
+        theme === 'dark' ? DARK_XTERM_THEME : LIGHT_XTERM_THEME
+    }
+  }, [theme])
 
   useEffect(() => {
     const term = termRef.current
@@ -95,5 +111,10 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
     }
   }, [log])
 
-  return <div ref={hostRef} className="h-full w-full overflow-hidden p-2" />
+  return (
+    <div
+      ref={hostRef}
+      className="h-full w-full overflow-hidden bg-white p-2 dark:bg-zinc-950"
+    />
+  )
 }

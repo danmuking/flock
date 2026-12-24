@@ -51,7 +51,6 @@ export const CommandBar: React.FC<CommandBarProps> = ({
   const [sandboxMode, setSandboxMode] = useState<SandboxMode>('strict')
   const voice = useVoiceInput((transcript) => setGoal(transcript))
 
-  // ⌘K / Ctrl+K focuses the dispatch pill immediately
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -106,22 +105,22 @@ export const CommandBar: React.FC<CommandBarProps> = ({
     <div className="pointer-events-none fixed inset-x-0 bottom-5 z-30 flex justify-center px-4">
       <form
         onSubmit={handleSubmit}
-        className="pointer-events-auto flex w-full max-w-2xl flex-col gap-2 rounded-2xl border border-white/15 bg-zinc-900/90 p-2 shadow-[0_20px_60px_rgba(0,0,0,0.65)] backdrop-blur-2xl"
+        className="pointer-events-auto flex w-full max-w-2xl flex-col gap-2 rounded-2xl border border-zinc-200/90 bg-white/95 p-2 shadow-[0_14px_44px_rgba(15,23,42,0.12)] backdrop-blur-2xl dark:border-white/15 dark:bg-zinc-900/90 dark:shadow-[0_20px_60px_rgba(0,0,0,0.65)]"
       >
         <div className="flex items-center gap-2 px-1.5">
-          <Sparkles className="h-4 w-4 shrink-0 text-indigo-400" />
+          <Sparkles className="h-4 w-4 shrink-0 text-indigo-500 dark:text-indigo-400" />
           <input
             ref={inputRef}
             value={goal}
             onChange={(e) => setGoal(e.target.value)}
             placeholder="Dispatch a new Bot… (⌘K)"
-            className="flex-1 bg-transparent py-1.5 text-sm text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+            className="flex-1 bg-transparent py-1.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none dark:text-zinc-100 dark:placeholder:text-zinc-500"
           />
 
           <select
             value={runtime}
             onChange={(e) => setRuntime(e.target.value as AgentRuntime)}
-            className="rounded-lg border border-white/10 bg-zinc-950/80 px-2 py-1 text-[11px] text-zinc-300 focus:outline-none"
+            className="rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-1 text-[11px] font-medium text-zinc-700 focus:outline-none dark:border-white/10 dark:bg-zinc-950/80 dark:text-zinc-300"
           >
             {RUNTIMES.map((r) => (
               <option key={r.id} value={r.id}>
@@ -135,8 +134,8 @@ export const CommandBar: React.FC<CommandBarProps> = ({
             onClick={() => void handlePickRepo()}
             className={`flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] transition-colors ${
               repoPath || showRepoField
-                ? 'border-sky-500/40 bg-sky-500/15 text-sky-200'
-                : 'border-white/10 text-zinc-400 hover:text-zinc-200'
+                ? 'border-sky-300 bg-sky-50 text-sky-700 dark:border-sky-500/40 dark:bg-sky-500/15 dark:text-sky-200'
+                : 'border-zinc-200 text-zinc-500 hover:bg-zinc-50 hover:text-zinc-800 dark:border-white/10 dark:text-zinc-400 dark:hover:text-zinc-200'
             }`}
             title={repoPath ? `Project: ${repoPath}` : 'Choose project folder'}
           >
@@ -152,8 +151,8 @@ export const CommandBar: React.FC<CommandBarProps> = ({
               onClick={() => setShowDepField((v) => !v)}
               className={`flex h-7 w-7 items-center justify-center rounded-lg border text-xs transition-colors ${
                 dependsOnId || showDepField
-                  ? 'border-violet-500/50 bg-violet-500/15 text-violet-300'
-                  : 'border-white/10 text-zinc-400 hover:text-zinc-200'
+                  ? 'border-violet-300 bg-violet-50 text-violet-700 dark:border-violet-500/50 dark:bg-violet-500/15 dark:text-violet-300'
+                  : 'border-zinc-200 text-zinc-500 hover:bg-zinc-50 hover:text-zinc-800 dark:border-white/10 dark:text-zinc-400 dark:hover:text-zinc-200'
               }`}
               title="Chain after an existing Bot (depends_on handoff)"
             >
@@ -168,8 +167,8 @@ export const CommandBar: React.FC<CommandBarProps> = ({
             }
             className={`flex h-7 w-7 items-center justify-center rounded-lg border text-xs transition-colors ${
               sandboxMode === 'strict'
-                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
-                : 'border-white/10 text-zinc-500 hover:text-zinc-300'
+                ? 'border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300'
+                : 'border-zinc-200 text-zinc-400 hover:text-zinc-700 dark:border-white/10 dark:text-zinc-500 dark:hover:text-zinc-300'
             }`}
             title={
               sandboxMode === 'strict'
@@ -185,8 +184,8 @@ export const CommandBar: React.FC<CommandBarProps> = ({
             onClick={() => setShowUrlField((v) => !v)}
             className={`flex h-7 w-7 items-center justify-center rounded-lg border text-xs transition-colors ${
               showUrlField || previewUrl
-                ? 'border-indigo-500/50 bg-indigo-500/15 text-indigo-300'
-                : 'border-white/10 text-zinc-400 hover:text-zinc-200'
+                ? 'border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-500/50 dark:bg-indigo-500/15 dark:text-indigo-300'
+                : 'border-zinc-200 text-zinc-500 hover:bg-zinc-50 hover:text-zinc-800 dark:border-white/10 dark:text-zinc-400 dark:hover:text-zinc-200'
             }`}
             title="Attach live browser preview URL"
           >
@@ -199,8 +198,8 @@ export const CommandBar: React.FC<CommandBarProps> = ({
               onClick={voice.toggle}
               className={`flex h-7 w-7 items-center justify-center rounded-lg border text-xs transition-colors ${
                 voice.listening
-                  ? 'border-rose-500/60 bg-rose-500/20 text-rose-300 animate-pulse'
-                  : 'border-white/10 text-zinc-400 hover:text-zinc-200'
+                  ? 'border-rose-300 bg-rose-50 text-rose-600 animate-pulse dark:border-rose-500/60 dark:bg-rose-500/20 dark:text-rose-300'
+                  : 'border-zinc-200 text-zinc-500 hover:bg-zinc-50 hover:text-zinc-800 dark:border-white/10 dark:text-zinc-400 dark:hover:text-zinc-200'
               }`}
               title={voice.listening ? 'Stop listening' : 'Voice dispatch'}
             >
@@ -215,19 +214,19 @@ export const CommandBar: React.FC<CommandBarProps> = ({
           <button
             type="submit"
             disabled={!goal.trim() || disabled}
-            className="flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-500 text-white shadow hover:bg-indigo-400 disabled:opacity-40"
+            className="flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-xs hover:bg-indigo-500 disabled:opacity-40"
           >
             <ArrowUp className="h-4 w-4" />
           </button>
         </div>
 
         {showDepField && bots.length > 0 && (
-          <div className="flex items-center gap-2 border-t border-white/5 px-2 pt-2">
+          <div className="flex items-center gap-2 border-t border-zinc-100 px-2 pt-2 dark:border-white/5">
             <span className="text-[11px] text-zinc-500">Run After Bot</span>
             <select
               value={dependsOnId}
               onChange={(e) => setDependsOnId(e.target.value)}
-              className="flex-1 rounded-md border border-white/10 bg-zinc-950/90 px-2 py-1 text-xs text-zinc-200 focus:outline-none"
+              className="flex-1 rounded-md border border-zinc-200 bg-zinc-50 px-2 py-1 text-xs text-zinc-800 focus:outline-none dark:border-white/10 dark:bg-zinc-950/90 dark:text-zinc-200"
             >
               <option value="">None (start immediately)</option>
               {bots.map((b) => (
@@ -240,25 +239,25 @@ export const CommandBar: React.FC<CommandBarProps> = ({
         )}
 
         {showRepoField && (
-          <div className="flex items-center gap-2 border-t border-white/5 px-2 pt-2">
+          <div className="flex items-center gap-2 border-t border-zinc-100 px-2 pt-2 dark:border-white/5">
             <span className="text-[11px] text-zinc-500">Project Path</span>
             <input
               value={repoPath}
               onChange={(e) => updateRepoPath(e.target.value)}
               placeholder="/path/to/your/git-repo"
-              className="flex-1 bg-transparent font-mono text-xs text-zinc-200 placeholder:text-zinc-600 focus:outline-none"
+              className="flex-1 bg-transparent font-mono text-xs text-zinc-800 placeholder:text-zinc-400 focus:outline-none dark:text-zinc-200 dark:placeholder:text-zinc-600"
             />
           </div>
         )}
 
         {showUrlField && (
-          <div className="flex items-center gap-2 border-t border-white/5 px-2 pt-2">
+          <div className="flex items-center gap-2 border-t border-zinc-100 px-2 pt-2 dark:border-white/5">
             <span className="text-[11px] text-zinc-500">Preview URL</span>
             <input
               value={previewUrl}
               onChange={(e) => setPreviewUrl(e.target.value)}
               placeholder="http://localhost:5173"
-              className="flex-1 bg-transparent text-xs text-zinc-200 placeholder:text-zinc-600 focus:outline-none"
+              className="flex-1 bg-transparent text-xs text-zinc-800 placeholder:text-zinc-400 focus:outline-none dark:text-zinc-200 dark:placeholder:text-zinc-600"
             />
           </div>
         )}

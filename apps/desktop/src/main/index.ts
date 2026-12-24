@@ -61,7 +61,7 @@ function createWindow(): void {
     minWidth: 360,
     minHeight: 68,
     show: false,
-    backgroundColor: '#09090b',
+    backgroundColor: '#fafafa',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
     vibrancy: process.platform === 'darwin' ? 'under-window' : undefined,
     visualEffectState: 'active',

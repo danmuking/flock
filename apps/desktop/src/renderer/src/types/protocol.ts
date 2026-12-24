@@ -101,6 +101,7 @@ export interface CreateBotRequest {
 export type BrowserAction =
   | { action: 'click'; x: number; y: number }
   | { action: 'type'; text: string }
+  | { action: 'key_press'; key: string }
   | { action: 'scroll'; delta_x: number; delta_y: number }
   | { action: 'reload' }
   | { action: 'capture' }
@@ -125,6 +126,7 @@ declare global {
     flockNative?: {
       platform: string
       setHudMode: (enabled: boolean) => Promise<void>
+      pickDirectory: () => Promise<string | null>
     }
   }
 }

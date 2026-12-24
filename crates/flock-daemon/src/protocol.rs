@@ -206,12 +206,13 @@ pub struct CreateBotRequest {
     pub enable_cdp: Option<bool>,
 }
 
-/// Browser remote interaction actions sent from UI Interact mode or Bot HTTP tools.
+/// Browser remote interaction actions sent from UI Interact mode or Bot MCP/HTTP tools.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 pub enum BrowserAction {
     Click { x: f64, y: f64 },
     Type { text: String },
+    KeyPress { key: String },
     Scroll { delta_x: f64, delta_y: f64 },
     Reload,
     Capture,
@@ -228,6 +229,15 @@ pub enum ClientCommand {
     SendMessage {
         bot_id: String,
         text: String,
+    },
+    SendTerminalInput {
+        bot_id: String,
+        data: String,
+    },
+    ResizeTerminal {
+        bot_id: String,
+        cols: u16,
+        rows: u16,
     },
     RespondApproval {
         bot_id: String,

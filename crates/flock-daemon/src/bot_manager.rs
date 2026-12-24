@@ -5,12 +5,12 @@ use std::sync::{Arc, Mutex as StdMutex};
 
 use base64::Engine;
 use chrono::Utc;
-use portable_pty::{native_pty_system, PtySize};
+use portable_pty::{native_pty_system, MasterPty, PtySize};
 use tokio::sync::{broadcast, RwLock};
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
-use crate::cdp::CdpSession;
+use crate::cdp::{CdpSession, FrameCallback};
 use crate::cli_parser::parse_cli_output;
 use crate::guard::{evaluate_command, GuardDecision};
 use crate::protocol::{
@@ -24,9 +24,15 @@ use crate::workspace::{
     cleanup_workspace, get_diff_summary, merge_worktree_to_main, provision_workspace,
 };
 
+struct PtyHandle {
+    writer: Arc<StdMutex<Box<dyn Write + Send>>>,
+    master: Arc<StdMutex<Box<dyn MasterPty + Send>>>,
+}
+
 struct LiveBotEntry {
     state: BotState,
-    pty_writer: Option<Arc<StdMutex<Box<dyn Write + Send>>>>,
+    custom_command: Option<String>,
+    pty: Option<PtyHandle>,
     cdp: Option<Arc<CdpSession>>,
 }
 
@@ -51,7 +57,8 @@ impl BotManager {
                         bot.id.clone(),
                         LiveBotEntry {
                             state: bot,
-                            pty_writer: None,
+                            custom_command: None,
+                            pty: None,
                             cdp: None,
                         },
                     );
@@ -135,16 +142,11 @@ impl BotManager {
             updated_at: now,
         };
 
-        let pty_writer = match runtime {
+        let custom_command = req.command.clone();
+        let pty = match runtime {
             AgentRuntime::Simulated => None,
             AgentRuntime::ClaudeCode | AgentRuntime::Codex | AgentRuntime::Shell => {
-                let cmd_line = req.command.unwrap_or_else(|| match runtime {
-                    AgentRuntime::ClaudeCode => "claude".to_string(),
-                    AgentRuntime::Codex => "codex".to_string(),
-                    AgentRuntime::Shell => std::env::var("SHELL").unwrap_or_else(|_| "bash".into()),
-                    AgentRuntime::Simulated => String::new(),
-                });
-
+                let cmd_line = resolve_runtime_command(&runtime, custom_command.as_deref());
                 match self.spawn_pty_process(
                     &bot_id,
                     &runtime,
@@ -152,7 +154,7 @@ impl BotManager {
                     &isolated.workdir,
                     &cmd_line,
                 ) {
-                    Ok(writer) => Some(writer),
+                    Ok(handle) => Some(handle),
                     Err(err) => {
                         warn!("PTY spawn failed for {bot_id}: {err}; falling back to simulated");
                         None
@@ -161,13 +163,16 @@ impl BotManager {
             }
         };
 
+        let writer_opt = pty.as_ref().map(|p| p.writer.clone());
+
         {
             let mut map = self.bots.write().await;
             map.insert(
                 bot_id.clone(),
                 LiveBotEntry {
                     state: bot_state.clone(),
-                    pty_writer: pty_writer.clone(),
+                    custom_command,
+                    pty,
                     cdp: None,
                 },
             );
@@ -180,7 +185,6 @@ impl BotManager {
             bot: bot_state.clone(),
         });
 
-        // Auto-attach isolated headless Chromium CDP session when preview_url is HTTP(S) or explicitly requested
         let should_attach_cdp = req
             .enable_cdp
             .unwrap_or_else(|| preview_url.starts_with("http://") || preview_url.starts_with("https://"));
@@ -194,7 +198,7 @@ impl BotManager {
             });
         }
 
-        if let Some(writer) = pty_writer {
+        if let Some(writer) = writer_opt {
             if let Ok(mut guard) = writer.lock() {
                 let _ = writeln!(guard, "{}", req.goal);
                 let _ = guard.flush();
@@ -205,6 +209,49 @@ impl BotManager {
 
         info!("Created bot {} ({:?}, {:?})", bot_state.id, bot_state.runtime, sandbox_mode);
         Ok(bot_state)
+    }
+
+    /// Automatically re-spawns a real PTY for a persisted non-simulated Bot after daemon restart.
+    async fn ensure_pty_writer(
+        &self,
+        bot_id: &str,
+    ) -> Result<Option<Arc<StdMutex<Box<dyn Write + Send>>>>, String> {
+        let need_spawn = {
+            let map = self.bots.read().await;
+            let entry = map
+                .get(bot_id)
+                .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+            if let Some(pty) = &entry.pty {
+                return Ok(Some(pty.writer.clone()));
+            }
+            if entry.state.runtime == AgentRuntime::Simulated {
+                return Ok(None);
+            }
+            (
+                entry.state.runtime.clone(),
+                entry.state.sandbox_mode,
+                PathBuf::from(&entry.state.workdir),
+                entry.custom_command.clone(),
+            )
+        };
+
+        let (runtime, sandbox_mode, workdir, custom_cmd) = need_spawn;
+        let cmd_line = resolve_runtime_command(&runtime, custom_cmd.as_deref());
+        match self.spawn_pty_process(bot_id, &runtime, sandbox_mode, &workdir, &cmd_line) {
+            Ok(handle) => {
+                let writer = handle.writer.clone();
+                let mut map = self.bots.write().await;
+                if let Some(entry) = map.get_mut(bot_id) {
+                    entry.pty = Some(handle);
+                }
+                info!("Auto-resumed real PTY session for persisted bot {bot_id}");
+                Ok(Some(writer))
+            }
+            Err(err) => {
+                warn!("Could not auto-resume PTY for {bot_id}: {err}");
+                Ok(None)
+            }
+        }
     }
 
     pub async fn send_message(&self, bot_id: &str, text: String) -> Result<(), String> {
@@ -220,6 +267,8 @@ impl BotManager {
             return Err(reason);
         }
 
+        let writer = self.ensure_pty_writer(bot_id).await?;
+
         let step = BotTimelineStep {
             id: Uuid::new_v4().to_string(),
             kind: "user".to_string(),
@@ -227,7 +276,7 @@ impl BotManager {
             timestamp: Utc::now(),
         };
 
-        let writer = {
+        {
             let mut map = self.bots.write().await;
             let entry = map
                 .get_mut(bot_id)
@@ -241,8 +290,7 @@ impl BotManager {
             let _ = self.storage.upsert_bot(&snapshot);
             let _ = self.storage.insert_step(bot_id, &step);
             let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
-            entry.pty_writer.clone()
-        };
+        }
 
         if let Some(writer) = writer {
             if let Ok(mut guard) = writer.lock() {
@@ -253,6 +301,37 @@ impl BotManager {
             self.spawn_simulated_turn(bot_id.to_string(), text);
         }
 
+        Ok(())
+    }
+
+    /// Writes raw keystrokes from the interactive `xterm.js` pane directly into the Bot's PTY.
+    pub async fn send_terminal_input(&self, bot_id: &str, data: String) -> Result<(), String> {
+        if let Some(writer) = self.ensure_pty_writer(bot_id).await? {
+            if let Ok(mut guard) = writer.lock() {
+                let _ = guard.write_all(data.as_bytes());
+                let _ = guard.flush();
+            }
+        }
+        Ok(())
+    }
+
+    /// Synchronizes PTY dimensions when the user resizes the `xterm.js` panel.
+    pub async fn resize_terminal(&self, bot_id: &str, cols: u16, rows: u16) -> Result<(), String> {
+        let master_opt = {
+            let map = self.bots.read().await;
+            map.get(bot_id)
+                .and_then(|e| e.pty.as_ref().map(|p| p.master.clone()))
+        };
+        if let Some(master) = master_opt {
+            if let Ok(guard) = master.lock() {
+                let _ = guard.resize(PtySize {
+                    rows: rows.max(8),
+                    cols: cols.max(20),
+                    pixel_width: 0,
+                    pixel_height: 0,
+                });
+            }
+        }
         Ok(())
     }
 
@@ -294,7 +373,7 @@ impl BotManager {
             let _ = self.storage.insert_step(bot_id, &step);
             let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
 
-            (entry.pty_writer.clone(), input)
+            (entry.pty.as_ref().map(|p| p.writer.clone()), input)
         };
 
         if let Some(writer) = writer {
@@ -315,6 +394,8 @@ impl BotManager {
         url: Option<String>,
         explicit_selector: Option<String>,
     ) -> Result<VisualAnnotation, String> {
+        let writer = self.ensure_pty_writer(bot_id).await?;
+
         let (cdp_opt, workdir) = {
             let map = self.bots.read().await;
             let entry = map
@@ -323,7 +404,6 @@ impl BotManager {
             (entry.cdp.clone(), PathBuf::from(&entry.state.workdir))
         };
 
-        // Enrich annotation via live CDP session (DOM selector, element text, screenshot, console errors)
         let mut resolved_selector = explicit_selector;
         let mut element_text = None;
         let mut screenshot_path = None;
@@ -393,7 +473,7 @@ impl BotManager {
             timestamp: now,
         };
 
-        let writer = {
+        {
             let mut map = self.bots.write().await;
             let entry = map
                 .get_mut(bot_id)
@@ -409,8 +489,7 @@ impl BotManager {
             let _ = self.storage.insert_step(bot_id, &step);
             let _ = self.storage.insert_annotation(bot_id, &annotation);
             let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
-            entry.pty_writer.clone()
-        };
+        }
 
         if let Some(writer) = writer {
             if let Ok(mut guard) = writer.lock() {
@@ -440,7 +519,7 @@ impl BotManager {
 
         if let Some(cdp) = cdp_opt {
             cdp.navigate(&url).await?;
-            tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(250)).await;
             self.capture_and_broadcast_frame(bot_id, &cdp).await;
         } else if url.starts_with("http://") || url.starts_with("https://") || url.starts_with("data:") {
             let mgr = self.clone();
@@ -473,12 +552,13 @@ impl BotManager {
         match action {
             BrowserAction::Click { x, y } => cdp.click_at(x, y).await?,
             BrowserAction::Type { text } => cdp.type_text(&text).await?,
+            BrowserAction::KeyPress { key } => cdp.press_key(&key).await?,
             BrowserAction::Scroll { delta_x, delta_y } => cdp.scroll(delta_x, delta_y).await?,
             BrowserAction::Reload => cdp.reload().await?,
             BrowserAction::Capture => {}
         }
 
-        tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
         let frame = self.capture_and_broadcast_frame(bot_id, &cdp).await;
         Ok(frame)
     }
@@ -562,8 +642,8 @@ impl BotManager {
         let entry = map
             .get_mut(bot_id)
             .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
-        if let Some(writer) = &entry.pty_writer {
-            if let Ok(mut guard) = writer.lock() {
+        if let Some(pty) = &entry.pty {
+            if let Ok(mut guard) = pty.writer.lock() {
                 let _ = guard.write_all(&[0x03]);
                 let _ = guard.flush();
             }
@@ -605,7 +685,18 @@ impl BotManager {
     }
 
     async fn attach_cdp_session(&self, bot_id: &str, url: &str) {
-        match CdpSession::launch(bot_id, url).await {
+        let events_tx = self.events.clone();
+        let bot_id_for_cb = bot_id.to_string();
+        let on_frame: FrameCallback = Arc::new(move |data_base64, page_url| {
+            let _ = events_tx.send(ServerEvent::BotViewportFrame {
+                bot_id: bot_id_for_cb.clone(),
+                mime: "image/jpeg".into(),
+                data_base64,
+                url: page_url,
+            });
+        });
+
+        match CdpSession::launch(bot_id, url, Some(on_frame)).await {
             Ok(session) => {
                 let port = session.port;
                 {
@@ -624,27 +715,9 @@ impl BotManager {
                     }
                 }
 
-                // Wait briefly for initial paint, then broadcast first frame + low-overhead periodic refresh
-                tokio::time::sleep(std::time::Duration::from_millis(450)).await;
+                // Trigger one immediate initial frame so static pages paint right away
+                tokio::time::sleep(std::time::Duration::from_millis(350)).await;
                 self.capture_and_broadcast_frame(bot_id, &session).await;
-
-                let mgr = self.clone();
-                let id_c = bot_id.to_string();
-                let weak_cdp = Arc::downgrade(&session);
-                tokio::spawn(async move {
-                    let mut ticker = tokio::time::interval(std::time::Duration::from_secs(2));
-                    loop {
-                        ticker.tick().await;
-                        let Some(cdp) = weak_cdp.upgrade() else {
-                            break;
-                        };
-                        let still_exists = mgr.bots.read().await.contains_key(&id_c);
-                        if !still_exists {
-                            break;
-                        }
-                        mgr.capture_and_broadcast_frame(&id_c, &cdp).await;
-                    }
-                });
             }
             Err(err) => {
                 warn!("CDP launch skipped/failed for bot {bot_id}: {err}");
@@ -675,7 +748,7 @@ impl BotManager {
         sandbox_mode: SandboxMode,
         workdir: &PathBuf,
         command_line: &str,
-    ) -> Result<Arc<StdMutex<Box<dyn Write + Send>>>, String> {
+    ) -> Result<PtyHandle, String> {
         let pty_system = native_pty_system();
         let pair = pty_system
             .openpty(PtySize {
@@ -710,6 +783,7 @@ impl BotManager {
             .map_err(|e| e.to_string())?;
         let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
         let writer_arc = Arc::new(StdMutex::new(writer));
+        let master_arc = Arc::new(StdMutex::new(pair.master));
 
         let manager = self.clone();
         let bot_id_owned = bot_id.to_string();
@@ -744,7 +818,10 @@ impl BotManager {
             }
         });
 
-        Ok(writer_arc)
+        Ok(PtyHandle {
+            writer: writer_arc,
+            master: master_arc,
+        })
     }
 
     async fn apply_cli_signal(&self, bot_id: &str, signal: crate::cli_parser::ParsedCliSignal) {
@@ -876,6 +953,18 @@ impl BotManager {
                 )
                 .await;
         });
+    }
+}
+
+fn resolve_runtime_command(runtime: &AgentRuntime, custom: Option<&str>) -> String {
+    if let Some(c) = custom.filter(|s| !s.trim().is_empty()) {
+        return c.to_string();
+    }
+    match runtime {
+        AgentRuntime::ClaudeCode => "claude".to_string(),
+        AgentRuntime::Codex => "codex".to_string(),
+        AgentRuntime::Shell => std::env::var("SHELL").unwrap_or_else(|_| "bash".into()),
+        AgentRuntime::Simulated => String::new(),
     }
 }
 

@@ -110,6 +110,18 @@ export function useDaemon() {
     [send]
   )
 
+  const sendTerminalInput = useCallback(
+    (botId: string, data: string) =>
+      send({ type: 'send_terminal_input', bot_id: botId, data }),
+    [send]
+  )
+
+  const resizeTerminal = useCallback(
+    (botId: string, cols: number, rows: number) =>
+      send({ type: 'resize_terminal', bot_id: botId, cols, rows }),
+    [send]
+  )
+
   const respondApproval = useCallback(
     (botId: string, approve: boolean) =>
       send({ type: 'respond_approval', bot_id: botId, approve }),
@@ -175,6 +187,8 @@ export function useDaemon() {
     viewportFrames,
     createBot,
     sendMessage,
+    sendTerminalInput,
+    resizeTerminal,
     respondApproval,
     sendAnnotation,
     setPreviewUrl,

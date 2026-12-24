@@ -2,6 +2,7 @@ mod bot_manager;
 mod cdp;
 mod cli_parser;
 mod guard;
+mod mcp;
 mod protocol;
 mod sandbox;
 mod storage;
@@ -27,6 +28,7 @@ use tower_http::cors::CorsLayer;
 use tracing::{info, warn};
 
 use crate::bot_manager::BotManager;
+use crate::mcp::{handle_mcp_request, McpRequest};
 use crate::protocol::{BrowserAction, ClientCommand, CreateBotRequest, ServerEvent};
 use crate::storage::Storage;
 
@@ -51,7 +53,10 @@ async fn main() {
     let app = build_router(manager);
 
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
-    info!("flock-daemon v{} listening on http://{addr} (ws://{addr}/ws)", env!("CARGO_PKG_VERSION"));
+    info!(
+        "flock-daemon v{} listening on http://{addr} (ws://{addr}/ws, mcp: http://{addr}/mcp)",
+        env!("CARGO_PKG_VERSION")
+    );
 
     let listener = tokio::net::TcpListener::bind(addr)
         .await
@@ -65,6 +70,7 @@ async fn main() {
 pub fn build_router(manager: BotManager) -> Router {
     Router::new()
         .route("/health", get(health_handler))
+        .route("/mcp", post(mcp_handler))
         .route("/api/bots", get(list_bots_handler).post(create_bot_handler))
         .route("/api/bots/{id}/diff", get(diff_bot_handler))
         .route("/api/bots/{id}/merge", post(merge_bot_handler))
@@ -81,8 +87,16 @@ async fn health_handler() -> impl IntoResponse {
         "status": "ok",
         "service": "flock-daemon",
         "version": env!("CARGO_PKG_VERSION"),
-        "chrome_available": cdp::find_chrome_binary().is_some()
+        "chrome_available": cdp::find_chrome_binary().is_some(),
+        "mcp_endpoint": "/mcp"
     }))
+}
+
+async fn mcp_handler(
+    State(manager): State<BotManager>,
+    Json(req): Json<McpRequest>,
+) -> impl IntoResponse {
+    Json(handle_mcp_request(&manager, req).await)
 }
 
 async fn list_bots_handler(State(manager): State<BotManager>) -> impl IntoResponse {
@@ -235,6 +249,12 @@ async fn dispatch_command(manager: &BotManager, cmd: ClientCommand) -> Result<()
             Ok(())
         }
         ClientCommand::SendMessage { bot_id, text } => manager.send_message(&bot_id, text).await,
+        ClientCommand::SendTerminalInput { bot_id, data } => {
+            manager.send_terminal_input(&bot_id, data).await
+        }
+        ClientCommand::ResizeTerminal { bot_id, cols, rows } => {
+            manager.resize_terminal(&bot_id, cols, rows).await
+        }
         ClientCommand::RespondApproval { bot_id, approve } => {
             manager.respond_approval(&bot_id, approve).await
         }

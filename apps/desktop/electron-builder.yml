@@ -1,0 +1,25 @@
+appId: dev.flock.desktop
+productName: Flock
+directories:
+  output: release
+files:
+  - out/**/*
+  - package.json
+extraResources:
+  - from: resources/bin
+    to: bin
+    filter:
+      - "**/*"
+mac:
+  category: public.app-category.developer-tools
+  target:
+    - dmg
+    - zip
+linux:
+  target:
+    - AppImage
+    - tar.gz
+  category: Development
+win:
+  target:
+    - nsis

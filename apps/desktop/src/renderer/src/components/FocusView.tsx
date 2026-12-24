@@ -21,6 +21,7 @@ import type {
   NormalizedRect
 } from '../types/protocol'
 import { AnnotationCanvas } from './AnnotationCanvas'
+import { TerminalPane } from './TerminalPane'
 
 interface FocusViewProps {
   bot: BotState
@@ -28,6 +29,8 @@ interface FocusViewProps {
   viewportFrame?: string
   onBack: () => void
   onSendMessage: (text: string) => void
+  onSendTerminalInput: (data: string) => void
+  onResizeTerminal: (cols: number, rows: number) => void
   onRespondApproval: (approve: boolean) => void
   onSendAnnotation: (rect: NormalizedRect, note: string, url?: string) => void
   onSetPreviewUrl: (url: string) => void
@@ -43,6 +46,8 @@ export const FocusView: React.FC<FocusViewProps> = ({
   viewportFrame,
   onBack,
   onSendMessage,
+  onSendTerminalInput,
+  onResizeTerminal,
   onRespondApproval,
   onSendAnnotation,
   onSetPreviewUrl,
@@ -92,6 +97,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
 
   const handleCdpClick = (e: React.MouseEvent<HTMLImageElement>) => {
     if (mode !== 'interact' || !viewportRef.current) return
+    viewportRef.current.focus()
     const rect = viewportRef.current.getBoundingClientRect()
     const x = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width))
     const y = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height))
@@ -105,6 +111,28 @@ export const FocusView: React.FC<FocusViewProps> = ({
       delta_x: e.deltaX,
       delta_y: e.deltaY
     })
+  }
+
+  const handleCdpKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (mode !== 'interact' || !viewportFrame) return
+    if (e.metaKey || e.ctrlKey) return
+    const specialKeys = new Set([
+      'Enter',
+      'Backspace',
+      'Tab',
+      'Escape',
+      'ArrowUp',
+      'ArrowDown',
+      'ArrowLeft',
+      'ArrowRight'
+    ])
+    if (specialKeys.has(e.key)) {
+      e.preventDefault()
+      onBrowserInteract({ action: 'key_press', key: e.key })
+    } else if (e.key.length === 1) {
+      e.preventDefault()
+      onBrowserInteract({ action: 'type', text: e.key })
+    }
   }
 
   const openReviewDrawer = async () => {
@@ -241,7 +269,9 @@ export const FocusView: React.FC<FocusViewProps> = ({
 
           <div
             ref={viewportRef}
-            className="relative flex-1 overflow-hidden bg-zinc-950"
+            tabIndex={0}
+            onKeyDown={handleCdpKeyDown}
+            className="relative flex-1 overflow-hidden bg-zinc-950 focus:outline-none"
           >
             {viewportFrame ? (
               <img
@@ -288,7 +318,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
         <div className="flex flex-1 min-w-[290px] max-w-[380px] flex-col bg-zinc-950">
           <div className="flex h-10 items-center justify-between border-b border-white/5 px-3">
             <span className="text-xs font-medium text-zinc-400">
-              {showRawTerminal ? 'Raw Terminal' : 'Activity'}
+              {showRawTerminal ? 'Interactive Terminal' : 'Activity'}
             </span>
             <button
               type="button"
@@ -304,11 +334,17 @@ export const FocusView: React.FC<FocusViewProps> = ({
             </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-3">
+          <div
+            className={`flex-1 overflow-y-auto ${
+              showRawTerminal ? 'p-0 overflow-hidden' : 'p-3'
+            }`}
+          >
             {showRawTerminal ? (
-              <pre className="whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-zinc-300">
-                {terminalLog || 'No raw PTY output yet.'}
-              </pre>
+              <TerminalPane
+                log={terminalLog}
+                onInput={onSendTerminalInput}
+                onResize={onResizeTerminal}
+              />
             ) : (
               <div className="flex flex-col gap-2.5">
                 {bot.steps.map((step) => (

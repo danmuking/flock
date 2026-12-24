@@ -32,6 +32,7 @@ pub fn build_sandboxed_command(
         "FLOCK_API_URL",
         format!("http://127.0.0.1:{daemon_port}/api/bots/{bot_id}"),
     );
+    cmd.env("FLOCK_MCP_URL", format!("http://127.0.0.1:{daemon_port}/mcp"));
     cmd.env("FLOCK_WORKDIR", workdir.to_string_lossy().to_string());
     cmd
 }

@@ -6,6 +6,8 @@
     "build:daemon": "cargo build --release --manifest-path crates/flock-daemon/Cargo.toml",
     "test:daemon": "cargo test --manifest-path crates/flock-daemon/Cargo.toml",
     "dev:desktop": "pnpm --filter @flock/desktop dev",
-    "build:desktop": "pnpm --filter @flock/desktop build"
+    "build:desktop": "pnpm --filter @flock/desktop build",
+    "bundle:daemon": "cargo build --release --manifest-path crates/flock-daemon/Cargo.toml && mkdir -p apps/desktop/resources/bin && cp crates/flock-daemon/target/release/flock-daemon apps/desktop/resources/bin/",
+    "package:desktop": "pnpm bundle:daemon && pnpm --filter @flock/desktop package"
   }
 }

@@ -1,22 +1,57 @@
-import { app, BrowserWindow, ipcMain } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain } from 'electron'
+import { existsSync } from 'fs'
 import { join } from 'path'
 import { spawn, ChildProcess } from 'child_process'
+
+const DAEMON_PORT = Number(process.env.FLOCK_PORT || 17420)
+const DAEMON_HEALTH_URL = `http://127.0.0.1:${DAEMON_PORT}/health`
 
 let mainWindow: BrowserWindow | null = null
 let daemonProcess: ChildProcess | null = null
 let normalBounds = { width: 1360, height: 860 }
 
-function startRustDaemon(): void {
-  const customBin = process.env.FLOCK_DAEMON_BIN
-  if (!customBin) {
-    // In dev mode, users may run `pnpm dev:daemon` separately; only auto-spawn when binary path is provided.
-    return
-  }
+function resolveDaemonBinary(): string | null {
+  const exe = process.platform === 'win32' ? 'flock-daemon.exe' : 'flock-daemon'
+  const candidates = [
+    process.env.FLOCK_DAEMON_BIN,
+    join(process.resourcesPath, 'bin', exe),
+    join(__dirname, '../../../../crates/flock-daemon/target/release', exe),
+    join(__dirname, '../../../../crates/flock-daemon/target/debug', exe)
+  ].filter((p): p is string => Boolean(p))
 
-  daemonProcess = spawn(customBin, [], {
+  for (const path of candidates) {
+    if (existsSync(path)) return path
+  }
+  return null
+}
+
+async function isDaemonHealthy(): Promise<boolean> {
+  try {
+    const res = await fetch(DAEMON_HEALTH_URL, {
+      signal: AbortSignal.timeout(800)
+    })
+    return res.ok
+  } catch {
+    return false
+  }
+}
+
+async function ensureRustDaemon(): Promise<void> {
+  if (await isDaemonHealthy()) return
+
+  const bin = resolveDaemonBinary()
+  if (!bin) return
+
+  daemonProcess = spawn(bin, [], {
     stdio: 'ignore',
-    env: { ...process.env }
+    env: { ...process.env, FLOCK_PORT: String(DAEMON_PORT) }
   })
+
+  // Wait up to 4s for the Rust daemon to accept connections before showing the window
+  for (let i = 0; i < 20; i++) {
+    if (await isDaemonHealthy()) break
+    await new Promise((r) => setTimeout(r, 200))
+  }
 }
 
 function createWindow(): void {
@@ -61,8 +96,17 @@ ipcMain.handle('flock:set-hud-mode', (_event, enabled: boolean) => {
   }
 })
 
-app.whenReady().then(() => {
-  startRustDaemon()
+ipcMain.handle('flock:pick-directory', async () => {
+  if (!mainWindow) return null
+  const result = await dialog.showOpenDialog(mainWindow, {
+    properties: ['openDirectory']
+  })
+  if (result.canceled || result.filePaths.length === 0) return null
+  return result.filePaths[0]
+})
+
+app.whenReady().then(async () => {
+  await ensureRustDaemon()
   createWindow()
 
   app.on('activate', () => {

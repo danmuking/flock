@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { ArrowUp, Globe, Shield, Sparkles } from 'lucide-react'
+import { ArrowUp, FolderGit2, Globe, Shield, Sparkles } from 'lucide-react'
 import type {
   AgentRuntime,
   CreateBotRequest,
@@ -18,6 +18,8 @@ const RUNTIMES: { id: AgentRuntime; label: string }[] = [
   { id: 'shell', label: 'Shell' }
 ]
 
+const REPO_STORAGE_KEY = 'flock:last_repo_path'
+
 export const CommandBar: React.FC<CommandBarProps> = ({
   disabled,
   onDispatch
@@ -25,7 +27,11 @@ export const CommandBar: React.FC<CommandBarProps> = ({
   const inputRef = useRef<HTMLInputElement | null>(null)
   const [goal, setGoal] = useState('')
   const [previewUrl, setPreviewUrl] = useState('')
+  const [repoPath, setRepoPath] = useState(
+    () => window.localStorage.getItem(REPO_STORAGE_KEY) ?? ''
+  )
   const [showUrlField, setShowUrlField] = useState(false)
+  const [showRepoField, setShowRepoField] = useState(false)
   const [runtime, setRuntime] = useState<AgentRuntime>('simulated')
   const [sandboxMode, setSandboxMode] = useState<SandboxMode>('strict')
 
@@ -41,6 +47,26 @@ export const CommandBar: React.FC<CommandBarProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
 
+  const updateRepoPath = (next: string) => {
+    setRepoPath(next)
+    if (next.trim()) {
+      window.localStorage.setItem(REPO_STORAGE_KEY, next.trim())
+    } else {
+      window.localStorage.removeItem(REPO_STORAGE_KEY)
+    }
+  }
+
+  const handlePickRepo = async () => {
+    if (window.flockNative?.pickDirectory) {
+      const picked = await window.flockNative.pickDirectory()
+      if (picked) {
+        updateRepoPath(picked)
+        return
+      }
+    }
+    setShowRepoField((v) => !v)
+  }
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault()
     if (!goal.trim() || disabled) return
@@ -48,10 +74,15 @@ export const CommandBar: React.FC<CommandBarProps> = ({
       goal: goal.trim(),
       runtime,
       sandbox_mode: sandboxMode,
+      repo_path: repoPath.trim() || undefined,
       preview_url: previewUrl.trim() || undefined
     })
     setGoal('')
   }
+
+  const shortRepoLabel = repoPath
+    ? repoPath.split(/[/\\]/).filter(Boolean).pop() ?? repoPath
+    : null
 
   return (
     <div className="pointer-events-none fixed inset-x-0 bottom-5 z-30 flex justify-center px-4">
@@ -80,6 +111,22 @@ export const CommandBar: React.FC<CommandBarProps> = ({
               </option>
             ))}
           </select>
+
+          <button
+            type="button"
+            onClick={() => void handlePickRepo()}
+            className={`flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] transition-colors ${
+              repoPath || showRepoField
+                ? 'border-sky-500/40 bg-sky-500/15 text-sky-200'
+                : 'border-white/10 text-zinc-400 hover:text-zinc-200'
+            }`}
+            title={repoPath ? `Project: ${repoPath}` : 'Choose project folder'}
+          >
+            <FolderGit2 className="h-3.5 w-3.5" />
+            {shortRepoLabel && (
+              <span className="max-w-[96px] truncate">{shortRepoLabel}</span>
+            )}
+          </button>
 
           <button
             type="button"
@@ -121,6 +168,18 @@ export const CommandBar: React.FC<CommandBarProps> = ({
             <ArrowUp className="h-4 w-4" />
           </button>
         </div>
+
+        {showRepoField && (
+          <div className="flex items-center gap-2 border-t border-white/5 px-2 pt-2">
+            <span className="text-[11px] text-zinc-500">Project Path</span>
+            <input
+              value={repoPath}
+              onChange={(e) => updateRepoPath(e.target.value)}
+              placeholder="/path/to/your/git-repo"
+              className="flex-1 bg-transparent font-mono text-xs text-zinc-200 placeholder:text-zinc-600 focus:outline-none"
+            />
+          </div>
+        )}
 
         {showUrlField && (
           <div className="flex items-center gap-2 border-t border-white/5 px-2 pt-2">

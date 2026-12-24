@@ -52,12 +52,24 @@ pnpm install
 pnpm dev:desktop
 ```
 
-### 3. Run Verification Tests
+The Electron app automatically detects a running `flock-daemon` (or spawns the bundled Rust binary on startup).
+
+### 3. Connect Claude Code / Codex to Flock's Built-in MCP Server
+
+Every Bot receives `FLOCK_BOT_ID` and `FLOCK_MCP_URL=http://127.0.0.1:17420/mcp` automatically. Point any MCP client at `http://127.0.0.1:17420/mcp` to use:
+- `flock_browser_navigate`
+- `flock_browser_click`
+- `flock_browser_type`
+- `flock_browser_screenshot`
+- `flock_browser_console_errors`
+
+### 4. Package & Verify
 
 ```bash
 pnpm test:daemon
 pnpm --filter @flock/desktop typecheck
 pnpm --filter @flock/desktop build
+pnpm package:desktop
 ```
 
 ## License

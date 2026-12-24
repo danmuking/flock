@@ -15,6 +15,8 @@ export const App: React.FC = () => {
     viewportFrames,
     createBot,
     sendMessage,
+    sendTerminalInput,
+    resizeTerminal,
     respondApproval,
     sendAnnotation,
     setPreviewUrl,
@@ -99,6 +101,12 @@ export const App: React.FC = () => {
               viewportFrame={viewportFrames[focusedBot.id]}
               onBack={() => setFocusedBotId(null)}
               onSendMessage={(text) => sendMessage(focusedBot.id, text)}
+              onSendTerminalInput={(data) =>
+                sendTerminalInput(focusedBot.id, data)
+              }
+              onResizeTerminal={(cols, rows) =>
+                resizeTerminal(focusedBot.id, cols, rows)
+              }
               onRespondApproval={(approve) =>
                 respondApproval(focusedBot.id, approve)
               }

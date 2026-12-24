@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react'
 import {
   ArrowUp,
+  AtSign,
   FolderGit2,
   Globe,
   Link2,
@@ -13,13 +14,20 @@ import type {
   AgentRuntime,
   BotState,
   CreateBotRequest,
-  SandboxMode
+  SandboxMode,
+  SkillConfig
 } from '../types/protocol'
 import { useVoiceInput } from '../hooks/useVoiceInput'
+import {
+  buildMentionOptions,
+  extractMentionTrigger,
+  MentionPopover
+} from './MentionPopover'
 
 interface NewBotStageProps {
   disabled: boolean
   bots: BotState[]
+  skills: SkillConfig[]
   onDispatch: (req: CreateBotRequest) => void
 }
 
@@ -35,8 +43,8 @@ const RUNTIMES: { id: AgentRuntime; label: string }[] = [
 
 const QUICK_STARTERS = [
   'Refactor authentication flow and add unit tests',
-  'Polish mobile responsive navigation and check live preview',
-  'Audit API error handling and fix edge cases'
+  '@skill:ui-polish Inspect mobile responsive navigation and live preview',
+  '@skill:code-review Audit API error handling and fix edge cases'
 ]
 
 const REPO_STORAGE_KEY = 'flock:last_repo_path'
@@ -44,6 +52,7 @@ const REPO_STORAGE_KEY = 'flock:last_repo_path'
 export const NewBotStage: React.FC<NewBotStageProps> = ({
   disabled,
   bots,
+  skills,
   onDispatch
 }) => {
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
@@ -58,6 +67,11 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
   const [showDepField, setShowDepField] = useState(false)
   const [runtime, setRuntime] = useState<AgentRuntime>('simulated')
   const [sandboxMode, setSandboxMode] = useState<SandboxMode>('strict')
+  const [mentionTrigger, setMentionTrigger] = useState<{
+    start: number
+    query: string
+  } | null>(null)
+  const [mentionIdx, setMentionIdx] = useState(0)
   const voice = useVoiceInput((transcript) => setGoal(transcript))
 
   useEffect(() => {
@@ -67,6 +81,48 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
     return () =>
       window.removeEventListener('flock:focus-dispatch', onFocusDispatch)
   }, [])
+
+  const mentionOptions = mentionTrigger
+    ? buildMentionOptions(mentionTrigger.query, [], skills, bots, false)
+    : []
+
+  const updateGoalWithCaret = (next: string, caret: number) => {
+    setGoal(next)
+    const trig = extractMentionTrigger(next, caret)
+    setMentionTrigger(trig)
+    setMentionIdx(0)
+  }
+
+  const insertMention = (token: string) => {
+    if (!mentionTrigger) return
+    const caret = inputRef.current?.selectionStart ?? goal.length
+    const before = goal.slice(0, mentionTrigger.start)
+    const after = goal.slice(caret)
+    const next = `${before}${token} ${after}`
+    setGoal(next)
+    setMentionTrigger(null)
+    window.setTimeout(() => {
+      const pos = before.length + token.length + 1
+      inputRef.current?.focus()
+      inputRef.current?.setSelectionRange(pos, pos)
+    }, 0)
+  }
+
+  const triggerAtSymbol = () => {
+    const el = inputRef.current
+    const pos = el?.selectionStart ?? goal.length
+    const prefix = goal.slice(0, pos)
+    const suffix = goal.slice(pos)
+    const needsSpace = prefix.length > 0 && !/\s$/.test(prefix)
+    const inserted = needsSpace ? ' @' : '@'
+    const next = `${prefix}${inserted}${suffix}`
+    const nextPos = pos + inserted.length
+    updateGoalWithCaret(next, nextPos)
+    window.setTimeout(() => {
+      el?.focus()
+      el?.setSelectionRange(nextPos, nextPos)
+    }, 0)
+  }
 
   const updateRepoPath = (next: string) => {
     setRepoPath(next)
@@ -100,6 +156,7 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
     })
     setGoal('')
     setDependsOnId('')
+    setMentionTrigger(null)
   }
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -122,27 +179,65 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
           What should your next Bot build?
         </h1>
         <p className="mt-1.5 text-center text-xs text-zinc-500 dark:text-zinc-400">
-          Each Bot runs in an isolated git worktree with its own AI session,
-          code editor, and live Chromium preview.
+          Type <code className="rounded bg-zinc-100 px-1 py-0.5 text-indigo-600 dark:bg-white/10 dark:text-indigo-300">@</code> to attach Skills or reference other Bots. Each Bot runs in an isolated git worktree with MCP &amp; live Chromium preview.
         </p>
 
         {/* Central AI Prompt Composer */}
         <form
           onSubmit={handleSubmit}
-          className="mt-6 flex w-full flex-col rounded-2xl border border-zinc-200 bg-white shadow-[0_8px_30px_rgba(15,23,42,0.06)] transition-colors focus-within:border-indigo-400 dark:border-white/15 dark:bg-zinc-900/90 dark:shadow-none dark:focus-within:border-indigo-500/60"
+          className="relative mt-6 flex w-full flex-col rounded-2xl border border-zinc-200 bg-white shadow-[0_8px_30px_rgba(15,23,42,0.06)] transition-colors focus-within:border-indigo-400 dark:border-white/15 dark:bg-zinc-900/90 dark:shadow-none dark:focus-within:border-indigo-500/60"
         >
+          <MentionPopover
+            open={mentionTrigger !== null}
+            query={mentionTrigger?.query ?? ''}
+            activeIndex={mentionIdx}
+            files={[]}
+            skills={skills}
+            bots={bots}
+            includeContextMentions={false}
+            onHover={setMentionIdx}
+            onSelect={insertMention}
+          />
+
           <textarea
             ref={inputRef}
             rows={3}
             value={goal}
-            onChange={(e) => setGoal(e.target.value)}
+            onChange={(e) =>
+              updateGoalWithCaret(e.target.value, e.target.selectionStart)
+            }
             onKeyDown={(e) => {
+              if (mentionTrigger && mentionOptions.length > 0) {
+                if (e.key === 'ArrowDown') {
+                  e.preventDefault()
+                  setMentionIdx((i) => (i + 1) % mentionOptions.length)
+                  return
+                }
+                if (e.key === 'ArrowUp') {
+                  e.preventDefault()
+                  setMentionIdx(
+                    (i) =>
+                      (i - 1 + mentionOptions.length) % mentionOptions.length
+                  )
+                  return
+                }
+                if (e.key === 'Enter' || e.key === 'Tab') {
+                  e.preventDefault()
+                  insertMention(mentionOptions[mentionIdx].token)
+                  return
+                }
+                if (e.key === 'Escape') {
+                  e.preventDefault()
+                  setMentionTrigger(null)
+                  return
+                }
+              }
               if (e.key === 'Enter' && !e.shiftKey) {
                 e.preventDefault()
                 submitGoal()
               }
             }}
-            placeholder="Describe a task, bugfix, or feature… (Enter to dispatch, Shift+Enter for newline)"
+            placeholder="Describe a task or type @ to attach a Skill or Bot… (Enter to dispatch)"
             className="w-full resize-none bg-transparent px-4 pt-3.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none dark:text-zinc-100 dark:placeholder:text-zinc-500"
           />
 
@@ -198,6 +293,15 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
           {/* Composer Bottom Toolbar */}
           <div className="flex items-center justify-between gap-2 border-t border-zinc-100 px-3 py-2 dark:border-white/5">
             <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={triggerAtSymbol}
+                className="flex h-7 items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 text-[11px] font-medium text-zinc-600 hover:border-indigo-300 hover:text-indigo-700 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300"
+                title="Insert @ mention (Skill or Bot)"
+              >
+                <AtSign className="h-3.5 w-3.5 text-indigo-500" />
+              </button>
+
               <select
                 value={runtime}
                 onChange={(e) => setRuntime(e.target.value as AgentRuntime)}

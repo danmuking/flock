@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowUp,
+  AtSign,
   Bot,
   Check,
   Code2,
@@ -41,16 +42,39 @@ import type {
   NormalizedRect,
   OpenEditorResult,
   PrResult,
+  SkillConfig,
   VisualTraceFrame
 } from '../types/protocol'
 import { useVoiceInput } from '../hooks/useVoiceInput'
 import { AnnotationCanvas } from './AnnotationCanvas'
 import { CodeWorkspace } from './CodeWorkspace'
 import { DiffViewer } from './DiffViewer'
+import {
+  buildMentionOptions,
+  extractMentionTrigger,
+  MentionPopover
+} from './MentionPopover'
 import { TerminalPane } from './TerminalPane'
+
+function flattenTreeFiles(nodes: FileTreeNode[]): string[] {
+  const out: string[] = []
+  const walk = (list: FileTreeNode[]) => {
+    for (const n of list) {
+      if (n.is_dir && n.children) {
+        walk(n.children)
+      } else if (!n.is_dir) {
+        out.push(n.path)
+      }
+    }
+  }
+  walk(nodes)
+  return out
+}
 
 interface BotStageProps {
   bot: BotState
+  bots: BotState[]
+  skills: SkillConfig[]
   theme: 'light' | 'dark'
   terminalLog: string
   viewportFrame?: string
@@ -89,6 +113,8 @@ const STATUS_BADGE: Record<BotStatus, { label: string; dot: string }> = {
 
 export const BotStage: React.FC<BotStageProps> = ({
   bot,
+  bots,
+  skills,
   theme,
   terminalLog,
   viewportFrame,
@@ -136,6 +162,12 @@ export const BotStage: React.FC<BotStageProps> = ({
   )
   const [reloadKey, setReloadKey] = useState(0)
   const [chatInput, setChatInput] = useState('')
+  const [workspaceFiles, setWorkspaceFiles] = useState<string[]>([])
+  const [mentionTrigger, setMentionTrigger] = useState<{
+    start: number
+    query: string
+  } | null>(null)
+  const [mentionIdx, setMentionIdx] = useState(0)
   const voice = useVoiceInput((transcript) => setChatInput(transcript))
 
   // Review & Merge Drawer state
@@ -160,7 +192,7 @@ export const BotStage: React.FC<BotStageProps> = ({
     }, 3500)
   }
 
-  // Keep URL input synced when switching Bots
+  // Keep URL input & @file autocomplete list synced when switching Bots
   useEffect(() => {
     setUrlInput(
       bot.preview_url === 'about:blank'
@@ -171,7 +203,19 @@ export const BotStage: React.FC<BotStageProps> = ({
     setMergeResult(null)
     setPrResult(null)
     setVerifyResult(null)
-  }, [bot.id, bot.preview_url])
+    setMentionTrigger(null)
+    let active = true
+    onFetchFileTree()
+      .then((nodes) => {
+        if (active) setWorkspaceFiles(flattenTreeFiles(nodes))
+      })
+      .catch(() => {
+        if (active) setWorkspaceFiles([])
+      })
+    return () => {
+      active = false
+    }
+  }, [bot.id, bot.preview_url, onFetchFileTree])
 
   // Auto-scroll AI chat stream when new steps arrive
   useEffect(() => {
@@ -186,10 +230,59 @@ export const BotStage: React.FC<BotStageProps> = ({
     return () => window.clearInterval(timer)
   }, [tracePlaying, traceFrames.length])
 
+  const mentionOptions = mentionTrigger
+    ? buildMentionOptions(
+        mentionTrigger.query,
+        workspaceFiles,
+        skills,
+        bots.filter((b) => b.id !== bot.id),
+        true
+      )
+    : []
+
+  const updateChatWithCaret = (next: string, caret: number) => {
+    setChatInput(next)
+    const trig = extractMentionTrigger(next, caret)
+    setMentionTrigger(trig)
+    setMentionIdx(0)
+  }
+
+  const insertMention = (token: string) => {
+    if (!mentionTrigger) return
+    const caret = chatInputRef.current?.selectionStart ?? chatInput.length
+    const before = chatInput.slice(0, mentionTrigger.start)
+    const after = chatInput.slice(caret)
+    const next = `${before}${token} ${after}`
+    setChatInput(next)
+    setMentionTrigger(null)
+    window.setTimeout(() => {
+      const pos = before.length + token.length + 1
+      chatInputRef.current?.focus()
+      chatInputRef.current?.setSelectionRange(pos, pos)
+    }, 0)
+  }
+
+  const triggerAtSymbol = () => {
+    const el = chatInputRef.current
+    const pos = el?.selectionStart ?? chatInput.length
+    const prefix = chatInput.slice(0, pos)
+    const suffix = chatInput.slice(pos)
+    const needsSpace = prefix.length > 0 && !/\s$/.test(prefix)
+    const inserted = needsSpace ? ' @' : '@'
+    const next = `${prefix}${inserted}${suffix}`
+    const nextPos = pos + inserted.length
+    updateChatWithCaret(next, nextPos)
+    window.setTimeout(() => {
+      el?.focus()
+      el?.setSelectionRange(nextPos, nextPos)
+    }, 0)
+  }
+
   const submitChat = () => {
     if (!chatInput.trim()) return
     onSendMessage(chatInput.trim())
     setChatInput('')
+    setMentionTrigger(null)
   }
 
   const handleUrlSubmit = (e: React.FormEvent) => {
@@ -618,25 +711,79 @@ export const BotStage: React.FC<BotStageProps> = ({
                       e.preventDefault()
                       submitChat()
                     }}
-                    className="flex flex-col rounded-2xl border border-zinc-200 bg-zinc-50/60 shadow-xs transition-colors focus-within:border-indigo-400 focus-within:bg-white dark:border-white/15 dark:bg-zinc-900/80 dark:focus-within:border-indigo-500/60"
+                    className="relative flex flex-col rounded-2xl border border-zinc-200 bg-zinc-50/60 shadow-xs transition-colors focus-within:border-indigo-400 focus-within:bg-white dark:border-white/15 dark:bg-zinc-900/80 dark:focus-within:border-indigo-500/60"
                   >
+                    <MentionPopover
+                      open={mentionTrigger !== null}
+                      query={mentionTrigger?.query ?? ''}
+                      activeIndex={mentionIdx}
+                      files={workspaceFiles}
+                      skills={skills}
+                      bots={bots.filter((b) => b.id !== bot.id)}
+                      includeContextMentions={true}
+                      onHover={setMentionIdx}
+                      onSelect={insertMention}
+                    />
+
                     <textarea
                       ref={chatInputRef}
                       rows={2}
                       value={chatInput}
-                      onChange={(e) => setChatInput(e.target.value)}
+                      onChange={(e) =>
+                        updateChatWithCaret(
+                          e.target.value,
+                          e.target.selectionStart
+                        )
+                      }
                       onKeyDown={(e) => {
+                        if (mentionTrigger && mentionOptions.length > 0) {
+                          if (e.key === 'ArrowDown') {
+                            e.preventDefault()
+                            setMentionIdx(
+                              (i) => (i + 1) % mentionOptions.length
+                            )
+                            return
+                          }
+                          if (e.key === 'ArrowUp') {
+                            e.preventDefault()
+                            setMentionIdx(
+                              (i) =>
+                                (i - 1 + mentionOptions.length) %
+                                mentionOptions.length
+                            )
+                            return
+                          }
+                          if (e.key === 'Enter' || e.key === 'Tab') {
+                            e.preventDefault()
+                            insertMention(mentionOptions[mentionIdx].token)
+                            return
+                          }
+                          if (e.key === 'Escape') {
+                            e.preventDefault()
+                            setMentionTrigger(null)
+                            return
+                          }
+                        }
                         if (e.key === 'Enter' && !e.shiftKey) {
                           e.preventDefault()
                           submitChat()
                         }
                       }}
-                      placeholder={`Message ${bot.name}… (Enter to send, Shift+Enter for newline)`}
+                      placeholder={`Message ${bot.name}… Type @ for files, skills, bots, @diff, @errors`}
                       className="w-full resize-none bg-transparent px-4 pt-3 text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none dark:text-zinc-100 dark:placeholder:text-zinc-500"
                     />
 
                     <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-1">
                       <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={triggerAtSymbol}
+                          className="flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px] font-medium text-zinc-600 hover:border-indigo-300 hover:text-indigo-700 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300"
+                          title="Mention @file, @skill, @bot, @diff, or @errors"
+                        >
+                          <AtSign className="h-3 w-3 text-indigo-500" />
+                          Context
+                        </button>
                         <button
                           type="button"
                           onClick={() => {

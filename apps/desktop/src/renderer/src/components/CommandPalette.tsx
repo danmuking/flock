@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
+  Blocks,
   Bot,
   Check,
   Clock,
@@ -26,6 +27,7 @@ interface CommandPaletteProps {
   onSelectBot: (botId: string) => void
   onGoToWall: () => void
   onFocusNewBot: () => void
+  onOpenExtensions: () => void
   onOpenRoutines: () => void
   onToggleTheme: () => void
   onEnterHud: () => void
@@ -52,8 +54,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   focusedBot,
   theme,
   onSelectBot,
-  onGoToWall,
   onFocusNewBot,
+  onOpenExtensions,
   onOpenRoutines,
   onToggleTheme,
   onEnterHud,
@@ -165,6 +167,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         run: onFocusNewBot
       },
       {
+        id: 'open-extensions',
+        group: 'Actions',
+        label: 'Configure MCP Servers & Skills',
+        hint: 'MCP / @skill',
+        icon: <Blocks className="h-3.5 w-3.5 text-indigo-500" />,
+        run: onOpenExtensions
+      },
+      {
         id: 'open-routines',
         group: 'Actions',
         label: 'Open Scheduled Routines',
@@ -202,8 +212,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     focusedBot,
     theme,
     onSelectBot,
-    onGoToWall,
     onFocusNewBot,
+    onOpenExtensions,
     onOpenRoutines,
     onToggleTheme,
     onEnterHud,

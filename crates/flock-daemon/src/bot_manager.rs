@@ -351,9 +351,17 @@ impl BotManager {
             }
         }
 
+        // Sync enabled MCP servers into worktree `.flock/mcp.json`
+        let mcp_servers = self.list_mcp_servers();
+        let _ = crate::extensions::write_worktree_mcp_config(&workdir, &mcp_servers);
+
+        let expanded_goal = self
+            .expand_prompt_mentions(bot_id, &repo_path, &workdir, &goal)
+            .await;
+
         let effective_prompt = match handoff_context {
-            Some(ctx) => format!("{ctx}\n\n[YOUR TASK]\n{goal}"),
-            None => goal.clone(),
+            Some(ctx) => format!("{ctx}\n\n[YOUR TASK]\n{expanded_goal}"),
+            None => expanded_goal,
         };
 
         let pty_writer = match runtime {
@@ -580,7 +588,7 @@ impl BotManager {
             timestamp: Utc::now(),
         };
 
-        {
+        let (repo_path, workdir) = {
             let mut map = self.bots.write().await;
             let entry = map
                 .get_mut(bot_id)
@@ -596,11 +604,19 @@ impl BotManager {
             let _ = self.storage.upsert_bot(&snapshot);
             let _ = self.storage.insert_step(bot_id, &step);
             let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
-        }
+            (
+                PathBuf::from(&entry.state.repo_path),
+                PathBuf::from(&entry.state.workdir),
+            )
+        };
+
+        let expanded = self
+            .expand_prompt_mentions(bot_id, &repo_path, &workdir, &text)
+            .await;
 
         if let Some(writer) = writer {
             if let Ok(mut guard) = writer.lock() {
-                let _ = writeln!(guard, "{text}");
+                let _ = writeln!(guard, "{expanded}");
                 let _ = guard.flush();
             }
         } else {
@@ -608,6 +624,137 @@ impl BotManager {
         }
 
         Ok(())
+    }
+
+    pub fn list_mcp_servers(&self) -> Vec<crate::extensions::McpServerConfig> {
+        let mut servers = vec![crate::extensions::builtin_flock_mcp(self.daemon_port)];
+        if let Ok(user_servers) = self.storage.load_mcp_servers() {
+            servers.extend(user_servers);
+        }
+        servers
+    }
+
+    pub fn create_mcp_server(
+        &self,
+        req: crate::extensions::CreateMcpServerRequest,
+    ) -> Result<crate::extensions::McpServerConfig, String> {
+        if req.name.trim().is_empty() {
+            return Err("MCP server name is required".into());
+        }
+        let srv = crate::extensions::make_mcp_server(req);
+        self.storage.upsert_mcp_server(&srv)?;
+        Ok(srv)
+    }
+
+    pub fn toggle_mcp_server(
+        &self,
+        id: &str,
+        enabled: bool,
+    ) -> Result<crate::extensions::McpServerConfig, String> {
+        let mut servers = self.storage.load_mcp_servers()?;
+        let srv = servers
+            .iter_mut()
+            .find(|s| s.id == id)
+            .ok_or_else(|| format!("MCP server not found: {id}"))?;
+        srv.enabled = enabled;
+        self.storage.upsert_mcp_server(srv)?;
+        Ok(srv.clone())
+    }
+
+    pub fn delete_mcp_server(&self, id: &str) -> Result<(), String> {
+        self.storage.delete_mcp_server(id)
+    }
+
+    pub fn list_skills(&self, repo_path: Option<&PathBuf>) -> Vec<crate::extensions::SkillConfig> {
+        let mut skills = self.storage.load_skills().unwrap_or_default();
+        if let Some(rp) = repo_path {
+            for ws_skill in crate::extensions::discover_workspace_skills(rp) {
+                if !skills.iter().any(|s| s.name.eq_ignore_ascii_case(&ws_skill.name)) {
+                    skills.push(ws_skill);
+                }
+            }
+        }
+        skills
+    }
+
+    pub fn create_skill(
+        &self,
+        req: crate::extensions::CreateSkillRequest,
+    ) -> Result<crate::extensions::SkillConfig, String> {
+        if req.name.trim().is_empty() || req.instructions.trim().is_empty() {
+            return Err("Skill name and instructions are required".into());
+        }
+        let sk = crate::extensions::make_skill(req);
+        self.storage.upsert_skill(&sk)?;
+        Ok(sk)
+    }
+
+    pub fn update_skill(
+        &self,
+        id: &str,
+        req: crate::extensions::UpdateSkillRequest,
+    ) -> Result<crate::extensions::SkillConfig, String> {
+        let mut skills = self.storage.load_skills()?;
+        let sk = skills
+            .iter_mut()
+            .find(|s| s.id == id)
+            .ok_or_else(|| format!("Skill not found: {id}"))?;
+        if let Some(name) = req.name.filter(|s| !s.trim().is_empty()) {
+            sk.name = name.trim().to_lowercase().replace(' ', "-");
+        }
+        if let Some(desc) = req.description {
+            sk.description = desc.trim().to_string();
+        }
+        if let Some(instr) = req.instructions {
+            sk.instructions = instr.trim().to_string();
+        }
+        if let Some(enabled) = req.enabled {
+            sk.enabled = enabled;
+        }
+        self.storage.upsert_skill(sk)?;
+        Ok(sk.clone())
+    }
+
+    pub fn delete_skill(&self, id: &str) -> Result<(), String> {
+        self.storage.delete_skill(id)
+    }
+
+    async fn expand_prompt_mentions(
+        &self,
+        bot_id: &str,
+        repo_path: &PathBuf,
+        workdir: &PathBuf,
+        raw_text: &str,
+    ) -> String {
+        if !raw_text.contains('@') {
+            return raw_text.to_string();
+        }
+        let skills = self.list_skills(Some(repo_path));
+        let bots_meta: Vec<(String, String, Option<String>)> = {
+            let map = self.bots.read().await;
+            map.values()
+                .map(|e| (e.state.name.clone(), e.state.summary.clone(), e.state.branch.clone()))
+                .collect()
+        };
+        let diff_excerpt = if raw_text.contains("@diff") {
+            self.get_diff(bot_id).await.ok().map(|d| d.unified_diff)
+        } else {
+            None
+        };
+        let console_errors = if raw_text.contains("@errors") {
+            self.get_browser_errors(bot_id).await.unwrap_or_default()
+        } else {
+            vec![]
+        };
+
+        crate::extensions::expand_mentions(
+            raw_text,
+            workdir,
+            &skills,
+            &bots_meta,
+            diff_excerpt.as_deref(),
+            &console_errors,
+        )
     }
 
     /// Writes raw keystrokes from the interactive `xterm.js` pane directly into the Bot's PTY.

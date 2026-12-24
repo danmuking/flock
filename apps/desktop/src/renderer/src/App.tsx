@@ -4,9 +4,10 @@ import { BotSidebar } from './components/BotSidebar'
 import { BotStage } from './components/BotStage'
 import { NewBotStage } from './components/NewBotStage'
 import { CommandPalette } from './components/CommandPalette'
+import { ExtensionsDrawer } from './components/ExtensionsDrawer'
 import { HudPill } from './components/HudPill'
 import { RoutinesDrawer } from './components/RoutinesDrawer'
-import type { CreateBotRequest } from './types/protocol'
+import type { CreateBotRequest, SkillConfig } from './types/protocol'
 
 const THEME_STORAGE_KEY = 'flock:theme'
 
@@ -42,13 +43,23 @@ export const App: React.FC = () => {
     createRoutine,
     toggleRoutine,
     runRoutineNow,
-    deleteRoutine
+    deleteRoutine,
+    fetchMcpServers,
+    createMcpServer,
+    toggleMcpServer,
+    deleteMcpServer,
+    fetchSkills,
+    createSkill,
+    toggleSkill,
+    deleteSkill
   } = useDaemon()
 
   const [selectedBotId, setSelectedBotId] = useState<string | null>(null)
   const [hudMode, setHudMode] = useState(false)
   const [routinesOpen, setRoutinesOpen] = useState(false)
+  const [extensionsOpen, setExtensionsOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [skills, setSkills] = useState<SkillConfig[]>([])
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     const saved = window.localStorage.getItem(THEME_STORAGE_KEY)
     return saved === 'dark' ? 'dark' : 'light'
@@ -66,6 +77,21 @@ export const App: React.FC = () => {
     }
     window.localStorage.setItem(THEME_STORAGE_KEY, theme)
   }, [theme])
+
+  const selectedBot = useMemo(
+    () => bots.find((b) => b.id === selectedBotId) ?? null,
+    [bots, selectedBotId]
+  )
+
+  // Keep Skills synced for @skill autocomplete (including workspace SKILL.md discovery)
+  useEffect(() => {
+    if (!connected) return
+    const repo =
+      selectedBot?.repo_path ||
+      window.localStorage.getItem('flock:last_repo_path') ||
+      undefined
+    void fetchSkills(repo).then(setSkills)
+  }, [connected, selectedBot?.repo_path, fetchSkills])
 
   // Auto-select newly dispatched Bot in the center AI stage
   useEffect(() => {
@@ -98,11 +124,6 @@ export const App: React.FC = () => {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [])
-
-  const selectedBot = useMemo(
-    () => bots.find((b) => b.id === selectedBotId) ?? null,
-    [bots, selectedBotId]
-  )
 
   const handleDispatch = (req: CreateBotRequest) => {
     pendingAutoSelectRef.current = true
@@ -138,6 +159,11 @@ export const App: React.FC = () => {
     )
   }
 
+  const activeRepoPath =
+    selectedBot?.repo_path ||
+    window.localStorage.getItem('flock:last_repo_path') ||
+    undefined
+
   return (
     <div className="flex h-full w-full overflow-hidden bg-white text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
       {/* LEFT SIDEBAR: Persistent Multi-Bot Roster */}
@@ -157,6 +183,7 @@ export const App: React.FC = () => {
         onRemoveBot={handleRemoveBot}
         onRespondApproval={(id, approve) => respondApproval(id, approve)}
         onOpenPalette={() => setPaletteOpen(true)}
+        onOpenExtensions={() => setExtensionsOpen(true)}
         onOpenRoutines={() => setRoutinesOpen(true)}
         onToggleTheme={() =>
           setTheme((t) => (t === 'light' ? 'dark' : 'light'))
@@ -169,6 +196,8 @@ export const App: React.FC = () => {
         {selectedBot ? (
           <BotStage
             bot={selectedBot}
+            bots={bots}
+            skills={skills}
             theme={theme}
             terminalLog={terminalLogs[selectedBot.id] ?? ''}
             viewportFrame={viewportFrames[selectedBot.id]}
@@ -209,10 +238,25 @@ export const App: React.FC = () => {
           <NewBotStage
             disabled={!connected}
             bots={bots}
+            skills={skills}
             onDispatch={handleDispatch}
           />
         )}
       </main>
+
+      <ExtensionsDrawer
+        open={extensionsOpen}
+        onClose={() => setExtensionsOpen(false)}
+        onFetchMcpServers={fetchMcpServers}
+        onCreateMcpServer={createMcpServer}
+        onToggleMcpServer={toggleMcpServer}
+        onDeleteMcpServer={deleteMcpServer}
+        onFetchSkills={() => fetchSkills(activeRepoPath)}
+        onCreateSkill={createSkill}
+        onToggleSkill={toggleSkill}
+        onDeleteSkill={deleteSkill}
+        onSkillsChanged={setSkills}
+      />
 
       <RoutinesDrawer
         open={routinesOpen}
@@ -245,6 +289,7 @@ export const App: React.FC = () => {
             30
           )
         }}
+        onOpenExtensions={() => setExtensionsOpen(true)}
         onOpenRoutines={() => setRoutinesOpen(true)}
         onToggleTheme={() =>
           setTheme((t) => (t === 'light' ? 'dark' : 'light'))

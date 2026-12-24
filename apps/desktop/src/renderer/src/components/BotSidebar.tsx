@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import {
   AlertTriangle,
+  Blocks,
   Bot,
   Check,
   Clock,
@@ -26,6 +27,7 @@ interface BotSidebarProps {
   onRemoveBot: (botId: string) => void
   onRespondApproval: (botId: string, approve: boolean) => void
   onOpenPalette: () => void
+  onOpenExtensions: () => void
   onOpenRoutines: () => void
   onToggleTheme: () => void
   onEnterHud: () => void
@@ -70,6 +72,7 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
   onRemoveBot,
   onRespondApproval,
   onOpenPalette,
+  onOpenExtensions,
   onOpenRoutines,
   onToggleTheme,
   onEnterHud
@@ -287,59 +290,72 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
         )}
       </div>
 
-      {/* Sidebar Footer: Routines, Theme, HUD, Daemon status */}
+      {/* Sidebar Footer: MCP & Skills, Routines, Theme, HUD, Daemon status */}
       <div className="flex shrink-0 flex-col gap-2 border-t border-zinc-200/80 p-2.5 dark:border-white/10">
-        <div className="flex items-center gap-1.5">
+        <div className="grid grid-cols-2 gap-1.5">
+          <button
+            type="button"
+            onClick={onOpenExtensions}
+            className="flex items-center justify-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2 py-1.5 text-[11px] font-medium text-zinc-700 hover:border-indigo-300 hover:text-indigo-700 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300 dark:hover:bg-white/10"
+            title="Configure MCP Servers & Skills"
+          >
+            <Blocks className="h-3.5 w-3.5 text-indigo-500" />
+            MCP &amp; Skills
+          </button>
+
           <button
             type="button"
             onClick={onOpenRoutines}
-            className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2 py-1.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300 dark:hover:bg-white/10"
+            className="flex items-center justify-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2 py-1.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300 dark:hover:bg-white/10"
             title="Scheduled Bot Routines"
           >
             <Clock className="h-3.5 w-3.5" />
             Routines
           </button>
-
-          <button
-            type="button"
-            onClick={onToggleTheme}
-            className="flex h-7 w-7 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300 dark:hover:bg-white/10"
-            title={
-              theme === 'light'
-                ? 'Switch to dark mode'
-                : 'Switch to light mode'
-            }
-          >
-            {theme === 'light' ? (
-              <Moon className="h-3.5 w-3.5" />
-            ) : (
-              <Sun className="h-3.5 w-3.5" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={onEnterHud}
-            className="flex h-7 items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300 dark:hover:bg-white/10"
-            title="Floating HUD Pill mode"
-          >
-            <Minimize2 className="h-3 w-3" />
-            HUD
-          </button>
         </div>
 
-        <div className="flex items-center justify-between px-1 text-[10px] text-zinc-500 dark:text-zinc-400">
-          <span className="flex items-center gap-1.5">
+        <div className="flex items-center justify-between gap-1.5">
+          <span className="flex min-w-0 items-center gap-1.5 text-[10px] text-zinc-500 dark:text-zinc-400">
             <Radio
-              className={`h-3 w-3 ${
+              className={`h-3 w-3 shrink-0 ${
                 connected
                   ? 'text-emerald-500 dark:text-emerald-400'
                   : 'text-rose-500 dark:text-rose-400'
               }`}
             />
-            {connected ? 'Rust Core Connected' : 'Daemon Offline'}
+            <span className="truncate">
+              {connected ? 'Rust Core Connected' : 'Daemon Offline'}
+            </span>
           </span>
-          <span className="font-mono text-zinc-400">:17420</span>
+
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={onToggleTheme}
+              className="flex h-6 w-6 items-center justify-center rounded-md border border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300 dark:hover:bg-white/10"
+              title={
+                theme === 'light'
+                  ? 'Switch to dark mode'
+                  : 'Switch to light mode'
+              }
+            >
+              {theme === 'light' ? (
+                <Moon className="h-3 w-3" />
+              ) : (
+                <Sun className="h-3 w-3" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={onEnterHud}
+              className="flex h-6 items-center gap-1 rounded-md border border-zinc-200 bg-white px-1.5 text-[10px] font-medium text-zinc-700 hover:bg-zinc-100 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300 dark:hover:bg-white/10"
+              title="Floating HUD Pill mode"
+            >
+              <Minimize2 className="h-2.5 w-2.5" />
+              HUD
+            </button>
+          </div>
         </div>
       </div>
     </aside>

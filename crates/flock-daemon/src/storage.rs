@@ -132,9 +132,52 @@ impl Storage {
                 next_run_at TEXT NOT NULL,
                 created_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS mcp_servers (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                transport TEXT NOT NULL,
+                command TEXT,
+                args_json TEXT NOT NULL DEFAULT '[]',
+                url TEXT,
+                env_json TEXT NOT NULL DEFAULT '{}',
+                enabled INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS skills (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                description TEXT NOT NULL,
+                instructions TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                source TEXT NOT NULL DEFAULT 'user',
+                created_at TEXT NOT NULL
+            );
             ",
         )
-        .map_err(|e| format!("Failed to create routines table: {e}"))?;
+        .map_err(|e| format!("Failed to create routines/extensions tables: {e}"))?;
+
+        let skill_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM skills", [], |r| r.get(0))
+            .unwrap_or(0);
+        if skill_count == 0 {
+            for sk in crate::extensions::default_starter_skills() {
+                let _ = conn.execute(
+                    "INSERT OR IGNORE INTO skills (id, name, description, instructions, enabled, source, created_at)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                    params![
+                        sk.id,
+                        sk.name,
+                        sk.description,
+                        sk.instructions,
+                        if sk.enabled { 1 } else { 0 },
+                        sk.source,
+                        sk.created_at.to_rfc3339(),
+                    ],
+                );
+            }
+        }
 
         Ok(())
     }
@@ -414,6 +457,148 @@ impl Storage {
             })
             .map_err(|e| format!("Failed to query routines: {e}"))?;
 
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn upsert_mcp_server(
+        &self,
+        srv: &crate::extensions::McpServerConfig,
+    ) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let args_json = serde_json::to_string(&srv.args).unwrap_or_else(|_| "[]".into());
+        let env_json = serde_json::to_string(&srv.env).unwrap_or_else(|_| "{}".into());
+        conn.execute(
+            "
+            INSERT INTO mcp_servers (
+                id, name, transport, command, args_json, url, env_json, enabled, created_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                transport = excluded.transport,
+                command = excluded.command,
+                args_json = excluded.args_json,
+                url = excluded.url,
+                env_json = excluded.env_json,
+                enabled = excluded.enabled
+            ",
+            params![
+                srv.id,
+                srv.name,
+                srv.transport,
+                srv.command,
+                args_json,
+                srv.url,
+                env_json,
+                if srv.enabled { 1 } else { 0 },
+                srv.created_at.to_rfc3339(),
+            ],
+        )
+        .map_err(|e| format!("Failed to upsert mcp server: {e}"))?;
+        Ok(())
+    }
+
+    pub fn delete_mcp_server(&self, id: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM mcp_servers WHERE id = ?1", params![id])
+            .map_err(|e| format!("Failed to delete mcp server: {e}"))?;
+        Ok(())
+    }
+
+    pub fn load_mcp_servers(&self) -> Result<Vec<crate::extensions::McpServerConfig>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, name, transport, command, args_json, url, env_json, enabled, created_at
+                 FROM mcp_servers ORDER BY created_at ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                let args_json: String = row.get(4)?;
+                let env_json: String = row.get(6)?;
+                let enabled: i64 = row.get(7)?;
+                let created: String = row.get(8)?;
+                Ok(crate::extensions::McpServerConfig {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    transport: row.get(2)?,
+                    command: row.get(3)?,
+                    args: serde_json::from_str(&args_json).unwrap_or_default(),
+                    url: row.get(5)?,
+                    env: serde_json::from_str(&env_json).unwrap_or_default(),
+                    enabled: enabled != 0,
+                    builtin: false,
+                    created_at: parse_dt(&created),
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn upsert_skill(&self, sk: &crate::extensions::SkillConfig) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "
+            INSERT INTO skills (id, name, description, instructions, enabled, source, created_at)
+            VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+            ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                description = excluded.description,
+                instructions = excluded.instructions,
+                enabled = excluded.enabled
+            ",
+            params![
+                sk.id,
+                sk.name,
+                sk.description,
+                sk.instructions,
+                if sk.enabled { 1 } else { 0 },
+                sk.source,
+                sk.created_at.to_rfc3339(),
+            ],
+        )
+        .map_err(|e| format!("Failed to upsert skill: {e}"))?;
+        Ok(())
+    }
+
+    pub fn delete_skill(&self, id: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM skills WHERE id = ?1", params![id])
+            .map_err(|e| format!("Failed to delete skill: {e}"))?;
+        Ok(())
+    }
+
+    pub fn load_skills(&self) -> Result<Vec<crate::extensions::SkillConfig>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, name, description, instructions, enabled, source, created_at
+                 FROM skills ORDER BY created_at ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                let enabled: i64 = row.get(4)?;
+                let created: String = row.get(6)?;
+                Ok(crate::extensions::SkillConfig {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    description: row.get(2)?,
+                    instructions: row.get(3)?,
+                    enabled: enabled != 0,
+                    source: row.get(5)?,
+                    created_at: parse_dt(&created),
+                })
+            })
+            .map_err(|e| e.to_string())?;
         let mut out = Vec::new();
         for item in rows {
             out.push(item.map_err(|e| e.to_string())?);

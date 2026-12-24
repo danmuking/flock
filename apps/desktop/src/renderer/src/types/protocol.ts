@@ -198,6 +198,44 @@ export interface DiffCommentRequest {
   comment: string
 }
 
+export interface McpServerConfig {
+  id: string
+  name: string
+  transport: 'stdio' | 'http' | string
+  command?: string | null
+  args: string[]
+  url?: string | null
+  env: Record<string, string>
+  enabled: boolean
+  builtin?: boolean
+  created_at: string
+}
+
+export interface CreateMcpServerRequest {
+  name: string
+  transport: 'stdio' | 'http'
+  command?: string
+  args?: string[]
+  url?: string
+  env?: Record<string, string>
+}
+
+export interface SkillConfig {
+  id: string
+  name: string
+  description: string
+  instructions: string
+  enabled: boolean
+  source: 'user' | 'workspace' | 'builtin' | string
+  created_at: string
+}
+
+export interface CreateSkillRequest {
+  name: string
+  description: string
+  instructions: string
+}
+
 export type BrowserAction =
   | { action: 'click'; x: number; y: number }
   | { action: 'type'; text: string }

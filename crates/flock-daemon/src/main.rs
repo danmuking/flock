@@ -1,6 +1,7 @@
 mod bot_manager;
 mod cdp;
 mod cli_parser;
+mod extensions;
 mod files;
 mod guard;
 mod hooks;
@@ -278,6 +279,22 @@ pub fn build_router(state: AppState) -> Router {
             patch(update_routine_handler).delete(delete_routine_handler),
         )
         .route("/api/routines/{id}/run", post(run_routine_handler))
+        .route(
+            "/api/mcp-servers",
+            get(list_mcp_servers_handler).post(create_mcp_server_handler),
+        )
+        .route(
+            "/api/mcp-servers/{id}",
+            patch(toggle_mcp_server_handler).delete(delete_mcp_server_handler),
+        )
+        .route(
+            "/api/skills",
+            get(list_skills_handler).post(create_skill_handler),
+        )
+        .route(
+            "/api/skills/{id}",
+            patch(update_skill_handler).delete(delete_skill_handler),
+        )
         .route("/ws", get(ws_handler))
         .layer(CorsLayer::permissive())
         .with_state(state)
@@ -441,6 +458,114 @@ async fn run_routine_handler(
             Json(serde_json::json!({ "ok": true, "bot_id": bot_id })),
         )
             .into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn list_mcp_servers_handler(State(manager): State<BotManager>) -> impl IntoResponse {
+    Json(manager.list_mcp_servers())
+}
+
+async fn create_mcp_server_handler(
+    State(manager): State<BotManager>,
+    Json(req): Json<extensions::CreateMcpServerRequest>,
+) -> impl IntoResponse {
+    match manager.create_mcp_server(req) {
+        Ok(srv) => (StatusCode::CREATED, Json(srv)).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct ToggleMcpBody {
+    enabled: bool,
+}
+
+async fn toggle_mcp_server_handler(
+    State(manager): State<BotManager>,
+    Path(id): Path<String>,
+    Json(body): Json<ToggleMcpBody>,
+) -> impl IntoResponse {
+    match manager.toggle_mcp_server(&id, body.enabled) {
+        Ok(srv) => (StatusCode::OK, Json(srv)).into_response(),
+        Err(err) => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn delete_mcp_server_handler(
+    State(manager): State<BotManager>,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    match manager.delete_mcp_server(&id) {
+        Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct SkillsQuery {
+    repo_path: Option<String>,
+}
+
+async fn list_skills_handler(
+    State(manager): State<BotManager>,
+    Query(q): Query<SkillsQuery>,
+) -> impl IntoResponse {
+    let rp = q.repo_path.filter(|s| !s.trim().is_empty()).map(std::path::PathBuf::from);
+    Json(manager.list_skills(rp.as_ref()))
+}
+
+async fn create_skill_handler(
+    State(manager): State<BotManager>,
+    Json(req): Json<extensions::CreateSkillRequest>,
+) -> impl IntoResponse {
+    match manager.create_skill(req) {
+        Ok(sk) => (StatusCode::CREATED, Json(sk)).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn update_skill_handler(
+    State(manager): State<BotManager>,
+    Path(id): Path<String>,
+    Json(req): Json<extensions::UpdateSkillRequest>,
+) -> impl IntoResponse {
+    match manager.update_skill(&id, req) {
+        Ok(sk) => (StatusCode::OK, Json(sk)).into_response(),
+        Err(err) => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn delete_skill_handler(
+    State(manager): State<BotManager>,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    match manager.delete_skill(&id) {
+        Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response(),
         Err(err) => (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "error": err })),

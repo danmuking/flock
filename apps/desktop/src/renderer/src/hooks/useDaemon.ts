@@ -338,6 +338,79 @@ export function useDaemon() {
     return (await res.json()) as import('../types/protocol').HookRunResult
   }, [])
 
+  const fetchMcpServers = useCallback(async () => {
+    const res = await fetch(`${DAEMON_HTTP_URL}/api/mcp-servers`)
+    if (!res.ok) return []
+    return (await res.json()) as import('../types/protocol').McpServerConfig[]
+  }, [])
+
+  const createMcpServer = useCallback(
+    async (req: import('../types/protocol').CreateMcpServerRequest) => {
+      const res = await fetch(`${DAEMON_HTTP_URL}/api/mcp-servers`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(req)
+      })
+      if (!res.ok) throw new Error('Failed to add MCP server')
+      return (await res.json()) as import('../types/protocol').McpServerConfig
+    },
+    []
+  )
+
+  const toggleMcpServer = useCallback(async (id: string, enabled: boolean) => {
+    const res = await fetch(`${DAEMON_HTTP_URL}/api/mcp-servers/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled })
+    })
+    if (!res.ok) throw new Error('Failed to update MCP server')
+    return (await res.json()) as import('../types/protocol').McpServerConfig
+  }, [])
+
+  const deleteMcpServer = useCallback(async (id: string) => {
+    const res = await fetch(`${DAEMON_HTTP_URL}/api/mcp-servers/${id}`, {
+      method: 'DELETE'
+    })
+    if (!res.ok) throw new Error('Failed to delete MCP server')
+  }, [])
+
+  const fetchSkills = useCallback(async (repoPath?: string) => {
+    const qs = repoPath ? `?repo_path=${encodeURIComponent(repoPath)}` : ''
+    const res = await fetch(`${DAEMON_HTTP_URL}/api/skills${qs}`)
+    if (!res.ok) return []
+    return (await res.json()) as import('../types/protocol').SkillConfig[]
+  }, [])
+
+  const createSkill = useCallback(
+    async (req: import('../types/protocol').CreateSkillRequest) => {
+      const res = await fetch(`${DAEMON_HTTP_URL}/api/skills`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(req)
+      })
+      if (!res.ok) throw new Error('Failed to create skill')
+      return (await res.json()) as import('../types/protocol').SkillConfig
+    },
+    []
+  )
+
+  const toggleSkill = useCallback(async (id: string, enabled: boolean) => {
+    const res = await fetch(`${DAEMON_HTTP_URL}/api/skills/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled })
+    })
+    if (!res.ok) throw new Error('Failed to update skill')
+    return (await res.json()) as import('../types/protocol').SkillConfig
+  }, [])
+
+  const deleteSkill = useCallback(async (id: string) => {
+    const res = await fetch(`${DAEMON_HTTP_URL}/api/skills/${id}`, {
+      method: 'DELETE'
+    })
+    if (!res.ok) throw new Error('Failed to delete skill')
+  }, [])
+
   return {
     connected,
     bots,
@@ -369,6 +442,14 @@ export function useDaemon() {
     createRoutine,
     toggleRoutine,
     runRoutineNow,
-    deleteRoutine
+    deleteRoutine,
+    fetchMcpServers,
+    createMcpServer,
+    toggleMcpServer,
+    deleteMcpServer,
+    fetchSkills,
+    createSkill,
+    toggleSkill,
+    deleteSkill
   }
 }

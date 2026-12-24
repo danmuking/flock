@@ -1,6 +1,5 @@
-import React, { useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useState } from 'react'
 import {
-  Blocks,
   Bot,
   Check,
   Clock,
@@ -11,17 +10,28 @@ import {
   Globe,
   Keyboard,
   Moon,
+  Plug,
+  Plus,
   Radio,
   RefreshCw,
   RotateCcw,
   Settings,
   Shield,
   SlidersHorizontal,
+  Sparkles,
   Sun,
   Terminal,
+  Trash2,
   X
 } from 'lucide-react'
-import type { AgentRuntime, RuntimeInfo } from '../types/protocol'
+import type {
+  AgentRuntime,
+  CreateMcpServerRequest,
+  CreateSkillRequest,
+  McpServerConfig,
+  RuntimeInfo,
+  SkillConfig
+} from '../types/protocol'
 import type { FlockSettings } from '../hooks/useSettings'
 
 interface DaemonSettingsInfo {
@@ -32,8 +42,17 @@ interface DaemonSettingsInfo {
   web_ui_served?: boolean
 }
 
+export type SettingsTab =
+  | 'general'
+  | 'agents'
+  | 'mcp'
+  | 'skills'
+  | 'orchestration'
+  | 'shortcuts'
+
 interface SettingsPageProps {
   open: boolean
+  initialTab?: SettingsTab
   theme: 'light' | 'dark'
   connected: boolean
   serverUrl: string
@@ -50,12 +69,18 @@ interface SettingsPageProps {
   onUpdateDaemonSettings: (patch: {
     max_concurrency?: number
   }) => Promise<DaemonSettingsInfo>
-  onOpenExtensions: () => void
+  onFetchMcpServers: () => Promise<McpServerConfig[]>
+  onCreateMcpServer: (req: CreateMcpServerRequest) => Promise<McpServerConfig>
+  onToggleMcpServer: (id: string, enabled: boolean) => Promise<McpServerConfig>
+  onDeleteMcpServer: (id: string) => Promise<void>
+  onFetchSkills: () => Promise<SkillConfig[]>
+  onCreateSkill: (req: CreateSkillRequest) => Promise<SkillConfig>
+  onToggleSkill: (id: string, enabled: boolean) => Promise<SkillConfig>
+  onDeleteSkill: (id: string) => Promise<void>
+  onSkillsChanged: (skills: SkillConfig[]) => void
   onOpenRoutines: () => void
   onClose: () => void
 }
-
-type SettingsTab = 'general' | 'agents' | 'orchestration' | 'shortcuts'
 
 const FALLBACK_RUNTIMES: RuntimeInfo[] = [
   { id: 'antigravity', label: 'Antigravity', description: 'Google Antigravity CLI', binary: 'agy', installed: false, install_cmd: 'https://antigravity.google/', docs_url: 'https://antigravity.google/' },
@@ -70,16 +95,17 @@ const FALLBACK_RUNTIMES: RuntimeInfo[] = [
 ]
 
 const SHORTCUTS: { keys: string; action: string }[] = [
-  { keys: '⌘N', action: 'New Bot canvas & focus Bot Name' },
+  { keys: '⌘N', action: 'Open New Bot configuration modal' },
   { keys: '⌘K', action: 'Open Command Palette' },
-  { keys: '⌘,', action: 'Open / Close Settings' },
-  { keys: '⌘Enter', action: 'Dispatch Bot or send follow-up prompt' },
+  { keys: '⌘,', action: 'Open / Close Settings (incl. MCP & Skills)' },
+  { keys: '⌘Enter', action: 'Send prompt to active Bot' },
   { keys: '@', action: 'Mention @file, @skill, @bot, @diff, or @errors' },
-  { keys: 'Esc', action: 'Close drawers, popovers, or Settings' }
+  { keys: 'Esc', action: 'Close modals, popovers, or Settings' }
 ]
 
 export const SettingsPage: React.FC<SettingsPageProps> = ({
   open,
+  initialTab = 'general',
   theme,
   connected,
   serverUrl,
@@ -94,11 +120,19 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onRefreshRuntimes,
   onFetchDaemonSettings,
   onUpdateDaemonSettings,
-  onOpenExtensions,
+  onFetchMcpServers,
+  onCreateMcpServer,
+  onToggleMcpServer,
+  onDeleteMcpServer,
+  onFetchSkills,
+  onCreateSkill,
+  onToggleSkill,
+  onDeleteSkill,
+  onSkillsChanged,
   onOpenRoutines,
   onClose
 }) => {
-  const [tab, setTab] = useState<SettingsTab>('general')
+  const [tab, setTab] = useState<SettingsTab>(initialTab)
   const [daemonInfo, setDaemonInfo] = useState<DaemonSettingsInfo | null>(null)
   const [savingConcurrency, setSavingConcurrency] = useState(false)
   const [refreshingRuntimes, setRefreshingRuntimes] = useState(false)
@@ -107,9 +141,86 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [draftToken, setDraftToken] = useState(authToken)
   const [connSaved, setConnSaved] = useState(false)
 
+  // MCP Servers & Skills state (consolidated inside Settings)
+  const [mcpServers, setMcpServers] = useState<McpServerConfig[]>([])
+  const [skills, setSkills] = useState<SkillConfig[]>([])
+  const [mcpName, setMcpName] = useState('')
+  const [mcpTransport, setMcpTransport] = useState<'stdio' | 'http'>('stdio')
+  const [mcpCommand, setMcpCommand] = useState('npx')
+  const [mcpArgs, setMcpArgs] = useState('')
+  const [mcpUrl, setMcpUrl] = useState('')
+  const [skillName, setSkillName] = useState('')
+  const [skillDesc, setSkillDesc] = useState('')
+  const [skillInstructions, setSkillInstructions] = useState('')
+  const [extBusy, setExtBusy] = useState(false)
+
   const runtimeList = runtimes.length > 0 ? runtimes : FALLBACK_RUNTIMES
   const installedRuntimes = runtimeList.filter((r) => r.installed)
   const availableRuntimes = runtimeList.filter((r) => !r.installed)
+
+  const loadExtensions = useCallback(async () => {
+    if (!connected) return
+    const [mcpList, skillList] = await Promise.all([
+      onFetchMcpServers(),
+      onFetchSkills()
+    ])
+    setMcpServers(mcpList)
+    setSkills(skillList)
+    onSkillsChanged(skillList)
+  }, [connected, onFetchMcpServers, onFetchSkills, onSkillsChanged])
+
+  useEffect(() => {
+    if (open) {
+      setTab(initialTab)
+      void loadExtensions()
+    }
+  }, [open, initialTab, loadExtensions])
+
+  const handleAddMcp = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!mcpName.trim() || extBusy) return
+    setExtBusy(true)
+    try {
+      await onCreateMcpServer({
+        name: mcpName.trim(),
+        transport: mcpTransport,
+        command: mcpTransport === 'stdio' ? mcpCommand.trim() : undefined,
+        args:
+          mcpTransport === 'stdio'
+            ? mcpArgs
+                .trim()
+                .split(/\s+/)
+                .filter(Boolean)
+            : [],
+        url: mcpTransport === 'http' ? mcpUrl.trim() : undefined
+      })
+      setMcpName('')
+      setMcpArgs('')
+      setMcpUrl('')
+      await loadExtensions()
+    } finally {
+      setExtBusy(false)
+    }
+  }
+
+  const handleAddSkill = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!skillName.trim() || !skillInstructions.trim() || extBusy) return
+    setExtBusy(true)
+    try {
+      await onCreateSkill({
+        name: skillName.trim(),
+        description: skillDesc.trim() || 'Custom skill',
+        instructions: skillInstructions.trim()
+      })
+      setSkillName('')
+      setSkillDesc('')
+      setSkillInstructions('')
+      await loadExtensions()
+    } finally {
+      setExtBusy(false)
+    }
+  }
 
   const handleRefreshRuntimes = async () => {
     setRefreshingRuntimes(true)
@@ -152,6 +263,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const navItems: {
     id: SettingsTab
     label: string
+    badge?: number
     icon: React.ReactNode
   }[] = [
     {
@@ -163,6 +275,18 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       id: 'agents',
       label: 'Agents & Defaults',
       icon: <Bot className="h-3.5 w-3.5" />
+    },
+    {
+      id: 'mcp',
+      label: 'MCP Servers',
+      badge: mcpServers.length,
+      icon: <Plug className="h-3.5 w-3.5" />
+    },
+    {
+      id: 'skills',
+      label: 'Skills',
+      badge: skills.length,
+      icon: <Sparkles className="h-3.5 w-3.5" />
     },
     {
       id: 'orchestration',
@@ -227,39 +351,38 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   key={item.id}
                   type="button"
                   onClick={() => setTab(item.id)}
-                  className={`flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition-colors ${
+                  className={`flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition-colors ${
                     active
                       ? 'bg-black/[0.06] text-neutral-950 dark:bg-white/[0.08] dark:text-neutral-50'
                       : 'text-neutral-500 hover:bg-black/[0.035] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100'
                   }`}
                 >
-                  <span className={active ? 'opacity-100' : 'opacity-60'}>
-                    {item.icon}
+                  <span className="flex items-center gap-2">
+                    <span className={active ? 'opacity-100' : 'opacity-60'}>
+                      {item.icon}
+                    </span>
+                    {item.label}
                   </span>
-                  {item.label}
+                  {typeof item.badge === 'number' && item.badge > 0 && (
+                    <span className="rounded bg-black/[0.05] px-1.5 py-0.5 font-mono text-[10px] text-neutral-500 dark:bg-white/[0.07] dark:text-neutral-400">
+                      {item.badge}
+                    </span>
+                  )}
                 </button>
               )
             })}
 
             <div className="mt-4 border-t border-black/[0.06] pt-3 dark:border-white/[0.06]">
               <div className="px-2.5 pb-1.5 text-[10px] font-medium uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
-                Extensions
+                Schedules
               </div>
-              <button
-                type="button"
-                onClick={onOpenExtensions}
-                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-neutral-500 hover:bg-black/[0.04] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100"
-              >
-                <Blocks className="h-3.5 w-3.5 opacity-70" />
-                MCP &amp; Skills
-              </button>
               <button
                 type="button"
                 onClick={onOpenRoutines}
                 className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-neutral-500 hover:bg-black/[0.04] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100"
               >
                 <Clock className="h-3.5 w-3.5 opacity-70" />
-                Scheduled Routines
+                Automations
               </button>
             </div>
           </nav>
@@ -830,6 +953,297 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   </div>
                 </section>
               </>
+            )}
+
+            {tab === 'mcp' && (
+              <section className="flex flex-col gap-5">
+                <div>
+                  <h2 className="text-sm font-medium text-neutral-950 dark:text-neutral-100">
+                    MCP Servers
+                  </h2>
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                    Connect Model Context Protocol servers via stdio or HTTP.
+                    Enabled servers are automatically synced to each Bot&apos;s{' '}
+                    <code className="font-mono">.flock/mcp.json</code> on launch.
+                  </p>
+                </div>
+
+                {/* Add MCP Server Form */}
+                <form
+                  onSubmit={(e) => void handleAddMcp(e)}
+                  className="flex flex-col gap-2.5 rounded-xl border border-black/[0.07] bg-[#FAFAFA] p-4 dark:border-white/[0.07] dark:bg-[#141417]"
+                >
+                  <div className="flex items-center gap-2">
+                    <input
+                      value={mcpName}
+                      onChange={(e) => setMcpName(e.target.value)}
+                      placeholder="Server name (e.g. filesystem, postgres, github)"
+                      className="flex-1 rounded-lg border border-black/[0.09] bg-white px-3 py-1.5 text-xs text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-900/35 focus:outline-none dark:border-white/[0.09] dark:bg-[#0B0B0E] dark:text-neutral-100 dark:focus:border-white/30"
+                    />
+                    <select
+                      value={mcpTransport}
+                      onChange={(e) =>
+                        setMcpTransport(e.target.value as 'stdio' | 'http')
+                      }
+                      className="rounded-lg border border-black/[0.09] bg-white px-2.5 py-1.5 text-xs text-neutral-700 focus:outline-none dark:border-white/[0.09] dark:bg-[#0B0B0E] dark:text-neutral-300"
+                    >
+                      <option value="stdio">stdio</option>
+                      <option value="http">HTTP</option>
+                    </select>
+                  </div>
+
+                  {mcpTransport === 'stdio' ? (
+                    <div className="flex items-center gap-2">
+                      <input
+                        value={mcpCommand}
+                        onChange={(e) => setMcpCommand(e.target.value)}
+                        placeholder="Command (e.g. npx)"
+                        className="w-28 rounded-lg border border-black/[0.09] bg-white px-3 py-1.5 font-mono text-xs text-neutral-950 focus:border-neutral-900/35 focus:outline-none dark:border-white/[0.09] dark:bg-[#0B0B0E] dark:text-neutral-100 dark:focus:border-white/30"
+                      />
+                      <input
+                        value={mcpArgs}
+                        onChange={(e) => setMcpArgs(e.target.value)}
+                        placeholder="Args (e.g. -y @modelcontextprotocol/server-github)"
+                        className="flex-1 rounded-lg border border-black/[0.09] bg-white px-3 py-1.5 font-mono text-xs text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-900/35 focus:outline-none dark:border-white/[0.09] dark:bg-[#0B0B0E] dark:text-neutral-100 dark:focus:border-white/30"
+                      />
+                    </div>
+                  ) : (
+                    <input
+                      value={mcpUrl}
+                      onChange={(e) => setMcpUrl(e.target.value)}
+                      placeholder="https://mcp.example.com/mcp"
+                      className="rounded-lg border border-black/[0.09] bg-white px-3 py-1.5 font-mono text-xs text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-900/35 focus:outline-none dark:border-white/[0.09] dark:bg-[#0B0B0E] dark:text-neutral-100 dark:focus:border-white/30"
+                    />
+                  )}
+
+                  <div className="flex justify-end pt-0.5">
+                    <button
+                      type="submit"
+                      disabled={!mcpName.trim() || extBusy}
+                      className="flex items-center gap-1 rounded-lg bg-neutral-950 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-neutral-800 disabled:opacity-40 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Add MCP Server
+                    </button>
+                  </div>
+                </form>
+
+                {/* MCP Server List */}
+                <div className="flex flex-col gap-2">
+                  {mcpServers.length === 0 ? (
+                    <p className="py-6 text-center text-xs text-neutral-400 dark:text-neutral-500">
+                      No MCP servers configured yet.
+                    </p>
+                  ) : (
+                    mcpServers.map((srv) => (
+                      <div
+                        key={srv.id}
+                        className="flex flex-col gap-1.5 rounded-xl border border-black/[0.07] bg-white p-3.5 dark:border-white/[0.07] dark:bg-[#141417]"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                srv.enabled
+                                  ? 'bg-emerald-500'
+                                  : 'bg-neutral-300 dark:bg-neutral-600'
+                              }`}
+                            />
+                            <span className="text-xs font-medium text-neutral-950 dark:text-neutral-100">
+                              {srv.name}
+                            </span>
+                            <span className="rounded bg-black/[0.05] px-1.5 py-0.5 font-mono text-[10px] text-neutral-500 dark:bg-white/[0.06] dark:text-neutral-400">
+                              {srv.transport}
+                            </span>
+                            {srv.builtin && (
+                              <span className="rounded bg-black/[0.05] px-1.5 py-0.5 text-[10px] font-medium text-neutral-700 dark:bg-white/[0.08] dark:text-neutral-300">
+                                Built-in
+                              </span>
+                            )}
+                          </div>
+
+                          {!srv.builtin && (
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={srv.enabled}
+                                onClick={async () => {
+                                  await onToggleMcpServer(srv.id, !srv.enabled)
+                                  await loadExtensions()
+                                }}
+                                className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                                  srv.enabled
+                                    ? 'bg-neutral-950 dark:bg-neutral-100'
+                                    : 'bg-neutral-200 dark:bg-neutral-700'
+                                }`}
+                                title={srv.enabled ? 'Disable' : 'Enable'}
+                              >
+                                <span
+                                  className={`inline-block h-3 w-3 transform rounded-full transition-transform ${
+                                    srv.enabled
+                                      ? 'translate-x-3.5 bg-white dark:bg-neutral-950'
+                                      : 'translate-x-0.5 bg-white dark:bg-neutral-300'
+                                  }`}
+                                />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await onDeleteMcpServer(srv.id)
+                                  await loadExtensions()
+                                }}
+                                className="rounded p-1 text-neutral-400 transition-colors hover:text-rose-500"
+                                title="Delete MCP server"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        <code className="truncate rounded-md bg-[#FAFAFA] px-2.5 py-1 font-mono text-[11px] text-neutral-600 dark:bg-black/30 dark:text-neutral-400">
+                          {srv.transport === 'http'
+                            ? srv.url
+                            : `${srv.command ?? ''} ${srv.args.join(' ')}`.trim()}
+                        </code>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </section>
+            )}
+
+            {tab === 'skills' && (
+              <section className="flex flex-col gap-5">
+                <div>
+                  <h2 className="text-sm font-medium text-neutral-950 dark:text-neutral-100">
+                    Skills
+                  </h2>
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                    Reusable instructions invoked with{' '}
+                    <code className="font-mono">@skill:&lt;name&gt;</code> in
+                    chat. Also auto-discovers{' '}
+                    <code className="font-mono">.flock/skills/*/SKILL.md</code>{' '}
+                    in your repository.
+                  </p>
+                </div>
+
+                {/* Add Skill Form */}
+                <form
+                  onSubmit={(e) => void handleAddSkill(e)}
+                  className="flex flex-col gap-2.5 rounded-xl border border-black/[0.07] bg-[#FAFAFA] p-4 dark:border-white/[0.07] dark:bg-[#141417]"
+                >
+                  <div className="flex items-center gap-2">
+                    <input
+                      value={skillName}
+                      onChange={(e) => setSkillName(e.target.value)}
+                      placeholder="Skill slug (e.g. perf-audit)"
+                      className="w-44 rounded-lg border border-black/[0.09] bg-white px-3 py-1.5 font-mono text-xs text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-900/35 focus:outline-none dark:border-white/[0.09] dark:bg-[#0B0B0E] dark:text-neutral-100 dark:focus:border-white/30"
+                    />
+                    <input
+                      value={skillDesc}
+                      onChange={(e) => setSkillDesc(e.target.value)}
+                      placeholder="Short description"
+                      className="flex-1 rounded-lg border border-black/[0.09] bg-white px-3 py-1.5 text-xs text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-900/35 focus:outline-none dark:border-white/[0.09] dark:bg-[#0B0B0E] dark:text-neutral-100 dark:focus:border-white/30"
+                    />
+                  </div>
+
+                  <textarea
+                    rows={3}
+                    value={skillInstructions}
+                    onChange={(e) => setSkillInstructions(e.target.value)}
+                    placeholder="Markdown instructions injected when you type @skill:<name>…"
+                    className="resize-none rounded-lg border border-black/[0.09] bg-white px-3 py-2 text-xs text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-900/35 focus:outline-none dark:border-white/[0.09] dark:bg-[#0B0B0E] dark:text-neutral-100 dark:focus:border-white/30"
+                  />
+
+                  <div className="flex justify-end pt-0.5">
+                    <button
+                      type="submit"
+                      disabled={
+                        !skillName.trim() || !skillInstructions.trim() || extBusy
+                      }
+                      className="flex items-center gap-1 rounded-lg bg-neutral-950 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-neutral-800 disabled:opacity-40 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Add Skill
+                    </button>
+                  </div>
+                </form>
+
+                {/* Skills List */}
+                <div className="flex flex-col gap-2">
+                  {skills.length === 0 ? (
+                    <p className="py-6 text-center text-xs text-neutral-400 dark:text-neutral-500">
+                      No skills configured yet.
+                    </p>
+                  ) : (
+                    skills.map((sk) => (
+                      <div
+                        key={sk.id}
+                        className="flex flex-col gap-1.5 rounded-xl border border-black/[0.07] bg-white p-3.5 dark:border-white/[0.07] dark:bg-[#141417]"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2">
+                            <code className="rounded bg-black/[0.05] px-1.5 py-0.5 font-mono text-[11px] font-medium text-neutral-950 dark:bg-white/[0.08] dark:text-neutral-100">
+                              @skill:{sk.name}
+                            </code>
+                            <span className="rounded bg-black/[0.04] px-1.5 py-0.5 text-[10px] text-neutral-500 dark:bg-white/[0.05] dark:text-neutral-400">
+                              {sk.source}
+                            </span>
+                          </div>
+
+                          {sk.source !== 'workspace' && (
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={sk.enabled}
+                                onClick={async () => {
+                                  await onToggleSkill(sk.id, !sk.enabled)
+                                  await loadExtensions()
+                                }}
+                                className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
+                                  sk.enabled
+                                    ? 'bg-neutral-950 dark:bg-neutral-100'
+                                    : 'bg-neutral-200 dark:bg-neutral-700'
+                                }`}
+                                title={sk.enabled ? 'Disable' : 'Enable'}
+                              >
+                                <span
+                                  className={`inline-block h-3 w-3 transform rounded-full transition-transform ${
+                                    sk.enabled
+                                      ? 'translate-x-3.5 bg-white dark:bg-neutral-950'
+                                      : 'translate-x-0.5 bg-white dark:bg-neutral-300'
+                                  }`}
+                                />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await onDeleteSkill(sk.id)
+                                  await loadExtensions()
+                                }}
+                                className="rounded p-1 text-neutral-400 transition-colors hover:text-rose-500"
+                                title="Delete skill"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        <p className="text-xs font-medium text-neutral-800 dark:text-neutral-200">
+                          {sk.description}
+                        </p>
+                        <p className="line-clamp-2 text-[11px] text-neutral-500 dark:text-neutral-400">
+                          {sk.instructions}
+                        </p>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </section>
             )}
 
             {tab === 'shortcuts' && (

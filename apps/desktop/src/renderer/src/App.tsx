@@ -5,10 +5,9 @@ import { useSettings } from './hooks/useSettings'
 import { BotSidebar } from './components/BotSidebar'
 import { BotStage } from './components/BotStage'
 import { NewBotModal } from './components/NewBotModal'
-import { SettingsPage } from './components/SettingsPage'
+import { SettingsPage, type SettingsTab } from './components/SettingsPage'
 import { RemoteAuthGate } from './components/RemoteAuthGate'
 import { CommandPalette } from './components/CommandPalette'
-import { ExtensionsDrawer } from './components/ExtensionsDrawer'
 import { HudPill } from './components/HudPill'
 import { RoutinesDrawer } from './components/RoutinesDrawer'
 import type { CreateBotRequest, RuntimeInfo, SkillConfig } from './types/protocol'
@@ -74,9 +73,9 @@ export const App: React.FC = () => {
   const [selectedBotId, setSelectedBotId] = useState<string | null>(null)
   const [newBotModalOpen, setNewBotModalOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsTab, setSettingsTab] = useState<SettingsTab>('general')
   const [hudMode, setHudMode] = useState(false)
   const [routinesOpen, setRoutinesOpen] = useState(false)
-  const [extensionsOpen, setExtensionsOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [skills, setSkills] = useState<SkillConfig[]>([])
   const [runtimes, setRuntimes] = useState<RuntimeInfo[]>([])
@@ -354,10 +353,10 @@ export const App: React.FC = () => {
             }}
             onRemoveBot={handleRemoveBot}
             onRespondApproval={(id, approve) => respondApproval(id, approve)}
-            onOpenExtensions={() => setExtensionsOpen(true)}
             onOpenRoutines={() => setRoutinesOpen(true)}
             onOpenSettings={() => {
               setNewBotModalOpen(false)
+              setSettingsTab('general')
               setSettingsOpen((v) => !v)
             }}
             onToggleTheme={() =>
@@ -465,6 +464,7 @@ export const App: React.FC = () => {
 
       <SettingsPage
         open={settingsOpen}
+        initialTab={settingsTab}
         theme={theme}
         connected={connected}
         serverUrl={serverUrl}
@@ -479,20 +479,6 @@ export const App: React.FC = () => {
         onRefreshRuntimes={refreshRuntimes}
         onFetchDaemonSettings={fetchDaemonSettings}
         onUpdateDaemonSettings={updateDaemonSettings}
-        onOpenExtensions={() => {
-          setSettingsOpen(false)
-          setExtensionsOpen(true)
-        }}
-        onOpenRoutines={() => {
-          setSettingsOpen(false)
-          setRoutinesOpen(true)
-        }}
-        onClose={() => setSettingsOpen(false)}
-      />
-
-      <ExtensionsDrawer
-        open={extensionsOpen}
-        onClose={() => setExtensionsOpen(false)}
         onFetchMcpServers={fetchMcpServers}
         onCreateMcpServer={createMcpServer}
         onToggleMcpServer={toggleMcpServer}
@@ -502,6 +488,11 @@ export const App: React.FC = () => {
         onToggleSkill={toggleSkill}
         onDeleteSkill={deleteSkill}
         onSkillsChanged={setSkills}
+        onOpenRoutines={() => {
+          setSettingsOpen(false)
+          setRoutinesOpen(true)
+        }}
+        onClose={() => setSettingsOpen(false)}
       />
 
       <RoutinesDrawer
@@ -542,10 +533,15 @@ export const App: React.FC = () => {
           setSettingsOpen(false)
           setNewBotModalOpen(true)
         }}
-        onOpenExtensions={() => setExtensionsOpen(true)}
+        onOpenExtensions={() => {
+          setNewBotModalOpen(false)
+          setSettingsTab('mcp')
+          setSettingsOpen(true)
+        }}
         onOpenRoutines={() => setRoutinesOpen(true)}
         onOpenSettings={() => {
           setNewBotModalOpen(false)
+          setSettingsTab('general')
           setSettingsOpen(true)
         }}
         onToggleTheme={() =>

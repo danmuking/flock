@@ -1,7 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import {
   AlertTriangle,
-  Blocks,
   Bot,
   Check,
   Clock,
@@ -28,7 +27,6 @@ interface BotSidebarProps {
   onNewBot: () => void
   onRemoveBot: (botId: string) => void
   onRespondApproval: (botId: string, approve: boolean) => void
-  onOpenExtensions: () => void
   onOpenRoutines: () => void
   onOpenSettings: () => void
   onToggleTheme: () => void
@@ -75,7 +73,6 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
   onNewBot,
   onRemoveBot,
   onRespondApproval,
-  onOpenExtensions,
   onOpenRoutines,
   onOpenSettings,
   onToggleTheme,
@@ -276,29 +273,17 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
         )}
       </div>
 
-      {/* Sidebar Footer: Ghost MCP & Skills, Routines, Settings, Theme, HUD */}
+      {/* Sidebar Footer: Automations, Settings (incl. MCP & Skills), Theme, HUD */}
       <div className="flex shrink-0 flex-col gap-1.5 border-t border-black/[0.06] p-2.5 dark:border-white/[0.06]">
-        <div className="grid grid-cols-2 gap-1">
-          <button
-            type="button"
-            onClick={onOpenExtensions}
-            className="flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-medium text-neutral-600 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
-            title="Configure MCP Servers & Skills"
-          >
-            <Blocks className="h-3.5 w-3.5 opacity-70" />
-            MCP &amp; Skills
-          </button>
-
-          <button
-            type="button"
-            onClick={onOpenRoutines}
-            className="flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-medium text-neutral-600 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
-            title="Scheduled Automations"
-          >
-            <Clock className="h-3.5 w-3.5 opacity-70" />
-            Automations
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={onOpenRoutines}
+          className="flex w-full items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-medium text-neutral-600 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+          title="Scheduled Automations"
+        >
+          <Clock className="h-3.5 w-3.5 opacity-70" />
+          Automations
+        </button>
 
         <div className="flex items-center justify-between gap-1.5 px-1 pt-0.5">
           <span className="flex min-w-0 items-center gap-1.5 text-[10px] text-neutral-500 dark:text-neutral-400">

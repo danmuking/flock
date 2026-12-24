@@ -211,6 +211,7 @@ export const App: React.FC = () => {
     undefined
 
   const isMacDesktop = window.flockNative?.platform === 'darwin'
+  const isOnboarding = bots.length === 0
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-white text-neutral-900 dark:bg-[#09090B] dark:text-neutral-100">
@@ -221,29 +222,46 @@ export const App: React.FC = () => {
         }`}
       >
         <div className="flex items-center gap-2">
-          <span className="h-1.5 w-1.5 rounded-full bg-neutral-900 dark:bg-neutral-100" />
+          <span
+            className={`h-1.5 w-1.5 rounded-full ${
+              isOnboarding
+                ? connected
+                  ? 'bg-emerald-500'
+                  : 'bg-rose-500'
+                : 'bg-neutral-900 dark:bg-neutral-100'
+            }`}
+            title={connected ? 'Core Connected' : 'Daemon Offline'}
+          />
           <span className="text-xs font-semibold tracking-tight text-neutral-950 dark:text-neutral-100">
             Flock
           </span>
-          <span className="font-mono text-[10px] text-neutral-400 dark:text-neutral-500">
-            {bots.length}
-          </span>
+          {!isOnboarding && (
+            <span className="font-mono text-[10px] text-neutral-400 dark:text-neutral-500">
+              {bots.length}
+            </span>
+          )}
         </div>
 
         <div className="pointer-events-none truncate px-4 text-[11px] font-medium text-neutral-400 dark:text-neutral-500">
-          {selectedBot ? selectedBot.name : 'New Bot'}
+          {isOnboarding
+            ? 'Setup · Create your first Bot'
+            : selectedBot
+              ? selectedBot.name
+              : 'New Bot'}
         </div>
 
         <div className="titlebar-no-drag flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setPaletteOpen(true)}
-            className="flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
-            title="Command Palette (⌘K)"
-          >
-            <Search className="h-3 w-3" />
-            <kbd className="font-sans text-[10px]">⌘K</kbd>
-          </button>
+          {!isOnboarding && (
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              className="flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+              title="Command Palette (⌘K)"
+            >
+              <Search className="h-3 w-3" />
+              <kbd className="font-sans text-[10px]">⌘K</kbd>
+            </button>
+          )}
 
           <button
             type="button"
@@ -275,104 +293,109 @@ export const App: React.FC = () => {
             <Settings className="h-3.5 w-3.5" />
           </button>
 
-          <button
-            type="button"
-            onClick={() => void toggleHud(true)}
-            className="flex h-6 items-center gap-1 rounded-md px-1.5 text-[10px] font-medium text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
-            title="Floating HUD Pill mode"
-          >
-            <Minimize2 className="h-2.5 w-2.5" />
-            HUD
-          </button>
+          {!isOnboarding && (
+            <button
+              type="button"
+              onClick={() => void toggleHud(true)}
+              className="flex h-6 items-center gap-1 rounded-md px-1.5 text-[10px] font-medium text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+              title="Floating HUD Pill mode"
+            >
+              <Minimize2 className="h-2.5 w-2.5" />
+              HUD
+            </button>
+          )}
         </div>
       </header>
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* LEFT SIDEBAR: Persistent Multi-Bot Roster */}
-        <BotSidebar
-          bots={bots}
-          selectedBotId={selectedBot ? selectedBot.id : null}
-          settingsOpen={settingsOpen}
-          connected={connected}
-          theme={theme}
-          onSelectBot={(id) => {
-            setSettingsOpen(false)
-            setSelectedBotId(id)
-          }}
-          onNewBot={() => {
-            setSettingsOpen(false)
-            setSelectedBotId(null)
-            window.setTimeout(
-              () => window.dispatchEvent(new Event('flock:focus-dispatch')),
-              30
-            )
-          }}
-          onRemoveBot={handleRemoveBot}
-          onRespondApproval={(id, approve) => respondApproval(id, approve)}
-          onOpenExtensions={() => setExtensionsOpen(true)}
-          onOpenRoutines={() => setRoutinesOpen(true)}
-          onOpenSettings={() => setSettingsOpen((v) => !v)}
-          onToggleTheme={() =>
-            setTheme((t) => (t === 'light' ? 'dark' : 'light'))
-          }
-          onEnterHud={() => void toggleHud(true)}
-        />
+        {/* LEFT SIDEBAR: Hidden during first-launch onboarding until first Bot is created */}
+        {!isOnboarding && (
+          <BotSidebar
+            bots={bots}
+            selectedBotId={selectedBot ? selectedBot.id : null}
+            settingsOpen={settingsOpen}
+            connected={connected}
+            theme={theme}
+            onSelectBot={(id) => {
+              setSettingsOpen(false)
+              setSelectedBotId(id)
+            }}
+            onNewBot={() => {
+              setSettingsOpen(false)
+              setSelectedBotId(null)
+              window.setTimeout(
+                () => window.dispatchEvent(new Event('flock:focus-dispatch')),
+                30
+              )
+            }}
+            onRemoveBot={handleRemoveBot}
+            onRespondApproval={(id, approve) => respondApproval(id, approve)}
+            onOpenExtensions={() => setExtensionsOpen(true)}
+            onOpenRoutines={() => setRoutinesOpen(true)}
+            onOpenSettings={() => setSettingsOpen((v) => !v)}
+            onToggleTheme={() =>
+              setTheme((t) => (t === 'light' ? 'dark' : 'light'))
+            }
+            onEnterHud={() => void toggleHud(true)}
+          />
+        )}
 
         {/* CENTER STAGE (+ Collapsible Right Preview/Code Pane) */}
         <main className="relative flex min-w-0 flex-1 overflow-hidden">
-        {selectedBot ? (
-          <BotStage
-            bot={selectedBot}
-            bots={bots}
-            skills={skills}
-            theme={theme}
-            terminalLog={terminalLogs[selectedBot.id] ?? ''}
-            viewportFrame={viewportFrames[selectedBot.id]}
-            onSendMessage={(text) => sendMessage(selectedBot.id, text)}
-            onSendTerminalInput={(data) =>
-              sendTerminalInput(selectedBot.id, data)
-            }
-            onResizeTerminal={(cols, rows) =>
-              resizeTerminal(selectedBot.id, cols, rows)
-            }
-            onRespondApproval={(approve) =>
-              respondApproval(selectedBot.id, approve)
-            }
-            onSendAnnotation={(rect, note, url) =>
-              sendAnnotation(selectedBot.id, rect, note, url)
-            }
-            onSendDiffComment={(req) => sendDiffComment(selectedBot.id, req)}
-            onClearHighlights={() => void clearHighlights(selectedBot.id)}
-            onSetPreviewUrl={(url) => setPreviewUrl(selectedBot.id, url)}
-            onBrowserInteract={(action) =>
-              browserInteract(selectedBot.id, action)
-            }
-            onStop={() => stopBot(selectedBot.id)}
-            onFetchDiff={() => fetchDiff(selectedBot.id)}
-            onFetchVisualTrace={() => fetchVisualTrace(selectedBot.id)}
-            onMerge={() => mergeBot(selectedBot.id)}
-            onCreatePr={() => createPr(selectedBot.id)}
-            onVerifyBot={() => verifyBot(selectedBot.id, true)}
-            onFetchFileTree={() => fetchFileTree(selectedBot.id)}
-            onReadFile={(path) => readFile(selectedBot.id, path)}
-            onWriteFile={(path, content) =>
-              writeFile(selectedBot.id, path, content)
-            }
-            onDeleteFile={(path) => deleteFile(selectedBot.id, path)}
-          />
-        ) : (
-          <NewBotStage
-            disabled={!connected}
-            bots={bots}
-            skills={skills}
-            runtimes={runtimes}
-            settings={settings}
-            onRefreshRuntimes={refreshRuntimes}
-            onOpenSettings={() => setSettingsOpen(true)}
-            onDispatch={handleDispatch}
-          />
-        )}
-      </main>
+          {selectedBot && !isOnboarding ? (
+            <BotStage
+              bot={selectedBot}
+              bots={bots}
+              skills={skills}
+              theme={theme}
+              terminalLog={terminalLogs[selectedBot.id] ?? ''}
+              viewportFrame={viewportFrames[selectedBot.id]}
+              onSendMessage={(text) => sendMessage(selectedBot.id, text)}
+              onSendTerminalInput={(data) =>
+                sendTerminalInput(selectedBot.id, data)
+              }
+              onResizeTerminal={(cols, rows) =>
+                resizeTerminal(selectedBot.id, cols, rows)
+              }
+              onRespondApproval={(approve) =>
+                respondApproval(selectedBot.id, approve)
+              }
+              onSendAnnotation={(rect, note, url) =>
+                sendAnnotation(selectedBot.id, rect, note, url)
+              }
+              onSendDiffComment={(req) => sendDiffComment(selectedBot.id, req)}
+              onClearHighlights={() => void clearHighlights(selectedBot.id)}
+              onSetPreviewUrl={(url) => setPreviewUrl(selectedBot.id, url)}
+              onBrowserInteract={(action) =>
+                browserInteract(selectedBot.id, action)
+              }
+              onStop={() => stopBot(selectedBot.id)}
+              onFetchDiff={() => fetchDiff(selectedBot.id)}
+              onFetchVisualTrace={() => fetchVisualTrace(selectedBot.id)}
+              onMerge={() => mergeBot(selectedBot.id)}
+              onCreatePr={() => createPr(selectedBot.id)}
+              onVerifyBot={() => verifyBot(selectedBot.id, true)}
+              onFetchFileTree={() => fetchFileTree(selectedBot.id)}
+              onReadFile={(path) => readFile(selectedBot.id, path)}
+              onWriteFile={(path, content) =>
+                writeFile(selectedBot.id, path, content)
+              }
+              onDeleteFile={(path) => deleteFile(selectedBot.id, path)}
+            />
+          ) : (
+            <NewBotStage
+              disabled={!connected}
+              isFirstBot={isOnboarding}
+              bots={bots}
+              skills={skills}
+              runtimes={runtimes}
+              settings={settings}
+              onRefreshRuntimes={refreshRuntimes}
+              onOpenSettings={() => setSettingsOpen(true)}
+              onDispatch={handleDispatch}
+            />
+          )}
+        </main>
       </div>
 
       <SettingsPage

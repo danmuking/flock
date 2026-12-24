@@ -31,6 +31,7 @@ import type { FlockSettings } from '../hooks/useSettings'
 
 interface NewBotStageProps {
   disabled: boolean
+  isFirstBot?: boolean
   bots: BotState[]
   skills: SkillConfig[]
   runtimes: RuntimeInfo[]
@@ -62,6 +63,7 @@ const REPO_STORAGE_KEY = 'flock:last_repo_path'
 
 export const NewBotStage: React.FC<NewBotStageProps> = ({
   disabled,
+  isFirstBot = false,
   bots,
   skills,
   runtimes,
@@ -224,15 +226,30 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
   return (
     <div className="flex h-full w-full flex-col items-center justify-center bg-white px-6 dark:bg-[#09090B]">
       <div className="flex w-full max-w-2xl flex-col items-center">
+        {isFirstBot && (
+          <div className="mb-3 inline-flex items-center gap-1.5 rounded-full border border-black/[0.08] bg-[#FAFAFA] px-2.5 py-0.5 text-[11px] font-medium text-neutral-600 dark:border-white/[0.08] dark:bg-[#121216] dark:text-neutral-300">
+            <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+            Welcome to Flock
+          </div>
+        )}
+
         <h1 className="text-xl font-medium tracking-tight text-neutral-950 dark:text-neutral-100">
-          What should your next Bot build?
+          {isFirstBot
+            ? 'Create your first Bot'
+            : 'What should your next Bot build?'}
         </h1>
         <p className="mt-1.5 text-center text-xs text-neutral-500 dark:text-neutral-400">
-          Name your Bot, then type{' '}
-          <code className="rounded bg-black/[0.05] px-1 py-0.5 font-mono text-[11px] font-medium text-neutral-800 dark:bg-white/[0.08] dark:text-neutral-200">
-            @
-          </code>{' '}
-          to attach Skills or reference other Bots.
+          {isFirstBot ? (
+            'Name your first Bot, pick an installed CLI runtime, and describe its goal to enter the workspace.'
+          ) : (
+            <>
+              Name your Bot, then type{' '}
+              <code className="rounded bg-black/[0.05] px-1 py-0.5 font-mono text-[11px] font-medium text-neutral-800 dark:bg-white/[0.08] dark:text-neutral-200">
+                @
+              </code>{' '}
+              to attach Skills or reference other Bots.
+            </>
+          )}
         </p>
 
         {/* Central AI Prompt Composer */}
@@ -534,7 +551,7 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
                 title={!botName.trim() ? 'Enter a Bot name first' : undefined}
                 className="flex h-8 items-center gap-1.5 rounded-lg bg-neutral-950 px-3.5 text-xs font-medium text-white transition-colors hover:bg-neutral-800 disabled:opacity-35 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white"
               >
-                Dispatch
+                {isFirstBot ? 'Create First Bot' : 'Dispatch'}
                 <ArrowUp className="h-3.5 w-3.5" />
               </button>
             </div>

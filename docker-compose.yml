@@ -1,0 +1,28 @@
+services:
+  flock-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: flock-server
+    restart: unless-stopped
+    ports:
+      - "${FLOCK_PORT:-17420}:17420"
+    environment:
+      FLOCK_HOST: "0.0.0.0"
+      FLOCK_PORT: "17420"
+      FLOCK_WEB_DIR: "/app/web"
+      FLOCK_DB_PATH: "/data/flock.db"
+      FLOCK_MAX_CONCURRENCY: "${FLOCK_MAX_CONCURRENCY:-4}"
+      # Strongly recommended when exposing Flock outside localhost:
+      FLOCK_AUTH_TOKEN: "${FLOCK_AUTH_TOKEN:-change-me-to-a-strong-token}"
+      # Optional: pass API keys for your agent CLIs (Claude Code / Codex / Gemini / etc.)
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+    volumes:
+      - flock_data:/data
+      # Mount your server repositories so Bots can create git worktrees inside /workspaces
+      - ${FLOCK_WORKSPACES_DIR:-./workspaces}:/workspaces
+
+volumes:
+  flock_data:

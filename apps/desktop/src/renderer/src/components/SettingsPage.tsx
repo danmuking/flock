@@ -26,15 +26,21 @@ interface DaemonSettingsInfo {
   max_concurrency: number
   chrome_available: boolean
   version: string
+  auth_required?: boolean
+  web_ui_served?: boolean
 }
 
 interface SettingsPageProps {
   theme: 'light' | 'dark'
   connected: boolean
+  serverUrl: string
+  customServerUrl: string
+  authToken: string
   settings: FlockSettings
   onChangeTheme: (theme: 'light' | 'dark') => void
   onUpdateSettings: (patch: Partial<FlockSettings>) => void
   onResetSettings: () => void
+  onSaveConnection: (serverUrl: string, token: string) => void
   onFetchDaemonSettings: () => Promise<DaemonSettingsInfo>
   onUpdateDaemonSettings: (patch: {
     max_concurrency?: number
@@ -47,12 +53,12 @@ interface SettingsPageProps {
 type SettingsTab = 'general' | 'agents' | 'orchestration' | 'shortcuts'
 
 const RUNTIMES: { id: AgentRuntime; label: string; desc: string }[] = [
-  { id: 'claude_code', label: 'Claude Code', desc: 'Anthropic CLI (`claude`)' },
-  { id: 'codex', label: 'Codex', desc: 'OpenAI CLI (`codex`)' },
-  { id: 'gemini_cli', label: 'Gemini CLI', desc: 'Google CLI (`gemini`)' },
-  { id: 'open_code', label: 'OpenCode', desc: 'OpenCode CLI (`opencode`)' },
-  { id: 'aider', label: 'Aider', desc: 'Aider CLI (`aider`)' },
-  { id: 'shell', label: 'Shell', desc: 'Interactive local shell (`$SHELL`)' }
+  { id: 'claude_code', label: 'Claude Code', desc: 'Anthropic CLI (claude)' },
+  { id: 'codex', label: 'Codex', desc: 'OpenAI CLI (codex)' },
+  { id: 'gemini_cli', label: 'Gemini CLI', desc: 'Google CLI (gemini)' },
+  { id: 'open_code', label: 'OpenCode', desc: 'OpenCode CLI (opencode)' },
+  { id: 'aider', label: 'Aider', desc: 'Aider CLI (aider)' },
+  { id: 'shell', label: 'Shell', desc: 'Interactive local shell ($SHELL)' }
 ]
 
 const EDITORS: { id: PreferredEditor; label: string }[] = [
@@ -74,10 +80,14 @@ const SHORTCUTS: { keys: string; action: string }[] = [
 export const SettingsPage: React.FC<SettingsPageProps> = ({
   theme,
   connected,
+  serverUrl,
+  customServerUrl,
+  authToken,
   settings,
   onChangeTheme,
   onUpdateSettings,
   onResetSettings,
+  onSaveConnection,
   onFetchDaemonSettings,
   onUpdateDaemonSettings,
   onOpenExtensions,
@@ -88,6 +98,14 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [daemonInfo, setDaemonInfo] = useState<DaemonSettingsInfo | null>(null)
   const [savingConcurrency, setSavingConcurrency] = useState(false)
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
+  const [draftServerUrl, setDraftServerUrl] = useState(customServerUrl)
+  const [draftToken, setDraftToken] = useState(authToken)
+  const [connSaved, setConnSaved] = useState(false)
+
+  useEffect(() => {
+    setDraftServerUrl(customServerUrl)
+    setDraftToken(authToken)
+  }, [customServerUrl, authToken])
 
   useEffect(() => {
     if (!connected) return
@@ -604,17 +622,17 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                       {
                         key: 'http',
                         label: 'REST API',
-                        value: 'http://127.0.0.1:17420'
+                        value: serverUrl
                       },
                       {
                         key: 'mcp',
                         label: 'MCP Server',
-                        value: 'http://127.0.0.1:17420/mcp'
+                        value: `${serverUrl}/mcp`
                       },
                       {
                         key: 'ws',
                         label: 'WebSocket Stream',
-                        value: 'ws://127.0.0.1:17420/ws'
+                        value: `${serverUrl.replace(/^http/i, 'ws')}/ws`
                       }
                     ].map((ep) => (
                       <div
@@ -643,6 +661,65 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                         </div>
                       </div>
                     ))}
+                  </div>
+                </section>
+
+                <section className="flex flex-col gap-3 border-t border-slate-200/80 pt-5 dark:border-white/8">
+                  <div>
+                    <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                      Remote Server Connection
+                    </h2>
+                    <p className="text-xs text-slate-500 dark:text-slate-400">
+                      Connect this UI to a self-hosted remote Flock server. Leave
+                      Server URL empty to auto-detect same-origin or local
+                      daemon.
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col gap-3 rounded-xl border border-slate-200/90 bg-[#F6F8FB]/60 p-4 dark:border-white/10 dark:bg-slate-900/40">
+                    <label className="flex flex-col gap-1.5">
+                      <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                        Remote Server URL (optional)
+                      </span>
+                      <input
+                        value={draftServerUrl}
+                        onChange={(e) => setDraftServerUrl(e.target.value)}
+                        placeholder={`Auto (${serverUrl})`}
+                        className="rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-white/10 dark:bg-slate-950 dark:text-slate-100"
+                      />
+                    </label>
+
+                    <label className="flex flex-col gap-1.5">
+                      <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
+                        Access Token (FLOCK_AUTH_TOKEN)
+                      </span>
+                      <input
+                        type="password"
+                        value={draftToken}
+                        onChange={(e) => setDraftToken(e.target.value)}
+                        placeholder="Leave empty if server has no token"
+                        className="rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-white/10 dark:bg-slate-950 dark:text-slate-100"
+                      />
+                    </label>
+
+                    <div className="flex items-center justify-end gap-2 pt-1">
+                      {connSaved && (
+                        <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                          Reconnecting…
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSaveConnection(draftServerUrl, draftToken)
+                          setConnSaved(true)
+                          window.setTimeout(() => setConnSaved(false), 2000)
+                        }}
+                        className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white shadow-xs transition-colors hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-400"
+                      >
+                        Save &amp; Reconnect
+                      </button>
+                    </div>
                   </div>
                 </section>
               </>

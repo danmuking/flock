@@ -9,6 +9,7 @@ Cargo.lock
 # Electron / Vite build outputs
 apps/desktop/out/
 apps/desktop/dist/
+apps/desktop/dist-web/
 apps/desktop/release/
 apps/desktop/resources/bin/
 

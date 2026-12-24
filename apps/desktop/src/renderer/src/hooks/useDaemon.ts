@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   BotDiffSummary,
   BotState,
@@ -9,31 +9,152 @@ import type {
   ServerEvent
 } from '../types/protocol'
 
-const DAEMON_HTTP_URL = 'http://127.0.0.1:17420'
-const DAEMON_WS_URL = 'ws://127.0.0.1:17420/ws'
+const SERVER_URL_KEY = 'flock:server_url'
+const AUTH_TOKEN_KEY = 'flock:auth_token'
+const LOCAL_DEFAULT_HTTP = 'http://127.0.0.1:17420'
+
+function detectDefaultServerUrl(): string {
+  if (typeof window === 'undefined') return LOCAL_DEFAULT_HTTP
+  const { protocol, hostname, port, origin } = window.location
+  // When served directly by flock-daemon (remote server or Docker) over http/https,
+  // connect to the same origin automatically (skipping Vite dev ports 5173/5174).
+  if (
+    (protocol === 'http:' || protocol === 'https:') &&
+    port !== '5173' &&
+    port !== '5174' &&
+    hostname !== ''
+  ) {
+    return origin.replace(/\/+$/, '')
+  }
+  return LOCAL_DEFAULT_HTTP
+}
+
+function normalizeServerUrl(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, '')
+  if (!trimmed) return detectDefaultServerUrl()
+  if (/^https?:\/\//i.test(trimmed)) return trimmed
+  return `http://${trimmed}`
+}
+
+function toWebSocketUrl(httpBase: string, token: string): string {
+  const wsBase = httpBase.replace(/^http/i, 'ws')
+  if (!token) return `${wsBase}/ws`
+  return `${wsBase}/ws?token=${encodeURIComponent(token)}`
+}
 
 export function useDaemon() {
+  const [customServerUrl, setCustomServerUrl] = useState<string>(
+    () => window.localStorage.getItem(SERVER_URL_KEY) ?? ''
+  )
+  const [authToken, setAuthToken] = useState<string>(
+    () => window.localStorage.getItem(AUTH_TOKEN_KEY) ?? ''
+  )
+  const [authRequired, setAuthRequired] = useState(false)
+  const [authError, setAuthError] = useState<string | null>(null)
   const [connected, setConnected] = useState(false)
   const [bots, setBots] = useState<BotState[]>([])
   const [terminalLogs, setTerminalLogs] = useState<Record<string, string>>({})
   const [viewportFrames, setViewportFrames] = useState<Record<string, string>>(
     {}
   )
+
+  const httpBase = useMemo(
+    () => normalizeServerUrl(customServerUrl),
+    [customServerUrl]
+  )
+  const wsUrl = useMemo(
+    () => toWebSocketUrl(httpBase, authToken.trim()),
+    [httpBase, authToken]
+  )
+
   const wsRef = useRef<WebSocket | null>(null)
   const reconnectTimer = useRef<number | null>(null)
 
-  const connect = useCallback(() => {
+  const apiFetch = useCallback(
+    async (path: string, init?: RequestInit) => {
+      const headers = new Headers(init?.headers)
+      if (authToken.trim()) {
+        headers.set('Authorization', `Bearer ${authToken.trim()}`)
+      }
+      const res = await fetch(`${httpBase}${path}`, { ...init, headers })
+      if (res.status === 401) {
+        setAuthRequired(true)
+        setAuthError('Invalid or missing access token')
+      }
+      return res
+    },
+    [httpBase, authToken]
+  )
+
+  const setConnectionConfig = useCallback(
+    (nextServerUrl: string, nextToken: string) => {
+      const cleanedUrl = nextServerUrl.trim().replace(/\/+$/, '')
+      const cleanedToken = nextToken.trim()
+
+      if (cleanedUrl) {
+        window.localStorage.setItem(SERVER_URL_KEY, cleanedUrl)
+      } else {
+        window.localStorage.removeItem(SERVER_URL_KEY)
+      }
+
+      if (cleanedToken) {
+        window.localStorage.setItem(AUTH_TOKEN_KEY, cleanedToken)
+      } else {
+        window.localStorage.removeItem(AUTH_TOKEN_KEY)
+      }
+
+      setAuthError(null)
+      setAuthRequired(false)
+      setCustomServerUrl(cleanedUrl)
+      setAuthToken(cleanedToken)
+    },
+    []
+  )
+
+  const connect = useCallback(async () => {
     if (wsRef.current?.readyState === WebSocket.OPEN) return
 
-    const ws = new WebSocket(DAEMON_WS_URL)
+    // Probe /api/health first so protected remote servers can prompt for token cleanly
+    try {
+      const healthRes = await fetch(`${httpBase}/api/health`)
+      if (healthRes.ok) {
+        const health = (await healthRes.json()) as { auth_required?: boolean }
+        if (health.auth_required) {
+          if (!authToken.trim()) {
+            setConnected(false)
+            setAuthRequired(true)
+            return
+          }
+          const verifyRes = await apiFetch('/api/settings')
+          if (verifyRes.status === 401) {
+            setConnected(false)
+            setAuthRequired(true)
+            setAuthError('Access token rejected by server')
+            return
+          }
+        }
+        setAuthRequired(false)
+        setAuthError(null)
+      }
+    } catch {
+      // Server may still be starting; fall through to retry timer
+    }
+
+    const ws = new WebSocket(wsUrl)
     wsRef.current = ws
 
-    ws.onopen = () => setConnected(true)
+    ws.onopen = () => {
+      setConnected(true)
+      setAuthRequired(false)
+      setAuthError(null)
+    }
 
     ws.onclose = () => {
       setConnected(false)
       wsRef.current = null
-      reconnectTimer.current = window.setTimeout(connect, 2000)
+      reconnectTimer.current = window.setTimeout(() => {
+        void connect()
+      }, 2500)
     }
 
     ws.onerror = () => ws.close()
@@ -83,13 +204,14 @@ export function useDaemon() {
         // Ignore malformed frames
       }
     }
-  }, [])
+  }, [httpBase, wsUrl, authToken, apiFetch])
 
   useEffect(() => {
-    connect()
+    void connect()
     return () => {
       if (reconnectTimer.current) window.clearTimeout(reconnectTimer.current)
       wsRef.current?.close()
+      wsRef.current = null
     }
   }, [connect])
 
@@ -165,106 +287,118 @@ export function useDaemon() {
 
   const fetchDiff = useCallback(
     async (botId: string): Promise<BotDiffSummary> => {
-      const res = await fetch(`${DAEMON_HTTP_URL}/api/bots/${botId}/diff`)
+      const res = await apiFetch(`/api/bots/${botId}/diff`)
       if (!res.ok) throw new Error('Failed to fetch diff')
       return (await res.json()) as BotDiffSummary
     },
-    []
+    [apiFetch]
   )
 
-  const mergeBot = useCallback(async (botId: string): Promise<MergeResult> => {
-    const res = await fetch(`${DAEMON_HTTP_URL}/api/bots/${botId}/merge`, {
-      method: 'POST'
-    })
-    if (!res.ok) throw new Error('Failed to merge bot branch')
-    return (await res.json()) as MergeResult
-  }, [])
+  const mergeBot = useCallback(
+    async (botId: string): Promise<MergeResult> => {
+      const res = await apiFetch(`/api/bots/${botId}/merge`, {
+        method: 'POST'
+      })
+      if (!res.ok) throw new Error('Failed to merge bot branch')
+      return (await res.json()) as MergeResult
+    },
+    [apiFetch]
+  )
 
-  const fetchFileTree = useCallback(async (botId: string) => {
-    const res = await fetch(`${DAEMON_HTTP_URL}/api/bots/${botId}/files`)
-    if (!res.ok) throw new Error('Failed to load workspace files')
-    return (await res.json()) as import('../types/protocol').FileTreeNode[]
-  }, [])
+  const fetchFileTree = useCallback(
+    async (botId: string) => {
+      const res = await apiFetch(`/api/bots/${botId}/files`)
+      if (!res.ok) throw new Error('Failed to load workspace files')
+      return (await res.json()) as import('../types/protocol').FileTreeNode[]
+    },
+    [apiFetch]
+  )
 
-  const readFile = useCallback(async (botId: string, path: string) => {
-    const res = await fetch(
-      `${DAEMON_HTTP_URL}/api/bots/${botId}/files/content?path=${encodeURIComponent(path)}`
-    )
-    if (!res.ok) {
-      const err = (await res.json().catch(() => ({}))) as { error?: string }
-      throw new Error(err.error || 'Failed to read file')
-    }
-    return (await res.json()) as import('../types/protocol').FileContentResponse
-  }, [])
+  const readFile = useCallback(
+    async (botId: string, path: string) => {
+      const res = await apiFetch(
+        `/api/bots/${botId}/files/content?path=${encodeURIComponent(path)}`
+      )
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string }
+        throw new Error(err.error || 'Failed to read file')
+      }
+      return (await res.json()) as import('../types/protocol').FileContentResponse
+    },
+    [apiFetch]
+  )
 
   const writeFile = useCallback(
     async (botId: string, path: string, content: string) => {
-      const res = await fetch(
-        `${DAEMON_HTTP_URL}/api/bots/${botId}/files/content`,
-        {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ path, content })
-        }
-      )
+      const res = await apiFetch(`/api/bots/${botId}/files/content`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path, content })
+      })
       if (!res.ok) {
         const err = (await res.json().catch(() => ({}))) as { error?: string }
         throw new Error(err.error || 'Failed to save file')
       }
     },
-    []
+    [apiFetch]
   )
 
-  const deleteFile = useCallback(async (botId: string, path: string) => {
-    const res = await fetch(
-      `${DAEMON_HTTP_URL}/api/bots/${botId}/files/content?path=${encodeURIComponent(path)}`,
-      { method: 'DELETE' }
-    )
-    if (!res.ok) {
-      const err = (await res.json().catch(() => ({}))) as { error?: string }
-      throw new Error(err.error || 'Failed to delete file')
-    }
-  }, [])
+  const deleteFile = useCallback(
+    async (botId: string, path: string) => {
+      const res = await apiFetch(
+        `/api/bots/${botId}/files/content?path=${encodeURIComponent(path)}`,
+        { method: 'DELETE' }
+      )
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string }
+        throw new Error(err.error || 'Failed to delete file')
+      }
+    },
+    [apiFetch]
+  )
 
-  const fetchVisualTrace = useCallback(async (botId: string) => {
-    const res = await fetch(`${DAEMON_HTTP_URL}/api/bots/${botId}/trace`)
-    if (!res.ok) return []
-    return (await res.json()) as import('../types/protocol').VisualTraceFrame[]
-  }, [])
+  const fetchVisualTrace = useCallback(
+    async (botId: string) => {
+      const res = await apiFetch(`/api/bots/${botId}/trace`)
+      if (!res.ok) return []
+      return (await res.json()) as import('../types/protocol').VisualTraceFrame[]
+    },
+    [apiFetch]
+  )
 
-  const clearHighlights = useCallback(async (botId: string) => {
-    await fetch(`${DAEMON_HTTP_URL}/api/bots/${botId}/highlights`, {
-      method: 'DELETE'
-    })
-  }, [])
+  const clearHighlights = useCallback(
+    async (botId: string) => {
+      await apiFetch(`/api/bots/${botId}/highlights`, {
+        method: 'DELETE'
+      })
+    },
+    [apiFetch]
+  )
 
   const sendDiffComment = useCallback(
     async (
       botId: string,
       req: import('../types/protocol').DiffCommentRequest
     ) => {
-      const res = await fetch(
-        `${DAEMON_HTTP_URL}/api/bots/${botId}/diff/comment`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(req)
-        }
-      )
+      const res = await apiFetch(`/api/bots/${botId}/diff/comment`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(req)
+      })
       if (!res.ok) throw new Error('Failed to send diff comment')
     },
-    []
+    [apiFetch]
   )
 
   const fetchRoutines = useCallback(async () => {
-    const res = await fetch(`${DAEMON_HTTP_URL}/api/routines`)
+    const res = await apiFetch('/api/routines')
     if (!res.ok) return []
     return (await res.json()) as import('../types/protocol').Routine[]
-  }, [])
+  }, [apiFetch])
 
   const createRoutine = useCallback(
     async (req: import('../types/protocol').CreateRoutineRequest) => {
-      const res = await fetch(`${DAEMON_HTTP_URL}/api/routines`, {
+      const res = await apiFetch('/api/routines', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(req)
@@ -272,39 +406,48 @@ export function useDaemon() {
       if (!res.ok) throw new Error('Failed to create routine')
       return (await res.json()) as import('../types/protocol').Routine
     },
-    []
+    [apiFetch]
   )
 
-  const toggleRoutine = useCallback(async (id: string, enabled: boolean) => {
-    const res = await fetch(`${DAEMON_HTTP_URL}/api/routines/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled })
-    })
-    if (!res.ok) throw new Error('Failed to update routine')
-    return (await res.json()) as import('../types/protocol').Routine
-  }, [])
+  const toggleRoutine = useCallback(
+    async (id: string, enabled: boolean) => {
+      const res = await apiFetch(`/api/routines/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled })
+      })
+      if (!res.ok) throw new Error('Failed to update routine')
+      return (await res.json()) as import('../types/protocol').Routine
+    },
+    [apiFetch]
+  )
 
-  const runRoutineNow = useCallback(async (id: string) => {
-    const res = await fetch(`${DAEMON_HTTP_URL}/api/routines/${id}/run`, {
-      method: 'POST'
-    })
-    if (!res.ok) throw new Error('Failed to run routine')
-  }, [])
+  const runRoutineNow = useCallback(
+    async (id: string) => {
+      const res = await apiFetch(`/api/routines/${id}/run`, {
+        method: 'POST'
+      })
+      if (!res.ok) throw new Error('Failed to run routine')
+    },
+    [apiFetch]
+  )
 
-  const deleteRoutine = useCallback(async (id: string) => {
-    const res = await fetch(`${DAEMON_HTTP_URL}/api/routines/${id}`, {
-      method: 'DELETE'
-    })
-    if (!res.ok) throw new Error('Failed to delete routine')
-  }, [])
+  const deleteRoutine = useCallback(
+    async (id: string) => {
+      const res = await apiFetch(`/api/routines/${id}`, {
+        method: 'DELETE'
+      })
+      if (!res.ok) throw new Error('Failed to delete routine')
+    },
+    [apiFetch]
+  )
 
   const createPr = useCallback(
     async (
       botId: string,
       opts?: { title?: string; body?: string; draft?: boolean }
     ) => {
-      const res = await fetch(`${DAEMON_HTTP_URL}/api/bots/${botId}/pr`, {
+      const res = await apiFetch(`/api/bots/${botId}/pr`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(opts ?? {})
@@ -312,41 +455,44 @@ export function useDaemon() {
       if (!res.ok) throw new Error('Failed to create Pull Request')
       return (await res.json()) as import('../types/protocol').PrResult
     },
-    []
+    [apiFetch]
   )
 
-  const openInEditor = useCallback(async (botId: string, editor?: string) => {
-    const res = await fetch(
-      `${DAEMON_HTTP_URL}/api/bots/${botId}/open-editor`,
-      {
+  const openInEditor = useCallback(
+    async (botId: string, editor?: string) => {
+      const res = await apiFetch(`/api/bots/${botId}/open-editor`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ editor: editor ?? 'auto' })
-      }
-    )
-    if (!res.ok) throw new Error('Failed to open external editor')
-    return (await res.json()) as import('../types/protocol').OpenEditorResult
-  }, [])
+      })
+      if (!res.ok) throw new Error('Failed to open external editor')
+      return (await res.json()) as import('../types/protocol').OpenEditorResult
+    },
+    [apiFetch]
+  )
 
-  const verifyBot = useCallback(async (botId: string, autoFix = true) => {
-    const res = await fetch(`${DAEMON_HTTP_URL}/api/bots/${botId}/verify`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ auto_fix: autoFix })
-    })
-    if (!res.ok) throw new Error('Failed to run verify hooks')
-    return (await res.json()) as import('../types/protocol').HookRunResult
-  }, [])
+  const verifyBot = useCallback(
+    async (botId: string, autoFix = true) => {
+      const res = await apiFetch(`/api/bots/${botId}/verify`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ auto_fix: autoFix })
+      })
+      if (!res.ok) throw new Error('Failed to run verify hooks')
+      return (await res.json()) as import('../types/protocol').HookRunResult
+    },
+    [apiFetch]
+  )
 
   const fetchMcpServers = useCallback(async () => {
-    const res = await fetch(`${DAEMON_HTTP_URL}/api/mcp-servers`)
+    const res = await apiFetch('/api/mcp-servers')
     if (!res.ok) return []
     return (await res.json()) as import('../types/protocol').McpServerConfig[]
-  }, [])
+  }, [apiFetch])
 
   const createMcpServer = useCallback(
     async (req: import('../types/protocol').CreateMcpServerRequest) => {
-      const res = await fetch(`${DAEMON_HTTP_URL}/api/mcp-servers`, {
+      const res = await apiFetch('/api/mcp-servers', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(req)
@@ -354,36 +500,45 @@ export function useDaemon() {
       if (!res.ok) throw new Error('Failed to add MCP server')
       return (await res.json()) as import('../types/protocol').McpServerConfig
     },
-    []
+    [apiFetch]
   )
 
-  const toggleMcpServer = useCallback(async (id: string, enabled: boolean) => {
-    const res = await fetch(`${DAEMON_HTTP_URL}/api/mcp-servers/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled })
-    })
-    if (!res.ok) throw new Error('Failed to update MCP server')
-    return (await res.json()) as import('../types/protocol').McpServerConfig
-  }, [])
+  const toggleMcpServer = useCallback(
+    async (id: string, enabled: boolean) => {
+      const res = await apiFetch(`/api/mcp-servers/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled })
+      })
+      if (!res.ok) throw new Error('Failed to update MCP server')
+      return (await res.json()) as import('../types/protocol').McpServerConfig
+    },
+    [apiFetch]
+  )
 
-  const deleteMcpServer = useCallback(async (id: string) => {
-    const res = await fetch(`${DAEMON_HTTP_URL}/api/mcp-servers/${id}`, {
-      method: 'DELETE'
-    })
-    if (!res.ok) throw new Error('Failed to delete MCP server')
-  }, [])
+  const deleteMcpServer = useCallback(
+    async (id: string) => {
+      const res = await apiFetch(`/api/mcp-servers/${id}`, {
+        method: 'DELETE'
+      })
+      if (!res.ok) throw new Error('Failed to delete MCP server')
+    },
+    [apiFetch]
+  )
 
-  const fetchSkills = useCallback(async (repoPath?: string) => {
-    const qs = repoPath ? `?repo_path=${encodeURIComponent(repoPath)}` : ''
-    const res = await fetch(`${DAEMON_HTTP_URL}/api/skills${qs}`)
-    if (!res.ok) return []
-    return (await res.json()) as import('../types/protocol').SkillConfig[]
-  }, [])
+  const fetchSkills = useCallback(
+    async (repoPath?: string) => {
+      const qs = repoPath ? `?repo_path=${encodeURIComponent(repoPath)}` : ''
+      const res = await apiFetch(`/api/skills${qs}`)
+      if (!res.ok) return []
+      return (await res.json()) as import('../types/protocol').SkillConfig[]
+    },
+    [apiFetch]
+  )
 
   const createSkill = useCallback(
     async (req: import('../types/protocol').CreateSkillRequest) => {
-      const res = await fetch(`${DAEMON_HTTP_URL}/api/skills`, {
+      const res = await apiFetch('/api/skills', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(req)
@@ -391,39 +546,47 @@ export function useDaemon() {
       if (!res.ok) throw new Error('Failed to create skill')
       return (await res.json()) as import('../types/protocol').SkillConfig
     },
-    []
+    [apiFetch]
   )
 
-  const toggleSkill = useCallback(async (id: string, enabled: boolean) => {
-    const res = await fetch(`${DAEMON_HTTP_URL}/api/skills/${id}`, {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ enabled })
-    })
-    if (!res.ok) throw new Error('Failed to update skill')
-    return (await res.json()) as import('../types/protocol').SkillConfig
-  }, [])
+  const toggleSkill = useCallback(
+    async (id: string, enabled: boolean) => {
+      const res = await apiFetch(`/api/skills/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ enabled })
+      })
+      if (!res.ok) throw new Error('Failed to update skill')
+      return (await res.json()) as import('../types/protocol').SkillConfig
+    },
+    [apiFetch]
+  )
 
-  const deleteSkill = useCallback(async (id: string) => {
-    const res = await fetch(`${DAEMON_HTTP_URL}/api/skills/${id}`, {
-      method: 'DELETE'
-    })
-    if (!res.ok) throw new Error('Failed to delete skill')
-  }, [])
+  const deleteSkill = useCallback(
+    async (id: string) => {
+      const res = await apiFetch(`/api/skills/${id}`, {
+        method: 'DELETE'
+      })
+      if (!res.ok) throw new Error('Failed to delete skill')
+    },
+    [apiFetch]
+  )
 
   const fetchDaemonSettings = useCallback(async () => {
-    const res = await fetch(`${DAEMON_HTTP_URL}/api/settings`)
+    const res = await apiFetch('/api/settings')
     if (!res.ok) throw new Error('Failed to load daemon settings')
     return (await res.json()) as {
       max_concurrency: number
       chrome_available: boolean
       version: string
+      auth_required?: boolean
+      web_ui_served?: boolean
     }
-  }, [])
+  }, [apiFetch])
 
   const updateDaemonSettings = useCallback(
     async (patch: { max_concurrency?: number }) => {
-      const res = await fetch(`${DAEMON_HTTP_URL}/api/settings`, {
+      const res = await apiFetch('/api/settings', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(patch)
@@ -433,13 +596,21 @@ export function useDaemon() {
         max_concurrency: number
         chrome_available: boolean
         version: string
+        auth_required?: boolean
+        web_ui_served?: boolean
       }
     },
-    []
+    [apiFetch]
   )
 
   return {
     connected,
+    serverUrl: httpBase,
+    customServerUrl,
+    authToken,
+    authRequired,
+    authError,
+    setConnectionConfig,
     bots,
     terminalLogs,
     viewportFrames,

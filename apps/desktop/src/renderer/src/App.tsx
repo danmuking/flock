@@ -5,6 +5,7 @@ import { BotSidebar } from './components/BotSidebar'
 import { BotStage } from './components/BotStage'
 import { NewBotStage } from './components/NewBotStage'
 import { SettingsPage } from './components/SettingsPage'
+import { RemoteAuthGate } from './components/RemoteAuthGate'
 import { CommandPalette } from './components/CommandPalette'
 import { ExtensionsDrawer } from './components/ExtensionsDrawer'
 import { HudPill } from './components/HudPill'
@@ -16,6 +17,12 @@ const THEME_STORAGE_KEY = 'flock:theme'
 export const App: React.FC = () => {
   const {
     connected,
+    serverUrl,
+    customServerUrl,
+    authToken,
+    authRequired,
+    authError,
+    setConnectionConfig,
     bots,
     terminalLogs,
     viewportFrames,
@@ -163,6 +170,18 @@ export const App: React.FC = () => {
     }
   }
 
+  if (authRequired && !connected) {
+    return (
+      <RemoteAuthGate
+        serverUrl={serverUrl}
+        customServerUrl={customServerUrl}
+        initialToken={authToken}
+        error={authError}
+        onConnect={setConnectionConfig}
+      />
+    )
+  }
+
   if (hudMode) {
     return (
       <HudPill
@@ -218,10 +237,14 @@ export const App: React.FC = () => {
           <SettingsPage
             theme={theme}
             connected={connected}
+            serverUrl={serverUrl}
+            customServerUrl={customServerUrl}
+            authToken={authToken}
             settings={settings}
             onChangeTheme={setTheme}
             onUpdateSettings={updateSettings}
             onResetSettings={resetSettings}
+            onSaveConnection={setConnectionConfig}
             onFetchDaemonSettings={fetchDaemonSettings}
             onUpdateDaemonSettings={updateDaemonSettings}
             onOpenExtensions={() => setExtensionsOpen(true)}

@@ -13,22 +13,27 @@ mod storage;
 mod vision;
 mod workspace;
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
-        FromRef, Path, Query, State,
+        FromRef, Path, Query, Request, State,
     },
-    http::StatusCode,
-    response::IntoResponse,
+    http::{header, StatusCode},
+    middleware::{self, Next},
+    response::{IntoResponse, Response},
     routing::{get, patch, post},
     Json, Router,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
-use tower_http::cors::CorsLayer;
+use tower_http::{
+    cors::CorsLayer,
+    services::{ServeDir, ServeFile},
+};
 use tracing::{info, warn};
 
 use crate::bot_manager::BotManager;
@@ -44,6 +49,8 @@ use crate::storage::Storage;
 pub struct AppState {
     pub manager: BotManager,
     pub scheduler: RoutineScheduler,
+    pub auth_token: Option<String>,
+    pub web_dir: Option<PathBuf>,
 }
 
 impl FromRef<AppState> for BotManager {
@@ -60,20 +67,67 @@ impl FromRef<AppState> for RoutineScheduler {
 
 #[tokio::main]
 async fn main() {
-    let port: u16 = std::env::var("FLOCK_PORT")
+    let mut host: String = std::env::var("FLOCK_HOST").unwrap_or_else(|_| "127.0.0.1".into());
+    let mut port: u16 = std::env::var("FLOCK_PORT")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(17420);
+    let mut auth_token: Option<String> = std::env::var("FLOCK_AUTH_TOKEN")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let mut web_dir: Option<PathBuf> = std::env::var("FLOCK_WEB_DIR")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
 
     // Lightweight CLI mode so Lead Bots or developers can orchestrate directly from shell:
-    //   flock-daemon ls | spawn <goal> [--parent <id>] [--after <id>] | msg <bot_id> <text> | diff <bot_id> | merge <bot_id>
+    //   flock-daemon serve [--host 0.0.0.0] [--port 17420] [--token <secret>] [--web-dir <path>]
+    //   flock-daemon ls | spawn <goal> --name <n> [--parent <id>] [--after <id>] | msg <bot_id> <text> | diff <bot_id> | merge <bot_id>
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if !args.is_empty() && args[0] != "serve" {
-        if let Err(err) = run_cli_subcommand(port, &args).await {
+    if !args.is_empty() && args[0] != "serve" && !args[0].starts_with("--") {
+        if let Err(err) = run_cli_subcommand(port, auth_token.as_deref(), &args).await {
             eprintln!("flock cli error: {err}");
             std::process::exit(1);
         }
         return;
+    }
+
+    // Parse optional serve flags
+    let mut i = if args.first().map(|s| s.as_str()) == Some("serve") {
+        1
+    } else {
+        0
+    };
+    while i < args.len() {
+        match args[i].as_str() {
+            "--host" if i + 1 < args.len() => {
+                host = args[i + 1].clone();
+                i += 2;
+            }
+            "--port" if i + 1 < args.len() => {
+                if let Ok(p) = args[i + 1].parse::<u16>() {
+                    port = p;
+                }
+                i += 2;
+            }
+            "--token" if i + 1 < args.len() => {
+                let t = args[i + 1].trim().to_string();
+                auth_token = if t.is_empty() { None } else { Some(t) };
+                i += 2;
+            }
+            "--web-dir" if i + 1 < args.len() => {
+                let d = args[i + 1].trim().to_string();
+                web_dir = if d.is_empty() {
+                    None
+                } else {
+                    Some(PathBuf::from(d))
+                };
+                i += 2;
+            }
+            _ => i += 1,
+        }
     }
 
     tracing_subscriber::fmt()
@@ -90,12 +144,26 @@ async fn main() {
     let scheduler = RoutineScheduler::new(storage, manager.clone());
     scheduler.clone().spawn_background_loop();
 
-    let app = build_router(AppState { manager, scheduler });
+    let resolved_web_dir = web_dir.filter(|p| p.is_dir());
+    let app = build_router(AppState {
+        manager,
+        scheduler,
+        auth_token: auth_token.clone(),
+        web_dir: resolved_web_dir.clone(),
+    });
 
-    let addr = SocketAddr::from(([127, 0, 0, 1], port));
+    let ip: IpAddr = host
+        .parse()
+        .unwrap_or_else(|_| IpAddr::from([127, 0, 0, 1]));
+    let addr = SocketAddr::from((ip, port));
     info!(
-        "flock-daemon v{} listening on http://{addr} (ws://{addr}/ws, mcp: http://{addr}/mcp)",
-        env!("CARGO_PKG_VERSION")
+        "flock-daemon v{} listening on http://{addr} (ws://{addr}/ws, mcp: http://{addr}/mcp, auth: {}, web_ui: {})",
+        env!("CARGO_PKG_VERSION"),
+        if auth_token.is_some() { "enabled" } else { "disabled" },
+        resolved_web_dir
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "none".into())
     );
 
     let listener = tokio::net::TcpListener::bind(addr)
@@ -107,9 +175,22 @@ async fn main() {
         .expect("flock-daemon server error");
 }
 
-async fn run_cli_subcommand(port: u16, args: &[String]) -> Result<(), String> {
+async fn run_cli_subcommand(
+    port: u16,
+    auth_token: Option<&str>,
+    args: &[String],
+) -> Result<(), String> {
     let base = format!("http://127.0.0.1:{port}");
-    let client = reqwest::Client::new();
+    let mut default_headers = reqwest::header::HeaderMap::new();
+    if let Some(tok) = auth_token {
+        if let Ok(val) = reqwest::header::HeaderValue::from_str(&format!("Bearer {tok}")) {
+            default_headers.insert(reqwest::header::AUTHORIZATION, val);
+        }
+    }
+    let client = reqwest::Client::builder()
+        .default_headers(default_headers)
+        .build()
+        .map_err(|e| e.to_string())?;
 
     match args[0].as_str() {
         "ls" => {
@@ -249,9 +330,57 @@ async fn run_cli_subcommand(port: u16, args: &[String]) -> Result<(), String> {
     }
 }
 
+async fn require_auth_middleware(
+    State(state): State<AppState>,
+    req: Request,
+    next: Next,
+) -> Response {
+    let Some(expected) = state.auth_token.as_deref() else {
+        return next.run(req).await;
+    };
+
+    // Allow CORS preflight requests to pass through
+    if req.method() == axum::http::Method::OPTIONS {
+        return next.run(req).await;
+    }
+
+    // Check `Authorization: Bearer <token>` header
+    if let Some(auth_header) = req
+        .headers()
+        .get(header::AUTHORIZATION)
+        .and_then(|v| v.to_str().ok())
+    {
+        if let Some(bearer) = auth_header.strip_prefix("Bearer ") {
+            if bearer.trim() == expected {
+                return next.run(req).await;
+            }
+        }
+    }
+
+    // Check `?token=<token>` query param (used by browser WebSocket connections)
+    if let Some(query) = req.uri().query() {
+        for pair in query.split('&') {
+            if let Some(val) = pair.strip_prefix("token=") {
+                if val == expected {
+                    return next.run(req).await;
+                }
+            }
+        }
+    }
+
+    (
+        StatusCode::UNAUTHORIZED,
+        Json(serde_json::json!({
+            "error": "Unauthorized: invalid or missing Flock access token"
+        })),
+    )
+        .into_response()
+}
+
 pub fn build_router(state: AppState) -> Router {
-    Router::new()
-        .route("/health", get(health_handler))
+    let web_dir = state.web_dir.clone();
+
+    let protected = Router::new()
         .route("/mcp", post(mcp_handler))
         .route("/api/bots", get(list_bots_handler).post(create_bot_handler))
         .route("/api/bots/{id}/message", post(message_bot_handler))
@@ -306,8 +435,22 @@ pub fn build_router(state: AppState) -> Router {
             get(get_settings_handler).patch(update_settings_handler),
         )
         .route("/ws", get(ws_handler))
-        .layer(CorsLayer::permissive())
-        .with_state(state)
+        .route_layer(middleware::from_fn_with_state(
+            state.clone(),
+            require_auth_middleware,
+        ));
+
+    let mut router = Router::new()
+        .route("/health", get(health_handler))
+        .route("/api/health", get(health_handler))
+        .merge(protected);
+
+    if let Some(dir) = web_dir {
+        let index = dir.join("index.html");
+        router = router.fallback_service(ServeDir::new(dir).fallback(ServeFile::new(index)));
+    }
+
+    router.layer(CorsLayer::permissive()).with_state(state)
 }
 
 #[derive(Deserialize)]
@@ -315,36 +458,42 @@ struct UpdateSettingsBody {
     max_concurrency: Option<usize>,
 }
 
-async fn get_settings_handler(State(manager): State<BotManager>) -> impl IntoResponse {
+async fn get_settings_handler(State(state): State<AppState>) -> impl IntoResponse {
     Json(serde_json::json!({
-        "max_concurrency": manager.max_concurrency(),
+        "max_concurrency": state.manager.max_concurrency(),
         "chrome_available": cdp::find_chrome_binary().is_some(),
         "version": env!("CARGO_PKG_VERSION"),
+        "auth_required": state.auth_token.is_some(),
+        "web_ui_served": state.web_dir.is_some(),
     }))
 }
 
 async fn update_settings_handler(
-    State(manager): State<BotManager>,
+    State(state): State<AppState>,
     Json(body): Json<UpdateSettingsBody>,
 ) -> impl IntoResponse {
     if let Some(limit) = body.max_concurrency {
-        manager.set_max_concurrency(limit).await;
+        state.manager.set_max_concurrency(limit).await;
     }
     Json(serde_json::json!({
-        "max_concurrency": manager.max_concurrency(),
+        "max_concurrency": state.manager.max_concurrency(),
         "chrome_available": cdp::find_chrome_binary().is_some(),
         "version": env!("CARGO_PKG_VERSION"),
+        "auth_required": state.auth_token.is_some(),
+        "web_ui_served": state.web_dir.is_some(),
     }))
 }
 
-async fn health_handler(State(manager): State<BotManager>) -> impl IntoResponse {
+async fn health_handler(State(state): State<AppState>) -> impl IntoResponse {
     Json(serde_json::json!({
         "status": "ok",
         "service": "flock-daemon",
         "version": env!("CARGO_PKG_VERSION"),
         "chrome_available": cdp::find_chrome_binary().is_some(),
-        "max_concurrency": manager.max_concurrency(),
-        "mcp_endpoint": "/mcp"
+        "max_concurrency": state.manager.max_concurrency(),
+        "mcp_endpoint": "/mcp",
+        "auth_required": state.auth_token.is_some(),
+        "web_ui_served": state.web_dir.is_some(),
     }))
 }
 
@@ -995,5 +1144,70 @@ async fn dispatch_command(manager: &BotManager, cmd: ClientCommand) -> Result<()
         }
         ClientCommand::StopBot { bot_id } => manager.stop_bot(&bot_id).await,
         ClientCommand::RemoveBot { bot_id } => manager.remove_bot(&bot_id).await,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn server_auth_protects_api_and_allows_bearer_and_query_token() {
+        let storage = Arc::new(Storage::open_in_memory().unwrap());
+        let manager = BotManager::new(storage.clone(), 0);
+        let scheduler = RoutineScheduler::new(storage, manager.clone());
+        let app = build_router(AppState {
+            manager,
+            scheduler,
+            auth_token: Some("super-secret-token".into()),
+            web_dir: None,
+        });
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let base = format!("http://{addr}");
+        let client = reqwest::Client::new();
+
+        // /api/health is public and advertises auth_required: true
+        let health: serde_json::Value = client
+            .get(format!("{base}/api/health"))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        assert_eq!(health["auth_required"], serde_json::json!(true));
+
+        // Unauthenticated /api/bots -> 401
+        let unauth = client
+            .get(format!("{base}/api/bots"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(unauth.status(), StatusCode::UNAUTHORIZED);
+
+        // Bearer token -> 200
+        let bearer = client
+            .get(format!("{base}/api/bots"))
+            .header(header::AUTHORIZATION, "Bearer super-secret-token")
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(bearer.status(), StatusCode::OK);
+
+        // Query ?token= -> 200
+        let query = client
+            .get(format!("{base}/api/bots?token=super-secret-token"))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(query.status(), StatusCode::OK);
+
+        server.abort();
     }
 }

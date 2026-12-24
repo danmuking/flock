@@ -3,7 +3,10 @@ import { motion } from 'framer-motion'
 import {
   ArrowLeft,
   Check,
+  Code2,
+  Columns2,
   Crosshair,
+  Eye,
   GitMerge,
   Globe,
   MousePointerClick,
@@ -17,10 +20,13 @@ import type {
   BotDiffSummary,
   BotState,
   BrowserAction,
+  FileContentResponse,
+  FileTreeNode,
   MergeResult,
   NormalizedRect
 } from '../types/protocol'
 import { AnnotationCanvas } from './AnnotationCanvas'
+import { CodeWorkspace } from './CodeWorkspace'
 import { TerminalPane } from './TerminalPane'
 
 interface FocusViewProps {
@@ -38,6 +44,9 @@ interface FocusViewProps {
   onStop: () => void
   onFetchDiff: () => Promise<BotDiffSummary>
   onMerge: () => Promise<MergeResult>
+  onFetchFileTree: () => Promise<FileTreeNode[]>
+  onReadFile: (path: string) => Promise<FileContentResponse>
+  onWriteFile: (path: string, content: string) => Promise<void>
 }
 
 export const FocusView: React.FC<FocusViewProps> = ({
@@ -54,9 +63,15 @@ export const FocusView: React.FC<FocusViewProps> = ({
   onBrowserInteract,
   onStop,
   onFetchDiff,
-  onMerge
+  onMerge,
+  onFetchFileTree,
+  onReadFile,
+  onWriteFile
 }) => {
   const viewportRef = useRef<HTMLDivElement | null>(null)
+  const [surface, setSurface] = useState<'preview' | 'split' | 'code'>(
+    'preview'
+  )
   const [mode, setMode] = useState<'interact' | 'annotate'>('annotate')
   const [urlInput, setUrlInput] = useState(
     bot.preview_url === 'about:blank' ? 'http://localhost:5173' : bot.preview_url
@@ -159,6 +174,9 @@ export const FocusView: React.FC<FocusViewProps> = ({
     }
   }
 
+  const showPreview = surface === 'preview' || surface === 'split'
+  const showCode = surface === 'code' || surface === 'split'
+
   return (
     <motion.div
       layoutId={`bot-card-${bot.id}`}
@@ -179,37 +197,84 @@ export const FocusView: React.FC<FocusViewProps> = ({
           <span className="truncate text-sm font-medium text-zinc-100">
             {bot.name}
           </span>
-          <span className="truncate text-xs text-zinc-500">{bot.summary}</span>
+          <span className="hidden truncate text-xs text-zinc-500 xl:inline">
+            {bot.summary}
+          </span>
         </div>
 
         <div className="flex items-center gap-2">
-          {/* Mode toggle: Interact vs Annotate */}
+          {/* Surface switcher: Preview | Split | Code */}
           <div className="flex items-center rounded-lg border border-white/10 bg-zinc-900 p-0.5 text-xs">
             <button
               type="button"
-              onClick={() => setMode('interact')}
-              className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors ${
-                mode === 'interact'
+              onClick={() => setSurface('preview')}
+              className={`flex items-center gap-1 rounded-md px-2 py-1 transition-colors ${
+                surface === 'preview'
                   ? 'bg-white/10 text-white'
                   : 'text-zinc-400 hover:text-zinc-200'
               }`}
+              title="Live browser preview"
             >
-              <MousePointerClick className="h-3.5 w-3.5" />
-              Interact
+              <Eye className="h-3.5 w-3.5" />
+              Preview
             </button>
             <button
               type="button"
-              onClick={() => setMode('annotate')}
-              className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors ${
-                mode === 'annotate'
-                  ? 'bg-indigo-500 text-white'
+              onClick={() => setSurface('split')}
+              className={`flex items-center gap-1 rounded-md px-2 py-1 transition-colors ${
+                surface === 'split'
+                  ? 'bg-white/10 text-white'
                   : 'text-zinc-400 hover:text-zinc-200'
               }`}
+              title="Code editor + Live preview side by side"
             >
-              <Crosshair className="h-3.5 w-3.5" />
-              Annotate
+              <Columns2 className="h-3.5 w-3.5" />
+              Split
+            </button>
+            <button
+              type="button"
+              onClick={() => setSurface('code')}
+              className={`flex items-center gap-1 rounded-md px-2 py-1 transition-colors ${
+                surface === 'code'
+                  ? 'bg-white/10 text-white'
+                  : 'text-zinc-400 hover:text-zinc-200'
+              }`}
+              title="File tree & code editor"
+            >
+              <Code2 className="h-3.5 w-3.5" />
+              Code
             </button>
           </div>
+
+          {/* Interact vs Annotate toggle (visible when Preview is shown) */}
+          {showPreview && (
+            <div className="flex items-center rounded-lg border border-white/10 bg-zinc-900 p-0.5 text-xs">
+              <button
+                type="button"
+                onClick={() => setMode('interact')}
+                className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors ${
+                  mode === 'interact'
+                    ? 'bg-white/10 text-white'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <MousePointerClick className="h-3.5 w-3.5" />
+                Interact
+              </button>
+              <button
+                type="button"
+                onClick={() => setMode('annotate')}
+                className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors ${
+                  mode === 'annotate'
+                    ? 'bg-indigo-500 text-white'
+                    : 'text-zinc-400 hover:text-zinc-200'
+                }`}
+              >
+                <Crosshair className="h-3.5 w-3.5" />
+                Annotate
+              </button>
+            </div>
+          )}
 
           <button
             type="button"
@@ -231,91 +296,111 @@ export const FocusView: React.FC<FocusViewProps> = ({
         </div>
       </div>
 
-      {/* 75% Live Visual Viewport + 25% Minimal Timeline */}
+      {/* Main Focus Split: Primary Canvas (Code and/or Preview) + Right Activity/Terminal */}
       <div className="flex min-h-0 flex-1">
-        {/* Left 75%: CDP Live Viewport (or iframe fallback) + Annotation Overlay */}
-        <div className="flex flex-[3] flex-col border-r border-white/10 bg-zinc-900/40">
-          <form
-            onSubmit={handleUrlSubmit}
-            className="flex h-10 items-center gap-2 border-b border-white/5 px-3"
-          >
-            <Globe className="h-3.5 w-3.5 text-zinc-500" />
-            <input
-              value={urlInput}
-              onChange={(e) => setUrlInput(e.target.value)}
-              placeholder="http://localhost:5173"
-              className="flex-1 bg-transparent text-xs text-zinc-200 placeholder:text-zinc-600 focus:outline-none"
-            />
-            {bot.cdp_connected && (
-              <span className="rounded-md border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-medium text-indigo-300">
-                CDP Live
-              </span>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                if (bot.cdp_connected) {
-                  onBrowserInteract({ action: 'reload' })
-                } else {
-                  setReloadKey((k) => k + 1)
-                }
-              }}
-              className="rounded-md p-1 text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
-              title="Reload viewport"
+        <div className="flex min-w-0 flex-[3] border-r border-white/10">
+          {/* Code Editor & File Tree Pane */}
+          {showCode && (
+            <div
+              className={`flex min-w-0 flex-1 ${
+                showPreview ? 'border-r border-white/10' : ''
+              }`}
             >
-              <RefreshCw className="h-3.5 w-3.5" />
-            </button>
-          </form>
+              <CodeWorkspace
+                botId={bot.id}
+                onFetchTree={onFetchFileTree}
+                onReadFile={onReadFile}
+                onWriteFile={onWriteFile}
+              />
+            </div>
+          )}
 
-          <div
-            ref={viewportRef}
-            tabIndex={0}
-            onKeyDown={handleCdpKeyDown}
-            className="relative flex-1 overflow-hidden bg-zinc-950 focus:outline-none"
-          >
-            {viewportFrame ? (
-              <img
-                src={viewportFrame}
-                alt={`${bot.name} CDP live stream`}
-                onClick={handleCdpClick}
-                onWheel={handleCdpWheel}
-                className={`h-full w-full object-contain select-none ${
-                  mode === 'interact' ? 'cursor-pointer' : ''
-                }`}
-              />
-            ) : hasLiveUrl ? (
-              <iframe
-                key={`${bot.preview_url}-${reloadKey}`}
-                src={bot.preview_url}
-                title={bot.name}
-                className="h-full w-full border-0 bg-white"
-              />
-            ) : (
-              <div className="flex h-full flex-col items-center justify-center gap-2 text-zinc-500">
-                <Globe className="h-10 w-10 opacity-30" />
-                <p className="text-sm text-zinc-400">
-                  Enter a preview URL above to launch this Bot&apos;s isolated
-                  Chromium
-                </p>
-                <p className="text-xs text-zinc-600">
-                  Drag a box in Annotate mode to automatically capture the DOM
-                  selector, screenshot, and console errors.
-                </p>
+          {/* Live CDP Browser Preview + Annotation Overlay */}
+          {showPreview && (
+            <div className="flex min-w-0 flex-1 flex-col bg-zinc-900/40">
+              <form
+                onSubmit={handleUrlSubmit}
+                className="flex h-10 items-center gap-2 border-b border-white/5 px-3"
+              >
+                <Globe className="h-3.5 w-3.5 text-zinc-500" />
+                <input
+                  value={urlInput}
+                  onChange={(e) => setUrlInput(e.target.value)}
+                  placeholder="http://localhost:5173"
+                  className="flex-1 bg-transparent text-xs text-zinc-200 placeholder:text-zinc-600 focus:outline-none"
+                />
+                {bot.cdp_connected && (
+                  <span className="rounded-md border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-medium text-indigo-300">
+                    CDP Live
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (bot.cdp_connected) {
+                      onBrowserInteract({ action: 'reload' })
+                    } else {
+                      setReloadKey((k) => k + 1)
+                    }
+                  }}
+                  className="rounded-md p-1 text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
+                  title="Reload viewport"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                </button>
+              </form>
+
+              <div
+                ref={viewportRef}
+                tabIndex={0}
+                onKeyDown={handleCdpKeyDown}
+                className="relative flex-1 overflow-hidden bg-zinc-950 focus:outline-none"
+              >
+                {viewportFrame ? (
+                  <img
+                    src={viewportFrame}
+                    alt={`${bot.name} CDP live stream`}
+                    onClick={handleCdpClick}
+                    onWheel={handleCdpWheel}
+                    className={`h-full w-full object-contain select-none ${
+                      mode === 'interact' ? 'cursor-pointer' : ''
+                    }`}
+                  />
+                ) : hasLiveUrl ? (
+                  <iframe
+                    key={`${bot.preview_url}-${reloadKey}`}
+                    src={bot.preview_url}
+                    title={bot.name}
+                    className="h-full w-full border-0 bg-white"
+                  />
+                ) : (
+                  <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center text-zinc-500">
+                    <Globe className="h-10 w-10 opacity-30" />
+                    <p className="text-sm text-zinc-400">
+                      Enter a preview URL above to launch this Bot&apos;s
+                      isolated Chromium
+                    </p>
+                    <p className="text-xs text-zinc-600">
+                      Drag a box in Annotate mode to automatically capture the
+                      DOM selector, screenshot, and console errors.
+                    </p>
+                  </div>
+                )}
+
+                <AnnotationCanvas
+                  active={mode === 'annotate'}
+                  annotations={bot.annotations}
+                  onSubmit={(rect, note) =>
+                    onSendAnnotation(rect, note, bot.preview_url)
+                  }
+                />
               </div>
-            )}
-
-            <AnnotationCanvas
-              active={mode === 'annotate'}
-              annotations={bot.annotations}
-              onSubmit={(rect, note) =>
-                onSendAnnotation(rect, note, bot.preview_url)
-              }
-            />
-          </div>
+            </div>
+          )}
         </div>
 
         {/* Right 25%: Minimal Step Timeline + Pending Approval Card */}
-        <div className="flex flex-1 min-w-[290px] max-w-[380px] flex-col bg-zinc-950">
+        <div className="flex flex-1 min-w-[280px] max-w-[360px] flex-col bg-zinc-950">
           <div className="flex h-10 items-center justify-between border-b border-white/5 px-3">
             <span className="text-xs font-medium text-zinc-400">
               {showRawTerminal ? 'Interactive Terminal' : 'Activity'}

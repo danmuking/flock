@@ -1,0 +1,218 @@
+use std::path::{Component, Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+const MAX_FILE_BYTES: u64 = 1_024 * 1_024; // 1 MB safety cap for in-app editor
+const MAX_TREE_DEPTH: usize = 6;
+const MAX_ENTRIES_PER_DIR: usize = 200;
+
+const IGNORED_DIRS: &[&str] = &[
+    ".git",
+    ".flock",
+    "node_modules",
+    "target",
+    "dist",
+    "out",
+    "release",
+    ".next",
+    ".nuxt",
+    ".venv",
+    "__pycache__",
+];
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileTreeNode {
+    pub name: String,
+    pub path: String, // relative POSIX-style path from workdir
+    pub is_dir: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    pub children: Vec<FileTreeNode>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileContentResponse {
+    pub path: String,
+    pub content: String,
+    pub size_bytes: usize,
+}
+
+/// Safely resolves a relative path inside `workdir`, rejecting any `..` traversal,
+/// absolute paths, or symlink escapes outside `workdir`.
+pub fn resolve_safe_path(workdir: &Path, rel_path: &str) -> Result<PathBuf, String> {
+    let trimmed = rel_path.trim().trim_start_matches('/');
+    if trimmed.is_empty() {
+        return Err("Empty file path".into());
+    }
+
+    let rel = Path::new(trimmed);
+    for comp in rel.components() {
+        match comp {
+            Component::ParentDir | Component::RootDir | Component::Prefix(_) => {
+                return Err("Path traversal outside Bot workspace is forbidden".into());
+            }
+            _ => {}
+        }
+    }
+
+    let base_canon = std::fs::canonicalize(workdir)
+        .map_err(|e| format!("Invalid workspace directory: {e}"))?;
+    let candidate = base_canon.join(rel);
+
+    // If the file already exists, verify its canonical path stays inside workdir
+    if candidate.exists() {
+        let canon = std::fs::canonicalize(&candidate)
+            .map_err(|e| format!("Failed to resolve path: {e}"))?;
+        if !canon.starts_with(&base_canon) {
+            return Err("Resolved path escapes Bot workspace".into());
+        }
+        Ok(canon)
+    } else {
+        // For new files, verify the nearest existing ancestor stays inside workdir
+        let mut ancestor = candidate.parent();
+        while let Some(dir) = ancestor {
+            if dir.exists() {
+                let canon_dir = std::fs::canonicalize(dir)
+                    .map_err(|e| format!("Failed to resolve parent directory: {e}"))?;
+                if !canon_dir.starts_with(&base_canon) {
+                    return Err("Target directory escapes Bot workspace".into());
+                }
+                break;
+            }
+            ancestor = dir.parent();
+        }
+        Ok(candidate)
+    }
+}
+
+/// Builds a clean recursive file tree for a Bot's isolated workdir.
+pub fn list_file_tree(workdir: &Path) -> Result<Vec<FileTreeNode>, String> {
+    if !workdir.exists() {
+        return Err(format!("Workspace does not exist: {}", workdir.display()));
+    }
+    let base_canon = std::fs::canonicalize(workdir)
+        .map_err(|e| format!("Failed to inspect workspace: {e}"))?;
+    walk_dir(&base_canon, &base_canon, 0)
+}
+
+fn walk_dir(root: &Path, dir: &Path, depth: usize) -> Result<Vec<FileTreeNode>, String> {
+    if depth >= MAX_TREE_DEPTH {
+        return Ok(vec![]);
+    }
+
+    let read = std::fs::read_dir(dir).map_err(|e| format!("Failed to read dir: {e}"))?;
+    let mut nodes = Vec::new();
+
+    for entry in read.flatten().take(MAX_ENTRIES_PER_DIR) {
+        let name = entry.file_name().to_string_lossy().to_string();
+        let path = entry.path();
+        let is_dir = path.is_dir();
+
+        if is_dir && IGNORED_DIRS.contains(&name.as_str()) {
+            continue;
+        }
+        if name == ".DS_Store" {
+            continue;
+        }
+
+        let rel = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+
+        let children = if is_dir {
+            walk_dir(root, &path, depth + 1).unwrap_or_default()
+        } else {
+            vec![]
+        };
+
+        nodes.push(FileTreeNode {
+            name,
+            path: rel,
+            is_dir,
+            children,
+        });
+    }
+
+    // Directories first, then alphabetical case-insensitive
+    nodes.sort_by(|a, b| match (a.is_dir, b.is_dir) {
+        (true, false) => std::cmp::Ordering::Less,
+        (false, true) => std::cmp::Ordering::Greater,
+        _ => a.name.to_lowercase().cmp(&b.name.to_lowercase()),
+    });
+
+    Ok(nodes)
+}
+
+pub fn read_workspace_file(workdir: &Path, rel_path: &str) -> Result<FileContentResponse, String> {
+    let target = resolve_safe_path(workdir, rel_path)?;
+    if !target.is_file() {
+        return Err(format!("Not a readable file: {rel_path}"));
+    }
+
+    let meta = std::fs::metadata(&target).map_err(|e| format!("Metadata error: {e}"))?;
+    if meta.len() > MAX_FILE_BYTES {
+        return Err(format!(
+            "File is too large for inline editor ({} bytes > 1 MB limit)",
+            meta.len()
+        ));
+    }
+
+    let bytes = std::fs::read(&target).map_err(|e| format!("Failed to read file: {e}"))?;
+    if bytes.iter().take(512).any(|&b| b == 0) {
+        return Err("Binary files cannot be opened in the text editor.".into());
+    }
+
+    let content = String::from_utf8(bytes)
+        .map_err(|_| "File is not valid UTF-8 text.".to_string())?;
+    let size_bytes = content.len();
+
+    Ok(FileContentResponse {
+        path: rel_path.trim_start_matches('/').to_string(),
+        content,
+        size_bytes,
+    })
+}
+
+pub fn write_workspace_file(workdir: &Path, rel_path: &str, content: &str) -> Result<usize, String> {
+    let target = resolve_safe_path(workdir, rel_path)?;
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create parent directory: {e}"))?;
+    }
+    std::fs::write(&target, content).map_err(|e| format!("Failed to save file: {e}"))?;
+    Ok(content.len())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lists_reads_writes_and_blocks_path_traversal() {
+        let tmp = std::env::temp_dir().join(format!("flock-files-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(tmp.join("src")).unwrap();
+        std::fs::create_dir_all(tmp.join("node_modules/pkg")).unwrap();
+        std::fs::write(tmp.join("src/app.ts"), "export const x = 1;\n").unwrap();
+        std::fs::write(tmp.join("node_modules/pkg/index.js"), "ignored").unwrap();
+
+        let tree = list_file_tree(&tmp).unwrap();
+        assert_eq!(tree.len(), 1);
+        assert_eq!(tree[0].name, "src");
+        assert_eq!(tree[0].children[0].path, "src/app.ts");
+
+        let read = read_workspace_file(&tmp, "src/app.ts").unwrap();
+        assert_eq!(read.content, "export const x = 1;\n");
+
+        write_workspace_file(&tmp, "src/app.ts", "export const x = 2;\n").unwrap();
+        assert_eq!(
+            read_workspace_file(&tmp, "src/app.ts").unwrap().content,
+            "export const x = 2;\n"
+        );
+
+        assert!(resolve_safe_path(&tmp, "../etc/passwd").is_err());
+        assert!(resolve_safe_path(&tmp, "src/../../outside.txt").is_err());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+}

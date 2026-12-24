@@ -180,6 +180,41 @@ export function useDaemon() {
     return (await res.json()) as MergeResult
   }, [])
 
+  const fetchFileTree = useCallback(async (botId: string) => {
+    const res = await fetch(`${DAEMON_HTTP_URL}/api/bots/${botId}/files`)
+    if (!res.ok) throw new Error('Failed to load workspace files')
+    return (await res.json()) as import('../types/protocol').FileTreeNode[]
+  }, [])
+
+  const readFile = useCallback(async (botId: string, path: string) => {
+    const res = await fetch(
+      `${DAEMON_HTTP_URL}/api/bots/${botId}/files/content?path=${encodeURIComponent(path)}`
+    )
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { error?: string }
+      throw new Error(err.error || 'Failed to read file')
+    }
+    return (await res.json()) as import('../types/protocol').FileContentResponse
+  }, [])
+
+  const writeFile = useCallback(
+    async (botId: string, path: string, content: string) => {
+      const res = await fetch(
+        `${DAEMON_HTTP_URL}/api/bots/${botId}/files/content`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path, content })
+        }
+      )
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string }
+        throw new Error(err.error || 'Failed to save file')
+      }
+    },
+    []
+  )
+
   return {
     connected,
     bots,
@@ -196,6 +231,9 @@ export function useDaemon() {
     stopBot,
     removeBot,
     fetchDiff,
-    mergeBot
+    mergeBot,
+    fetchFileTree,
+    readFile,
+    writeFile
   }
 }

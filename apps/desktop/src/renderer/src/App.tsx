@@ -24,7 +24,10 @@ export const App: React.FC = () => {
     stopBot,
     removeBot,
     fetchDiff,
-    mergeBot
+    mergeBot,
+    fetchFileTree,
+    readFile,
+    writeFile
   } = useDaemon()
 
   const [focusedBotId, setFocusedBotId] = useState<string | null>(null)
@@ -120,6 +123,11 @@ export const App: React.FC = () => {
               onStop={() => stopBot(focusedBot.id)}
               onFetchDiff={() => fetchDiff(focusedBot.id)}
               onMerge={() => mergeBot(focusedBot.id)}
+              onFetchFileTree={() => fetchFileTree(focusedBot.id)}
+              onReadFile={(path) => readFile(focusedBot.id, path)}
+              onWriteFile={(path, content) =>
+                writeFile(focusedBot.id, path, content)
+              }
             />
           ) : (
             <>

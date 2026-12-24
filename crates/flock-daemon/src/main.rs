@@ -1,6 +1,7 @@
 mod bot_manager;
 mod cdp;
 mod cli_parser;
+mod files;
 mod guard;
 mod mcp;
 mod protocol;
@@ -15,7 +16,7 @@ use std::sync::Arc;
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
-        Path, State,
+        Path, Query, State,
     },
     http::StatusCode,
     response::IntoResponse,
@@ -74,6 +75,11 @@ pub fn build_router(manager: BotManager) -> Router {
         .route("/api/bots", get(list_bots_handler).post(create_bot_handler))
         .route("/api/bots/{id}/diff", get(diff_bot_handler))
         .route("/api/bots/{id}/merge", post(merge_bot_handler))
+        .route("/api/bots/{id}/files", get(list_files_handler))
+        .route(
+            "/api/bots/{id}/files/content",
+            get(read_file_handler).put(write_file_handler),
+        )
         .route("/api/bots/{id}/browser/navigate", post(browser_navigate_handler))
         .route("/api/bots/{id}/browser/interact", post(browser_interact_handler))
         .route("/api/bots/{id}/browser/errors", get(browser_errors_handler))
@@ -139,6 +145,98 @@ async fn merge_bot_handler(
         Ok(res) => (StatusCode::OK, Json(res)).into_response(),
         Err(err) => (
             StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn list_files_handler(
+    State(manager): State<BotManager>,
+    Path(bot_id): Path<String>,
+) -> impl IntoResponse {
+    let workdir = match manager.get_workdir(&bot_id).await {
+        Ok(w) => w,
+        Err(err) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response()
+        }
+    };
+
+    match files::list_file_tree(&workdir) {
+        Ok(tree) => (StatusCode::OK, Json(tree)).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct FilePathQuery {
+    path: String,
+}
+
+async fn read_file_handler(
+    State(manager): State<BotManager>,
+    Path(bot_id): Path<String>,
+    Query(query): Query<FilePathQuery>,
+) -> impl IntoResponse {
+    let workdir = match manager.get_workdir(&bot_id).await {
+        Ok(w) => w,
+        Err(err) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response()
+        }
+    };
+
+    match files::read_workspace_file(&workdir, &query.path) {
+        Ok(res) => (StatusCode::OK, Json(res)).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct WriteFileBody {
+    path: String,
+    content: String,
+}
+
+async fn write_file_handler(
+    State(manager): State<BotManager>,
+    Path(bot_id): Path<String>,
+    Json(body): Json<WriteFileBody>,
+) -> impl IntoResponse {
+    let workdir = match manager.get_workdir(&bot_id).await {
+        Ok(w) => w,
+        Err(err) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response()
+        }
+    };
+
+    match files::write_workspace_file(&workdir, &body.path, &body.content) {
+        Ok(bytes) => (
+            StatusCode::OK,
+            Json(serde_json::json!({ "ok": true, "bytes_written": bytes })),
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "error": err })),
         )
             .into_response(),

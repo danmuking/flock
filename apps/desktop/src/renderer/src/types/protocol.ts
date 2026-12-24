@@ -65,6 +65,19 @@ export interface MergeResult {
   message: string
 }
 
+export interface FileTreeNode {
+  name: string
+  path: string
+  is_dir: boolean
+  children?: FileTreeNode[]
+}
+
+export interface FileContentResponse {
+  path: string
+  content: string
+  size_bytes: number
+}
+
 export interface BotState {
   id: string
   name: string

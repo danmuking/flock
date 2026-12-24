@@ -86,6 +86,14 @@ impl BotManager {
         list
     }
 
+    pub async fn get_workdir(&self, bot_id: &str) -> Result<PathBuf, String> {
+        let map = self.bots.read().await;
+        let entry = map
+            .get(bot_id)
+            .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+        Ok(PathBuf::from(&entry.state.workdir))
+    }
+
     pub async fn create_bot(&self, req: CreateBotRequest) -> Result<BotState, String> {
         let bot_id = Uuid::new_v4().to_string();
         let short_id = &bot_id[..6];

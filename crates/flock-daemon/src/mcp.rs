@@ -186,7 +186,7 @@ pub fn mcp_tool_definitions() -> Value {
                     "repo_path": { "type": "string" },
                     "preview_url": { "type": "string" }
                 },
-                "required": ["goal"]
+                "required": ["name", "goal"]
             }
         },
         {

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react'
 import {
   ArrowUp,
   AtSign,
+  Bot,
   FolderGit2,
   Globe,
   Link2,
@@ -55,7 +56,10 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
   skills,
   onDispatch
 }) => {
+  const nameInputRef = useRef<HTMLInputElement | null>(null)
   const inputRef = useRef<HTMLTextAreaElement | null>(null)
+  const [botName, setBotName] = useState('')
+  const [nameError, setNameError] = useState(false)
   const [goal, setGoal] = useState('')
   const [previewUrl, setPreviewUrl] = useState('')
   const [repoPath, setRepoPath] = useState(
@@ -75,8 +79,8 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
   const voice = useVoiceInput((transcript) => setGoal(transcript))
 
   useEffect(() => {
-    inputRef.current?.focus()
-    const onFocusDispatch = () => inputRef.current?.focus()
+    nameInputRef.current?.focus()
+    const onFocusDispatch = () => nameInputRef.current?.focus()
     window.addEventListener('flock:focus-dispatch', onFocusDispatch)
     return () =>
       window.removeEventListener('flock:focus-dispatch', onFocusDispatch)
@@ -145,8 +149,14 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
   }
 
   const submitGoal = () => {
-    if (!goal.trim() || disabled) return
+    if (disabled || !goal.trim()) return
+    if (!botName.trim()) {
+      setNameError(true)
+      nameInputRef.current?.focus()
+      return
+    }
     onDispatch({
+      name: botName.trim(),
       goal: goal.trim(),
       runtime,
       sandbox_mode: sandboxMode,
@@ -154,6 +164,8 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
       repo_path: repoPath.trim() || undefined,
       preview_url: previewUrl.trim() || undefined
     })
+    setBotName('')
+    setNameError(false)
     setGoal('')
     setDependsOnId('')
     setMentionTrigger(null)
@@ -179,12 +191,11 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
           What should your next Bot build?
         </h1>
         <p className="mt-1.5 text-center text-xs text-slate-500 dark:text-slate-400">
-          Type{' '}
+          Give your Bot a clear name, then type{' '}
           <code className="rounded bg-blue-50 px-1 py-0.5 font-medium text-blue-700 dark:bg-blue-500/15 dark:text-blue-300">
             @
           </code>{' '}
-          to attach Skills or reference other Bots. Each Bot runs in an isolated
-          git worktree with MCP &amp; live Chromium preview.
+          to attach Skills or reference other Bots.
         </p>
 
         {/* Central AI Prompt Composer */}
@@ -203,6 +214,44 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
             onHover={setMentionIdx}
             onSelect={insertMention}
           />
+
+          {/* Required Bot Name Bar */}
+          <div
+            className={`flex items-center gap-2 border-b px-4 py-2.5 transition-colors ${
+              nameError
+                ? 'border-rose-300 bg-rose-50/50 dark:border-rose-500/40 dark:bg-rose-500/10'
+                : 'border-slate-100 dark:border-white/5'
+            }`}
+          >
+            <Bot
+              className={`h-4 w-4 shrink-0 ${
+                nameError
+                  ? 'text-rose-500'
+                  : 'text-blue-600 dark:text-blue-400'
+              }`}
+            />
+            <input
+              ref={nameInputRef}
+              value={botName}
+              onChange={(e) => {
+                setBotName(e.target.value)
+                if (nameError && e.target.value.trim()) setNameError(false)
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault()
+                  inputRef.current?.focus()
+                }
+              }}
+              placeholder="Bot name * (e.g. checkout-ui, api-refactor, qa-runner)"
+              className="flex-1 bg-transparent text-xs font-medium text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:outline-none dark:text-slate-100 dark:placeholder:text-slate-500"
+            />
+            {nameError && (
+              <span className="shrink-0 text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                Required
+              </span>
+            )}
+          </div>
 
           <textarea
             ref={inputRef}
@@ -243,7 +292,7 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
               }
             }}
             placeholder="Describe a task or type @ to attach a Skill or Bot… (Enter to dispatch)"
-            className="w-full resize-none bg-transparent px-4 pt-3.5 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100 dark:placeholder:text-slate-500"
+            className="w-full resize-none bg-transparent px-4 pt-3 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100 dark:placeholder:text-slate-500"
           />
 
           {/* Expandable optional fields */}
@@ -409,7 +458,8 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
 
               <button
                 type="submit"
-                disabled={!goal.trim() || disabled}
+                disabled={!botName.trim() || !goal.trim() || disabled}
+                title={!botName.trim() ? 'Enter a Bot name first' : undefined}
                 className="flex h-8 items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 text-xs font-medium text-white shadow-xs transition-colors hover:bg-blue-700 disabled:opacity-40 dark:bg-blue-500 dark:hover:bg-blue-400"
               >
                 Dispatch
@@ -427,7 +477,11 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
               type="button"
               onClick={() => {
                 setGoal(starter)
-                inputRef.current?.focus()
+                if (!botName.trim()) {
+                  nameInputRef.current?.focus()
+                } else {
+                  inputRef.current?.focus()
+                }
               }}
               className="rounded-full border border-slate-200/90 bg-[#F6F8FB] px-3 py-1 text-[11px] text-slate-600 transition-colors hover:border-blue-300 hover:bg-blue-50/60 hover:text-blue-700 dark:border-white/10 dark:bg-slate-900 dark:text-slate-400 dark:hover:border-blue-500/40 dark:hover:text-blue-300"
             >

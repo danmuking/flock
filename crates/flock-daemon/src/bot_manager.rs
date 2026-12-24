@@ -132,12 +132,12 @@ impl BotManager {
     }
 
     pub async fn create_bot(&self, req: CreateBotRequest) -> Result<BotState, String> {
-        let bot_id = Uuid::new_v4().to_string();
-        let short_id = &bot_id[..6];
         let name = req
             .name
-            .filter(|s| !s.trim().is_empty())
-            .unwrap_or_else(|| format!("Bot-{short_id}"));
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "Bot name is required".to_string())?;
+        let bot_id = Uuid::new_v4().to_string();
 
         let runtime = req.runtime.unwrap_or_default();
         let sandbox_mode = req.sandbox_mode.unwrap_or_default();
@@ -1859,5 +1859,45 @@ mod tests {
             .steps
             .iter()
             .any(|s| s.text.contains("[MESSAGE FROM Backend-Bot]: Endpoint ready at /api/v1")));
+    }
+
+    #[tokio::test]
+    async fn rejects_missing_or_blank_bot_name() {
+        let store = Arc::new(Storage::open_in_memory().unwrap());
+        let mgr = BotManager::new(store, 17420);
+
+        let err_none = mgr
+            .create_bot(CreateBotRequest {
+                name: None,
+                goal: "Do work".into(),
+                runtime: Some(AgentRuntime::Simulated),
+                sandbox_mode: None,
+                parent_bot_id: None,
+                depends_on: vec![],
+                repo_path: Some("/tmp".into()),
+                preview_url: None,
+                command: None,
+                enable_cdp: Some(false),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err_none, "Bot name is required");
+
+        let err_blank = mgr
+            .create_bot(CreateBotRequest {
+                name: Some("   ".into()),
+                goal: "Do work".into(),
+                runtime: Some(AgentRuntime::Simulated),
+                sandbox_mode: None,
+                parent_bot_id: None,
+                depends_on: vec![],
+                repo_path: Some("/tmp".into()),
+                preview_url: None,
+                command: None,
+                enable_cdp: Some(false),
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(err_blank, "Bot name is required");
     }
 }

@@ -52,13 +52,13 @@ export const RoutinesDrawer: React.FC<RoutinesDrawerProps> = ({
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!goal.trim() || busy) return
+    if (!name.trim() || !goal.trim() || busy) return
     setBusy(true)
     try {
       const repoPath =
         window.localStorage.getItem('flock:last_repo_path') || undefined
       await onCreateRoutine({
-        name: name.trim() || undefined,
+        name: name.trim(),
         goal: goal.trim(),
         runtime,
         repo_path: repoPath,
@@ -105,7 +105,7 @@ export const RoutinesDrawer: React.FC<RoutinesDrawerProps> = ({
           <input
             value={name}
             onChange={(e) => setName(e.target.value)}
-            placeholder="Routine name (optional, e.g. Nightly QA)"
+            placeholder="Routine / Bot name * (e.g. Nightly-QA)"
             className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-white/10 dark:bg-slate-900 dark:text-slate-100"
           />
           <textarea
@@ -145,7 +145,7 @@ export const RoutinesDrawer: React.FC<RoutinesDrawerProps> = ({
 
             <button
               type="submit"
-              disabled={!goal.trim() || busy}
+              disabled={!name.trim() || !goal.trim() || busy}
               className="flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white shadow-2xs hover:bg-blue-700 disabled:opacity-40 dark:bg-blue-500"
             >
               <Plus className="h-3.5 w-3.5" />

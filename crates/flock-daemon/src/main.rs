@@ -127,7 +127,7 @@ async fn run_cli_subcommand(port: u16, args: &[String]) -> Result<(), String> {
         "spawn" => {
             let goal = args
                 .get(1)
-                .ok_or_else(|| "Usage: flock-daemon spawn <goal> [--name <n>] [--parent <id>] [--after <id>]".to_string())?;
+                .ok_or_else(|| "Usage: flock-daemon spawn <goal> --name <n> [--parent <id>] [--after <id>]".to_string())?;
             let mut name: Option<String> = None;
             let mut parent_bot_id: Option<String> = std::env::var("FLOCK_BOT_ID").ok();
             let mut depends_on: Vec<String> = Vec::new();
@@ -149,6 +149,12 @@ async fn run_cli_subcommand(port: u16, args: &[String]) -> Result<(), String> {
                     _ => i += 1,
                 }
             }
+            let name = name
+                .map(|n| n.trim().to_string())
+                .filter(|n| !n.is_empty())
+                .ok_or_else(|| {
+                    "Bot name is required. Usage: flock-daemon spawn <goal> --name <n> [--parent <id>] [--after <id>]".to_string()
+                })?;
             let body = serde_json::json!({
                 "name": name,
                 "goal": goal,

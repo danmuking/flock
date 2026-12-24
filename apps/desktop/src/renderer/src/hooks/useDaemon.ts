@@ -215,6 +215,29 @@ export function useDaemon() {
     []
   )
 
+  const deleteFile = useCallback(async (botId: string, path: string) => {
+    const res = await fetch(
+      `${DAEMON_HTTP_URL}/api/bots/${botId}/files/content?path=${encodeURIComponent(path)}`,
+      { method: 'DELETE' }
+    )
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { error?: string }
+      throw new Error(err.error || 'Failed to delete file')
+    }
+  }, [])
+
+  const fetchVisualTrace = useCallback(async (botId: string) => {
+    const res = await fetch(`${DAEMON_HTTP_URL}/api/bots/${botId}/trace`)
+    if (!res.ok) return []
+    return (await res.json()) as import('../types/protocol').VisualTraceFrame[]
+  }, [])
+
+  const clearHighlights = useCallback(async (botId: string) => {
+    await fetch(`${DAEMON_HTTP_URL}/api/bots/${botId}/highlights`, {
+      method: 'DELETE'
+    })
+  }, [])
+
   return {
     connected,
     bots,
@@ -234,6 +257,9 @@ export function useDaemon() {
     mergeBot,
     fetchFileTree,
     readFile,
-    writeFile
+    writeFile,
+    deleteFile,
+    fetchVisualTrace,
+    clearHighlights
   }
 }

@@ -66,10 +66,26 @@ export interface MergeResult {
   message: string
 }
 
+export interface BotOverlayHighlight {
+  id: string
+  rect: NormalizedRect
+  label: string
+  color: string
+  created_at: string
+}
+
+export interface VisualTraceFrame {
+  mime: string
+  data_base64: string
+  url: string
+  captured_at: string
+}
+
 export interface FileTreeNode {
   name: string
   path: string
   is_dir: boolean
+  git_status?: string | null
   children?: FileTreeNode[]
 }
 
@@ -99,6 +115,7 @@ export interface BotState {
   pending_approval?: PendingApproval | null
   steps: BotTimelineStep[]
   annotations: VisualAnnotation[]
+  bot_highlights?: BotOverlayHighlight[]
   created_at: string
   updated_at: string
 }

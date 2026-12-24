@@ -1,4 +1,6 @@
+use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
+use std::process::Command;
 
 use serde::{Deserialize, Serialize};
 
@@ -25,6 +27,9 @@ pub struct FileTreeNode {
     pub name: String,
     pub path: String, // relative POSIX-style path from workdir
     pub is_dir: bool,
+    /// Optional git status badge ("M" | "A" | "D") when modified in this Bot's workspace.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub git_status: Option<String>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub children: Vec<FileTreeNode>,
 }
@@ -58,7 +63,6 @@ pub fn resolve_safe_path(workdir: &Path, rel_path: &str) -> Result<PathBuf, Stri
         .map_err(|e| format!("Invalid workspace directory: {e}"))?;
     let candidate = base_canon.join(rel);
 
-    // If the file already exists, verify its canonical path stays inside workdir
     if candidate.exists() {
         let canon = std::fs::canonicalize(&candidate)
             .map_err(|e| format!("Failed to resolve path: {e}"))?;
@@ -67,7 +71,6 @@ pub fn resolve_safe_path(workdir: &Path, rel_path: &str) -> Result<PathBuf, Stri
         }
         Ok(canon)
     } else {
-        // For new files, verify the nearest existing ancestor stays inside workdir
         let mut ancestor = candidate.parent();
         while let Some(dir) = ancestor {
             if dir.exists() {
@@ -84,17 +87,59 @@ pub fn resolve_safe_path(workdir: &Path, rel_path: &str) -> Result<PathBuf, Stri
     }
 }
 
-/// Builds a clean recursive file tree for a Bot's isolated workdir.
+/// Collects a map of relative path -> Git status badge ("M" / "A" / "D") for the Bot's workdir.
+fn collect_git_status_map(workdir: &Path) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    let Ok(out) = Command::new("git")
+        .arg("-C")
+        .arg(workdir)
+        .args(["status", "--porcelain"])
+        .output()
+    else {
+        return map;
+    };
+
+    if !out.status.success() {
+        return map;
+    }
+
+    let text = String::from_utf8_lossy(&out.stdout);
+    for line in text.lines() {
+        if line.len() < 4 {
+            continue;
+        }
+        let code = &line[0..2];
+        let raw_path = line[3..].trim().trim_matches('"');
+        let rel = raw_path.replace('\\', "/");
+        let badge = if code.contains('?') || code.contains('A') {
+            "A"
+        } else if code.contains('D') {
+            "D"
+        } else {
+            "M"
+        };
+        map.insert(rel, badge.to_string());
+    }
+    map
+}
+
+/// Builds a clean recursive file tree for a Bot's isolated workdir annotated with Git status badges.
 pub fn list_file_tree(workdir: &Path) -> Result<Vec<FileTreeNode>, String> {
     if !workdir.exists() {
         return Err(format!("Workspace does not exist: {}", workdir.display()));
     }
     let base_canon = std::fs::canonicalize(workdir)
         .map_err(|e| format!("Failed to inspect workspace: {e}"))?;
-    walk_dir(&base_canon, &base_canon, 0)
+    let git_map = collect_git_status_map(&base_canon);
+    walk_dir(&base_canon, &base_canon, &git_map, 0)
 }
 
-fn walk_dir(root: &Path, dir: &Path, depth: usize) -> Result<Vec<FileTreeNode>, String> {
+fn walk_dir(
+    root: &Path,
+    dir: &Path,
+    git_map: &HashMap<String, String>,
+    depth: usize,
+) -> Result<Vec<FileTreeNode>, String> {
     if depth >= MAX_TREE_DEPTH {
         return Ok(vec![]);
     }
@@ -110,7 +155,7 @@ fn walk_dir(root: &Path, dir: &Path, depth: usize) -> Result<Vec<FileTreeNode>, 
         if is_dir && IGNORED_DIRS.contains(&name.as_str()) {
             continue;
         }
-        if name == ".DS_Store" {
+        if name == ".git" || name == ".DS_Store" {
             continue;
         }
 
@@ -121,20 +166,31 @@ fn walk_dir(root: &Path, dir: &Path, depth: usize) -> Result<Vec<FileTreeNode>, 
             .replace('\\', "/");
 
         let children = if is_dir {
-            walk_dir(root, &path, depth + 1).unwrap_or_default()
+            walk_dir(root, &path, git_map, depth + 1).unwrap_or_default()
         } else {
             vec![]
+        };
+
+        let git_status = if is_dir {
+            // Bubble up a subtle modified badge on folders that contain changed files
+            if children.iter().any(|c| c.git_status.is_some()) {
+                Some("M".to_string())
+            } else {
+                None
+            }
+        } else {
+            git_map.get(&rel).cloned()
         };
 
         nodes.push(FileTreeNode {
             name,
             path: rel,
             is_dir,
+            git_status,
             children,
         });
     }
 
-    // Directories first, then alphabetical case-insensitive
     nodes.sort_by(|a, b| match (a.is_dir, b.is_dir) {
         (true, false) => std::cmp::Ordering::Less,
         (false, true) => std::cmp::Ordering::Greater,
@@ -184,12 +240,25 @@ pub fn write_workspace_file(workdir: &Path, rel_path: &str, content: &str) -> Re
     Ok(content.len())
 }
 
+pub fn delete_workspace_file(workdir: &Path, rel_path: &str) -> Result<(), String> {
+    let target = resolve_safe_path(workdir, rel_path)?;
+    if !target.exists() {
+        return Err(format!("File does not exist: {rel_path}"));
+    }
+    if target.is_dir() {
+        std::fs::remove_dir_all(&target).map_err(|e| format!("Failed to remove dir: {e}"))?;
+    } else {
+        std::fs::remove_file(&target).map_err(|e| format!("Failed to delete file: {e}"))?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn lists_reads_writes_and_blocks_path_traversal() {
+    fn lists_reads_writes_deletes_and_blocks_path_traversal() {
         let tmp = std::env::temp_dir().join(format!("flock-files-test-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(tmp.join("src")).unwrap();
         std::fs::create_dir_all(tmp.join("node_modules/pkg")).unwrap();
@@ -204,11 +273,14 @@ mod tests {
         let read = read_workspace_file(&tmp, "src/app.ts").unwrap();
         assert_eq!(read.content, "export const x = 1;\n");
 
-        write_workspace_file(&tmp, "src/app.ts", "export const x = 2;\n").unwrap();
+        write_workspace_file(&tmp, "src/new.ts", "export const y = 2;\n").unwrap();
         assert_eq!(
-            read_workspace_file(&tmp, "src/app.ts").unwrap().content,
-            "export const x = 2;\n"
+            read_workspace_file(&tmp, "src/new.ts").unwrap().content,
+            "export const y = 2;\n"
         );
+
+        delete_workspace_file(&tmp, "src/new.ts").unwrap();
+        assert!(!tmp.join("src/new.ts").exists());
 
         assert!(resolve_safe_path(&tmp, "../etc/passwd").is_err());
         assert!(resolve_safe_path(&tmp, "src/../../outside.txt").is_err());

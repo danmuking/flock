@@ -123,6 +123,25 @@ pub struct VisualAnnotation {
     pub created_at: DateTime<Utc>,
 }
 
+/// On-screen highlight box drawn BY the Bot to point out changes or guide the user (Skydive overlay).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BotOverlayHighlight {
+    pub id: String,
+    pub rect: NormalizedRect,
+    pub label: String,
+    pub color: String,
+    pub created_at: DateTime<Utc>,
+}
+
+/// Captured CDP frame stored in the Bot's ring buffer for Visual Trace playback during Review.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VisualTraceFrame {
+    pub mime: String,
+    pub data_base64: String,
+    pub url: String,
+    pub captured_at: DateTime<Utc>,
+}
+
 /// Compact human-readable timeline step (replaces noisy raw terminal walls by default).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BotTimelineStep {
@@ -199,6 +218,8 @@ pub struct BotState {
     pub pending_approval: Option<PendingApproval>,
     pub steps: Vec<BotTimelineStep>,
     pub annotations: Vec<VisualAnnotation>,
+    #[serde(default)]
+    pub bot_highlights: Vec<BotOverlayHighlight>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }

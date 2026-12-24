@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import {
   ArrowLeft,
@@ -7,9 +7,14 @@ import {
   Columns2,
   Crosshair,
   Eye,
+  Film,
   GitMerge,
   Globe,
+  Mic,
+  MicOff,
   MousePointerClick,
+  Pause,
+  Play,
   RefreshCw,
   Send,
   Square,
@@ -23,8 +28,10 @@ import type {
   FileContentResponse,
   FileTreeNode,
   MergeResult,
-  NormalizedRect
+  NormalizedRect,
+  VisualTraceFrame
 } from '../types/protocol'
+import { useVoiceInput } from '../hooks/useVoiceInput'
 import { AnnotationCanvas } from './AnnotationCanvas'
 import { CodeWorkspace } from './CodeWorkspace'
 import { TerminalPane } from './TerminalPane'
@@ -39,14 +46,17 @@ interface FocusViewProps {
   onResizeTerminal: (cols: number, rows: number) => void
   onRespondApproval: (approve: boolean) => void
   onSendAnnotation: (rect: NormalizedRect, note: string, url?: string) => void
+  onClearHighlights: () => void
   onSetPreviewUrl: (url: string) => void
   onBrowserInteract: (action: BrowserAction) => void
   onStop: () => void
   onFetchDiff: () => Promise<BotDiffSummary>
+  onFetchVisualTrace: () => Promise<VisualTraceFrame[]>
   onMerge: () => Promise<MergeResult>
   onFetchFileTree: () => Promise<FileTreeNode[]>
   onReadFile: (path: string) => Promise<FileContentResponse>
   onWriteFile: (path: string, content: string) => Promise<void>
+  onDeleteFile: (path: string) => Promise<void>
 }
 
 export const FocusView: React.FC<FocusViewProps> = ({
@@ -59,14 +69,17 @@ export const FocusView: React.FC<FocusViewProps> = ({
   onResizeTerminal,
   onRespondApproval,
   onSendAnnotation,
+  onClearHighlights,
   onSetPreviewUrl,
   onBrowserInteract,
   onStop,
   onFetchDiff,
+  onFetchVisualTrace,
   onMerge,
   onFetchFileTree,
   onReadFile,
-  onWriteFile
+  onWriteFile,
+  onDeleteFile
 }) => {
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const [surface, setSurface] = useState<'preview' | 'split' | 'code'>(
@@ -79,13 +92,25 @@ export const FocusView: React.FC<FocusViewProps> = ({
   const [reloadKey, setReloadKey] = useState(0)
   const [chatInput, setChatInput] = useState('')
   const [showRawTerminal, setShowRawTerminal] = useState(false)
+  const voice = useVoiceInput((transcript) => setChatInput(transcript))
 
-  // Minimal Review & Merge drawer state
+  // Minimal Review & Merge drawer + Visual Trace playback state
   const [reviewOpen, setReviewOpen] = useState(false)
   const [diffSummary, setDiffSummary] = useState<BotDiffSummary | null>(null)
+  const [traceFrames, setTraceFrames] = useState<VisualTraceFrame[]>([])
+  const [traceIdx, setTraceIdx] = useState(0)
+  const [tracePlaying, setTracePlaying] = useState(false)
   const [diffLoading, setDiffLoading] = useState(false)
   const [mergeBusy, setMergeBusy] = useState(false)
   const [mergeResult, setMergeResult] = useState<MergeResult | null>(null)
+
+  useEffect(() => {
+    if (!tracePlaying || traceFrames.length <= 1) return
+    const timer = window.setInterval(() => {
+      setTraceIdx((prev) => (prev + 1) % traceFrames.length)
+    }, 650)
+    return () => window.clearInterval(timer)
+  }, [tracePlaying, traceFrames.length])
 
   const hasLiveUrl =
     bot.preview_url &&
@@ -153,12 +178,22 @@ export const FocusView: React.FC<FocusViewProps> = ({
   const openReviewDrawer = async () => {
     setReviewOpen(true)
     setMergeResult(null)
+    setTracePlaying(false)
+    setTraceIdx(0)
     setDiffLoading(true)
     try {
-      const diff = await onFetchDiff()
+      const [diff, frames] = await Promise.all([
+        onFetchDiff(),
+        onFetchVisualTrace()
+      ])
       setDiffSummary(diff)
+      setTraceFrames(frames)
+      if (frames.length > 0) {
+        setTraceIdx(frames.length - 1)
+      }
     } catch {
       setDiffSummary(null)
+      setTraceFrames([])
     } finally {
       setDiffLoading(false)
     }
@@ -183,32 +218,32 @@ export const FocusView: React.FC<FocusViewProps> = ({
       className="relative flex h-full w-full flex-col bg-zinc-950"
     >
       {/* Minimal Focus Top Bar */}
-      <div className="flex h-12 shrink-0 items-center justify-between border-b border-white/10 px-4">
-        <div className="flex items-center gap-3 min-w-0">
+      <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-white/10 px-4">
+        <div className="flex min-w-0 flex-1 items-center gap-3">
           <button
             type="button"
             onClick={onBack}
-            className="flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs text-zinc-400 hover:bg-white/5 hover:text-zinc-100"
+            className="flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg px-2 py-1 text-xs text-zinc-400 hover:bg-white/5 hover:text-zinc-100"
           >
             <ArrowLeft className="h-3.5 w-3.5" />
             All Bots
           </button>
-          <span className="h-4 w-px bg-white/10" />
-          <span className="truncate text-sm font-medium text-zinc-100">
+          <span className="h-4 w-px shrink-0 bg-white/10" />
+          <span className="shrink-0 whitespace-nowrap text-sm font-medium text-zinc-100">
             {bot.name}
           </span>
-          <span className="hidden truncate text-xs text-zinc-500 xl:inline">
+          <span className="hidden min-w-0 truncate text-xs text-zinc-500 xl:inline">
             {bot.summary}
           </span>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           {/* Surface switcher: Preview | Split | Code */}
-          <div className="flex items-center rounded-lg border border-white/10 bg-zinc-900 p-0.5 text-xs">
+          <div className="flex shrink-0 items-center rounded-lg border border-white/10 bg-zinc-900 p-0.5 text-xs">
             <button
               type="button"
               onClick={() => setSurface('preview')}
-              className={`flex items-center gap-1 rounded-md px-2 py-1 transition-colors ${
+              className={`flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 transition-colors ${
                 surface === 'preview'
                   ? 'bg-white/10 text-white'
                   : 'text-zinc-400 hover:text-zinc-200'
@@ -221,7 +256,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
             <button
               type="button"
               onClick={() => setSurface('split')}
-              className={`flex items-center gap-1 rounded-md px-2 py-1 transition-colors ${
+              className={`flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 transition-colors ${
                 surface === 'split'
                   ? 'bg-white/10 text-white'
                   : 'text-zinc-400 hover:text-zinc-200'
@@ -234,7 +269,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
             <button
               type="button"
               onClick={() => setSurface('code')}
-              className={`flex items-center gap-1 rounded-md px-2 py-1 transition-colors ${
+              className={`flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-1 transition-colors ${
                 surface === 'code'
                   ? 'bg-white/10 text-white'
                   : 'text-zinc-400 hover:text-zinc-200'
@@ -246,13 +281,13 @@ export const FocusView: React.FC<FocusViewProps> = ({
             </button>
           </div>
 
-          {/* Interact vs Annotate toggle (visible when Preview is shown) */}
+          {/* Interact vs Annotate toggle */}
           {showPreview && (
-            <div className="flex items-center rounded-lg border border-white/10 bg-zinc-900 p-0.5 text-xs">
+            <div className="flex shrink-0 items-center rounded-lg border border-white/10 bg-zinc-900 p-0.5 text-xs">
               <button
                 type="button"
                 onClick={() => setMode('interact')}
-                className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors ${
+                className={`flex items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 transition-colors ${
                   mode === 'interact'
                     ? 'bg-white/10 text-white'
                     : 'text-zinc-400 hover:text-zinc-200'
@@ -264,7 +299,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
               <button
                 type="button"
                 onClick={() => setMode('annotate')}
-                className={`flex items-center gap-1.5 rounded-md px-2.5 py-1 transition-colors ${
+                className={`flex items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 transition-colors ${
                   mode === 'annotate'
                     ? 'bg-indigo-500 text-white'
                     : 'text-zinc-400 hover:text-zinc-200'
@@ -279,7 +314,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
           <button
             type="button"
             onClick={() => void openReviewDrawer()}
-            className="flex h-7 items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-2.5 text-xs font-medium text-indigo-200 hover:bg-indigo-500/20"
+            className="flex h-7 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-2.5 text-xs font-medium text-indigo-200 hover:bg-indigo-500/20"
           >
             <GitMerge className="h-3.5 w-3.5" />
             Review & Merge
@@ -288,7 +323,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
           <button
             type="button"
             onClick={onStop}
-            className="flex h-7 items-center gap-1 rounded-lg border border-white/10 px-2.5 text-xs text-zinc-300 hover:border-rose-500/40 hover:text-rose-300"
+            className="flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-white/10 px-2.5 text-xs text-zinc-300 hover:border-rose-500/40 hover:text-rose-300"
           >
             <Square className="h-3 w-3" />
             Pause
@@ -299,7 +334,6 @@ export const FocusView: React.FC<FocusViewProps> = ({
       {/* Main Focus Split: Primary Canvas (Code and/or Preview) + Right Activity/Terminal */}
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-[3] border-r border-white/10">
-          {/* Code Editor & File Tree Pane */}
           {showCode && (
             <div
               className={`flex min-w-0 flex-1 ${
@@ -311,11 +345,11 @@ export const FocusView: React.FC<FocusViewProps> = ({
                 onFetchTree={onFetchFileTree}
                 onReadFile={onReadFile}
                 onWriteFile={onWriteFile}
+                onDeleteFile={onDeleteFile}
               />
             </div>
           )}
 
-          {/* Live CDP Browser Preview + Annotation Overlay */}
           {showPreview && (
             <div className="flex min-w-0 flex-1 flex-col bg-zinc-900/40">
               <form
@@ -350,29 +384,54 @@ export const FocusView: React.FC<FocusViewProps> = ({
                 </button>
               </form>
 
-              <div
-                ref={viewportRef}
-                tabIndex={0}
-                onKeyDown={handleCdpKeyDown}
-                className="relative flex-1 overflow-hidden bg-zinc-950 focus:outline-none"
-              >
+              <div className="relative flex flex-1 items-center justify-center overflow-hidden bg-zinc-950">
                 {viewportFrame ? (
-                  <img
-                    src={viewportFrame}
-                    alt={`${bot.name} CDP live stream`}
-                    onClick={handleCdpClick}
-                    onWheel={handleCdpWheel}
-                    className={`h-full w-full object-contain select-none ${
-                      mode === 'interact' ? 'cursor-pointer' : ''
-                    }`}
-                  />
+                  <div
+                    ref={viewportRef}
+                    tabIndex={0}
+                    onKeyDown={handleCdpKeyDown}
+                    className="relative aspect-[16/10] max-h-full max-w-full w-full overflow-hidden focus:outline-none"
+                  >
+                    <img
+                      src={viewportFrame}
+                      alt={`${bot.name} CDP live stream`}
+                      onClick={handleCdpClick}
+                      onWheel={handleCdpWheel}
+                      className={`h-full w-full object-fill select-none ${
+                        mode === 'interact' ? 'cursor-pointer' : ''
+                      }`}
+                    />
+                    <AnnotationCanvas
+                      active={mode === 'annotate'}
+                      annotations={bot.annotations}
+                      botHighlights={bot.bot_highlights}
+                      onSubmit={(rect, note) =>
+                        onSendAnnotation(rect, note, bot.preview_url)
+                      }
+                      onClearHighlights={onClearHighlights}
+                    />
+                  </div>
                 ) : hasLiveUrl ? (
-                  <iframe
-                    key={`${bot.preview_url}-${reloadKey}`}
-                    src={bot.preview_url}
-                    title={bot.name}
-                    className="h-full w-full border-0 bg-white"
-                  />
+                  <div
+                    ref={viewportRef}
+                    className="relative h-full w-full overflow-hidden"
+                  >
+                    <iframe
+                      key={`${bot.preview_url}-${reloadKey}`}
+                      src={bot.preview_url}
+                      title={bot.name}
+                      className="h-full w-full border-0 bg-white"
+                    />
+                    <AnnotationCanvas
+                      active={mode === 'annotate'}
+                      annotations={bot.annotations}
+                      botHighlights={bot.bot_highlights}
+                      onSubmit={(rect, note) =>
+                        onSendAnnotation(rect, note, bot.preview_url)
+                      }
+                      onClearHighlights={onClearHighlights}
+                    />
+                  </div>
                 ) : (
                   <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center text-zinc-500">
                     <Globe className="h-10 w-10 opacity-30" />
@@ -386,14 +445,6 @@ export const FocusView: React.FC<FocusViewProps> = ({
                     </p>
                   </div>
                 )}
-
-                <AnnotationCanvas
-                  active={mode === 'annotate'}
-                  annotations={bot.annotations}
-                  onSubmit={(rect, note) =>
-                    onSendAnnotation(rect, note, bot.preview_url)
-                  }
-                />
               </div>
             </div>
           )}
@@ -440,11 +491,13 @@ export const FocusView: React.FC<FocusViewProps> = ({
                         ? 'border-white/10 bg-white/5 text-zinc-100'
                         : step.kind === 'annotation'
                           ? 'border-indigo-500/35 bg-indigo-500/10 text-indigo-100'
-                          : step.kind === 'guard'
-                            ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
-                            : step.kind === 'approval'
-                              ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
-                              : 'border-white/5 bg-zinc-900/70 text-zinc-300'
+                          : step.kind === 'handoff'
+                            ? 'border-violet-500/35 bg-violet-500/10 text-violet-100'
+                            : step.kind === 'guard'
+                              ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                              : step.kind === 'approval'
+                                ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
+                                : 'border-white/5 bg-zinc-900/70 text-zinc-300'
                     }`}
                   >
                     {step.text}
@@ -481,7 +534,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
             </div>
           )}
 
-          {/* Instant steer / interrupt input */}
+          {/* Instant steer / voice interrupt input */}
           <form
             onSubmit={handleChatSubmit}
             className="border-t border-white/10 p-3"
@@ -493,6 +546,24 @@ export const FocusView: React.FC<FocusViewProps> = ({
                 placeholder="Steer or interrupt this Bot…"
                 className="flex-1 bg-transparent text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
               />
+              {voice.supported && (
+                <button
+                  type="button"
+                  onClick={voice.toggle}
+                  className={`flex h-7 w-7 items-center justify-center rounded-lg text-xs transition-colors ${
+                    voice.listening
+                      ? 'bg-rose-500/20 text-rose-300 animate-pulse'
+                      : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
+                  title={voice.listening ? 'Stop voice' : 'Talk to Bot'}
+                >
+                  {voice.listening ? (
+                    <MicOff className="h-3.5 w-3.5" />
+                  ) : (
+                    <Mic className="h-3.5 w-3.5" />
+                  )}
+                </button>
+              )}
               <button
                 type="submit"
                 disabled={!chatInput.trim()}
@@ -505,7 +576,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
         </div>
       </div>
 
-      {/* Minimal Review & Merge Slide-Over Drawer */}
+      {/* Minimal Review & Merge Slide-Over Drawer (with Visual Trace Replay) */}
       {reviewOpen && (
         <div className="absolute inset-0 z-40 flex justify-end bg-black/60 backdrop-blur-xs">
           <div className="flex h-full w-full max-w-xl flex-col border-l border-white/15 bg-zinc-950 shadow-2xl">
@@ -523,7 +594,10 @@ export const FocusView: React.FC<FocusViewProps> = ({
               </div>
               <button
                 type="button"
-                onClick={() => setReviewOpen(false)}
+                onClick={() => {
+                  setTracePlaying(false)
+                  setReviewOpen(false)
+                }}
                 className="rounded-lg p-1 text-zinc-400 hover:bg-white/5 hover:text-zinc-100"
               >
                 <X className="h-4 w-4" />
@@ -531,6 +605,55 @@ export const FocusView: React.FC<FocusViewProps> = ({
             </div>
 
             <div className="flex-1 overflow-y-auto p-4">
+              {/* Visual Trace Playback */}
+              {traceFrames.length > 0 && (
+                <div className="mb-5 overflow-hidden rounded-xl border border-white/10 bg-zinc-900/70">
+                  <div className="flex items-center justify-between border-b border-white/5 px-3 py-2">
+                    <span className="flex items-center gap-1.5 text-xs font-medium text-zinc-300">
+                      <Film className="h-3.5 w-3.5 text-indigo-400" />
+                      Visual Trace ({traceIdx + 1}/{traceFrames.length})
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setTracePlaying((p) => !p)}
+                      className="flex items-center gap-1 rounded-md bg-white/10 px-2 py-0.5 text-[11px] text-zinc-100 hover:bg-white/15"
+                    >
+                      {tracePlaying ? (
+                        <>
+                          <Pause className="h-3 w-3" /> Pause
+                        </>
+                      ) : (
+                        <>
+                          <Play className="h-3 w-3" /> Replay
+                        </>
+                      )}
+                    </button>
+                  </div>
+                  <div className="bg-black">
+                    <img
+                      src={`data:${traceFrames[traceIdx].mime};base64,${traceFrames[traceIdx].data_base64}`}
+                      alt="Visual trace frame"
+                      className="max-h-56 w-full object-contain"
+                    />
+                  </div>
+                  {traceFrames.length > 1 && (
+                    <div className="px-3 py-2">
+                      <input
+                        type="range"
+                        min={0}
+                        max={traceFrames.length - 1}
+                        value={traceIdx}
+                        onChange={(e) => {
+                          setTracePlaying(false)
+                          setTraceIdx(Number(e.target.value))
+                        }}
+                        className="w-full accent-indigo-500"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
               {diffLoading ? (
                 <p className="text-xs text-zinc-400">Inspecting changes…</p>
               ) : !diffSummary || !diffSummary.has_changes ? (
@@ -582,7 +705,10 @@ export const FocusView: React.FC<FocusViewProps> = ({
             <div className="flex items-center justify-end gap-2 border-t border-white/10 p-4">
               <button
                 type="button"
-                onClick={() => setReviewOpen(false)}
+                onClick={() => {
+                  setTracePlaying(false)
+                  setReviewOpen(false)
+                }}
                 className="rounded-lg border border-white/10 px-3 py-1.5 text-xs text-zinc-300 hover:bg-white/5"
               >
                 Close

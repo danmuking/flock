@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex as StdMutex};
@@ -14,8 +14,9 @@ use crate::cdp::{CdpSession, FrameCallback};
 use crate::cli_parser::parse_cli_output;
 use crate::guard::{evaluate_command, GuardDecision};
 use crate::protocol::{
-    AgentRuntime, BotDiffSummary, BotState, BotStatus, BotTimelineStep, BrowserAction,
-    CreateBotRequest, MergeResult, NormalizedRect, SandboxMode, ServerEvent, VisualAnnotation,
+    AgentRuntime, BotDiffSummary, BotOverlayHighlight, BotState, BotStatus, BotTimelineStep,
+    BrowserAction, CreateBotRequest, MergeResult, NormalizedRect, SandboxMode, ServerEvent,
+    VisualAnnotation, VisualTraceFrame,
 };
 use crate::sandbox::build_sandboxed_command;
 use crate::storage::Storage;
@@ -35,6 +36,7 @@ struct LiveBotEntry {
     enable_cdp: Option<bool>,
     pty: Option<PtyHandle>,
     cdp: Option<Arc<CdpSession>>,
+    trace: VecDeque<VisualTraceFrame>,
 }
 
 #[derive(Clone)]
@@ -80,6 +82,7 @@ impl BotManager {
                             enable_cdp: None,
                             pty: None,
                             cdp: None,
+                            trace: VecDeque::with_capacity(12),
                         },
                     );
                 }
@@ -225,6 +228,7 @@ impl BotManager {
             pending_approval: None,
             steps: vec![initial_step.clone()],
             annotations: vec![],
+            bot_highlights: vec![],
             created_at: now,
             updated_at: now,
         };
@@ -239,6 +243,7 @@ impl BotManager {
                     enable_cdp: req.enable_cdp,
                     pty: None,
                     cdp: None,
+                    trace: VecDeque::with_capacity(12),
                 },
             );
         }
@@ -956,15 +961,96 @@ impl BotManager {
         }
     }
 
+    /// Adds a Bot-authored on-screen highlight overlay (Skydive guidance) and broadcasts it to UI.
+    pub async fn add_bot_highlight(
+        &self,
+        bot_id: &str,
+        rect: NormalizedRect,
+        label: String,
+        color: String,
+    ) -> Result<BotOverlayHighlight, String> {
+        let now = Utc::now();
+        let highlight = BotOverlayHighlight {
+            id: Uuid::new_v4().to_string(),
+            rect,
+            label: label.clone(),
+            color,
+            created_at: now,
+        };
+
+        let mut map = self.bots.write().await;
+        let entry = map
+            .get_mut(bot_id)
+            .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+        entry.state.bot_highlights.push(highlight.clone());
+        if entry.state.bot_highlights.len() > 8 {
+            entry.state.bot_highlights.remove(0);
+        }
+        entry.state.updated_at = now;
+        let snapshot = entry.state.clone();
+        let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
+        Ok(highlight)
+    }
+
+    pub async fn clear_bot_highlights(&self, bot_id: &str) -> Result<(), String> {
+        let mut map = self.bots.write().await;
+        let entry = map
+            .get_mut(bot_id)
+            .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+        entry.state.bot_highlights.clear();
+        entry.state.updated_at = Utc::now();
+        let _ = self.events.send(ServerEvent::BotUpdated {
+            bot: entry.state.clone(),
+        });
+        Ok(())
+    }
+
+    pub async fn get_visual_trace(&self, bot_id: &str) -> Result<Vec<VisualTraceFrame>, String> {
+        let map = self.bots.read().await;
+        let entry = map
+            .get(bot_id)
+            .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+        Ok(entry.trace.iter().cloned().collect())
+    }
+
+    async fn record_trace_frame(&self, bot_id: &str, data_base64: String, url: String) {
+        let mut map = self.bots.write().await;
+        if let Some(entry) = map.get_mut(bot_id) {
+            let now = Utc::now();
+            if let Some(last) = entry.trace.back() {
+                if (now - last.captured_at).num_milliseconds() < 700 {
+                    return;
+                }
+            }
+            if entry.trace.len() >= 12 {
+                entry.trace.pop_front();
+            }
+            entry.trace.push_back(VisualTraceFrame {
+                mime: "image/jpeg".into(),
+                data_base64,
+                url,
+                captured_at: now,
+            });
+        }
+    }
+
     async fn attach_cdp_session(&self, bot_id: &str, url: &str) {
         let events_tx = self.events.clone();
+        let mgr_for_cb = self.clone();
         let bot_id_for_cb = bot_id.to_string();
+        let rt_handle = tokio::runtime::Handle::current();
+
         let on_frame: FrameCallback = Arc::new(move |data_base64, page_url| {
             let _ = events_tx.send(ServerEvent::BotViewportFrame {
                 bot_id: bot_id_for_cb.clone(),
                 mime: "image/jpeg".into(),
-                data_base64,
-                url: page_url,
+                data_base64: data_base64.clone(),
+                url: page_url.clone(),
+            });
+            let mgr_c = mgr_for_cb.clone();
+            let id_c = bot_id_for_cb.clone();
+            rt_handle.spawn(async move {
+                mgr_c.record_trace_frame(&id_c, data_base64, page_url).await;
             });
         });
 
@@ -1000,6 +1086,8 @@ impl BotManager {
         match cdp.capture_screenshot(68).await {
             Ok(b64) => {
                 let url = cdp.current_url().await;
+                self.record_trace_frame(bot_id, b64.clone(), url.clone())
+                    .await;
                 let _ = self.events.send(ServerEvent::BotViewportFrame {
                     bot_id: bot_id.to_string(),
                     mime: "image/jpeg".into(),

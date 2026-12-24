@@ -207,10 +207,17 @@ pub fn build_router(manager: BotManager) -> Router {
         .route("/api/bots/{id}/message", post(message_bot_handler))
         .route("/api/bots/{id}/diff", get(diff_bot_handler))
         .route("/api/bots/{id}/merge", post(merge_bot_handler))
+        .route("/api/bots/{id}/trace", get(visual_trace_handler))
+        .route(
+            "/api/bots/{id}/highlights",
+            post(add_highlight_handler).delete(clear_highlights_handler),
+        )
         .route("/api/bots/{id}/files", get(list_files_handler))
         .route(
             "/api/bots/{id}/files/content",
-            get(read_file_handler).put(write_file_handler),
+            get(read_file_handler)
+                .put(write_file_handler)
+                .delete(delete_file_handler),
         )
         .route("/api/bots/{id}/browser/navigate", post(browser_navigate_handler))
         .route("/api/bots/{id}/browser/interact", post(browser_interact_handler))
@@ -394,6 +401,99 @@ async fn write_file_handler(
             .into_response(),
         Err(err) => (
             StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn delete_file_handler(
+    State(manager): State<BotManager>,
+    Path(bot_id): Path<String>,
+    Query(query): Query<FilePathQuery>,
+) -> impl IntoResponse {
+    let workdir = match manager.get_workdir(&bot_id).await {
+        Ok(w) => w,
+        Err(err) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response()
+        }
+    };
+
+    match files::delete_workspace_file(&workdir, &query.path) {
+        Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn visual_trace_handler(
+    State(manager): State<BotManager>,
+    Path(bot_id): Path<String>,
+) -> impl IntoResponse {
+    match manager.get_visual_trace(&bot_id).await {
+        Ok(frames) => (StatusCode::OK, Json(frames)).into_response(),
+        Err(err) => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct HighlightBody {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+    label: String,
+    color: Option<String>,
+}
+
+async fn add_highlight_handler(
+    State(manager): State<BotManager>,
+    Path(bot_id): Path<String>,
+    Json(body): Json<HighlightBody>,
+) -> impl IntoResponse {
+    let rect = crate::protocol::NormalizedRect {
+        x: body.x,
+        y: body.y,
+        width: body.width,
+        height: body.height,
+    };
+    match manager
+        .add_bot_highlight(
+            &bot_id,
+            rect,
+            body.label,
+            body.color.unwrap_or_else(|| "emerald".into()),
+        )
+        .await
+    {
+        Ok(hl) => (StatusCode::OK, Json(hl)).into_response(),
+        Err(err) => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn clear_highlights_handler(
+    State(manager): State<BotManager>,
+    Path(bot_id): Path<String>,
+) -> impl IntoResponse {
+    match manager.clear_bot_highlights(&bot_id).await {
+        Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response(),
+        Err(err) => (
+            StatusCode::NOT_FOUND,
             Json(serde_json::json!({ "error": err })),
         )
             .into_response(),

@@ -276,6 +276,7 @@ impl Storage {
                     pending_approval: None,
                     steps: Vec::new(),
                     annotations: Vec::new(),
+                    bot_highlights: Vec::new(),
                     created_at: parse_dt(&created_str),
                     updated_at: parse_dt(&updated_str),
                 })
@@ -399,6 +400,7 @@ mod tests {
             pending_approval: None,
             steps: vec![],
             annotations: vec![],
+            bot_highlights: vec![],
             created_at: now,
             updated_at: now,
         };

@@ -150,6 +150,23 @@ pub fn mcp_tool_definitions() -> Value {
                 "required": ["bot_id"]
             }
         },
+        {
+            "name": "flock_browser_highlight",
+            "description": "Draw a labeled highlight box on the live preview screen to show the user what changed or guide them (Skydive-style on-screen overlay).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "bot_id": { "type": "string" },
+                    "x": { "type": "number", "minimum": 0, "maximum": 1 },
+                    "y": { "type": "number", "minimum": 0, "maximum": 1 },
+                    "width": { "type": "number", "minimum": 0, "maximum": 1 },
+                    "height": { "type": "number", "minimum": 0, "maximum": 1 },
+                    "label": { "type": "string" },
+                    "color": { "type": "string", "description": "Optional CSS accent name: emerald | amber | sky | rose" }
+                },
+                "required": ["bot_id", "x", "y", "width", "height", "label"]
+            }
+        },
         // --- Multi-Bot Swarm Orchestration Tools ---
         {
             "name": "flock_spawn_bot",
@@ -368,6 +385,27 @@ async fn execute_tool(manager: &BotManager, name: &str, args: &Value) -> Result<
             };
             Ok(json!([{ "type": "text", "text": text }]))
         }
+        "flock_browser_highlight" => {
+            let bot_id = require_bot_id(args)?;
+            let rect = crate::protocol::NormalizedRect {
+                x: args.get("x").and_then(|v| v.as_f64()).unwrap_or(0.1),
+                y: args.get("y").and_then(|v| v.as_f64()).unwrap_or(0.1),
+                width: args.get("width").and_then(|v| v.as_f64()).unwrap_or(0.2),
+                height: args.get("height").and_then(|v| v.as_f64()).unwrap_or(0.1),
+            };
+            let label = args
+                .get("label")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Updated here")
+                .to_string();
+            let color = args
+                .get("color")
+                .and_then(|v| v.as_str())
+                .unwrap_or("emerald")
+                .to_string();
+            manager.add_bot_highlight(bot_id, rect, label.clone(), color).await?;
+            Ok(json!([{ "type": "text", "text": format!("Highlighted `{label}` on Bot {bot_id} viewport") }]))
+        }
         other => Err(format!("Unknown MCP tool: {other}")),
     }
 }
@@ -385,7 +423,7 @@ mod tests {
     use std::sync::Arc;
 
     #[tokio::test]
-    async fn mcp_lists_nine_tools_and_spawns_worker_bot() {
+    async fn mcp_lists_ten_tools_and_spawns_worker_bot() {
         let store = Arc::new(Storage::open_in_memory().unwrap());
         let mgr = BotManager::new(store, 17420);
 
@@ -400,7 +438,7 @@ mod tests {
         )
         .await;
         let tools = list.pointer("/result/tools").and_then(|v| v.as_array()).unwrap();
-        assert_eq!(tools.len(), 9);
+        assert_eq!(tools.len(), 10);
 
         let spawned = handle_mcp_request(
             &mgr,

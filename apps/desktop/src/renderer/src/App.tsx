@@ -27,7 +27,10 @@ export const App: React.FC = () => {
     mergeBot,
     fetchFileTree,
     readFile,
-    writeFile
+    writeFile,
+    deleteFile,
+    fetchVisualTrace,
+    clearHighlights
   } = useDaemon()
 
   const [focusedBotId, setFocusedBotId] = useState<string | null>(null)
@@ -116,18 +119,21 @@ export const App: React.FC = () => {
               onSendAnnotation={(rect, note, url) =>
                 sendAnnotation(focusedBot.id, rect, note, url)
               }
+              onClearHighlights={() => void clearHighlights(focusedBot.id)}
               onSetPreviewUrl={(url) => setPreviewUrl(focusedBot.id, url)}
               onBrowserInteract={(action) =>
                 browserInteract(focusedBot.id, action)
               }
               onStop={() => stopBot(focusedBot.id)}
               onFetchDiff={() => fetchDiff(focusedBot.id)}
+              onFetchVisualTrace={() => fetchVisualTrace(focusedBot.id)}
               onMerge={() => mergeBot(focusedBot.id)}
               onFetchFileTree={() => fetchFileTree(focusedBot.id)}
               onReadFile={(path) => readFile(focusedBot.id, path)}
               onWriteFile={(path, content) =>
                 writeFile(focusedBot.id, path, content)
               }
+              onDeleteFile={(path) => deleteFile(focusedBot.id, path)}
             />
           ) : (
             <>

@@ -1,17 +1,44 @@
 import React, { useRef, useState } from 'react'
-import { Send, X } from 'lucide-react'
-import type { NormalizedRect, VisualAnnotation } from '../types/protocol'
+import { Send, Sparkles, X } from 'lucide-react'
+import type {
+  BotOverlayHighlight,
+  NormalizedRect,
+  VisualAnnotation
+} from '../types/protocol'
 
 interface AnnotationCanvasProps {
   active: boolean
   annotations: VisualAnnotation[]
+  botHighlights?: BotOverlayHighlight[]
   onSubmit: (rect: NormalizedRect, note: string) => void
+  onClearHighlights?: () => void
+}
+
+const HIGHLIGHT_STYLES: Record<string, { border: string; badge: string }> = {
+  emerald: {
+    border: 'border-emerald-400 bg-emerald-500/12',
+    badge: 'bg-emerald-500 text-zinc-950'
+  },
+  amber: {
+    border: 'border-amber-400 bg-amber-500/12',
+    badge: 'bg-amber-400 text-zinc-950'
+  },
+  sky: {
+    border: 'border-sky-400 bg-sky-500/12',
+    badge: 'bg-sky-400 text-zinc-950'
+  },
+  rose: {
+    border: 'border-rose-400 bg-rose-500/12',
+    badge: 'bg-rose-500 text-white'
+  }
 }
 
 export const AnnotationCanvas: React.FC<AnnotationCanvasProps> = ({
   active,
   annotations,
-  onSubmit
+  botHighlights = [],
+  onSubmit,
+  onClearHighlights
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const [dragging, setDragging] = useState(false)
@@ -52,7 +79,6 @@ export const AnnotationCanvas: React.FC<AnnotationCanvasProps> = ({
   const handleMouseUp = () => {
     if (!dragging || !draftRect) return
     setDragging(false)
-    // Support quick single-click pin as well as drag-to-box
     const normalized: NormalizedRect =
       draftRect.width < 0.015 && draftRect.height < 0.015
         ? {
@@ -87,7 +113,44 @@ export const AnnotationCanvas: React.FC<AnnotationCanvasProps> = ({
           : 'pointer-events-none'
       }`}
     >
-      {/* Existing annotations rendered as subtle translucent pins */}
+      {/* Bot-authored Skydive guidance highlights */}
+      {botHighlights.map((hl) => {
+        const style = HIGHLIGHT_STYLES[hl.color] ?? HIGHLIGHT_STYLES.emerald
+        return (
+          <div
+            key={hl.id}
+            style={{
+              left: `${hl.rect.x * 100}%`,
+              top: `${hl.rect.y * 100}%`,
+              width: `${hl.rect.width * 100}%`,
+              height: `${hl.rect.height * 100}%`
+            }}
+            className={`absolute rounded-lg border-2 border-dashed pointer-events-none ${style.border}`}
+          >
+            <span
+              className={`absolute -top-6 left-0 inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-[10px] font-semibold shadow-lg ${style.badge}`}
+            >
+              <Sparkles className="h-2.5 w-2.5" />
+              {hl.label}
+            </span>
+          </div>
+        )
+      })}
+
+      {/* Floating clear button when Bot highlights exist */}
+      {botHighlights.length > 0 && onClearHighlights && (
+        <button
+          type="button"
+          onMouseDown={(e) => e.stopPropagation()}
+          onClick={onClearHighlights}
+          className="pointer-events-auto absolute right-3 bottom-3 z-30 flex items-center gap-1 rounded-full border border-white/15 bg-zinc-950/90 px-2.5 py-1 text-[11px] text-zinc-300 shadow-lg backdrop-blur-md hover:text-white"
+        >
+          <X className="h-3 w-3" />
+          Clear Bot Marks
+        </button>
+      )}
+
+      {/* Existing user annotations rendered as subtle translucent pins */}
       {annotations.slice(-6).map((ann, idx) => (
         <div
           key={ann.id}

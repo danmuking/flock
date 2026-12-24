@@ -1,11 +1,21 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { ArrowUp, FolderGit2, Globe, Link2, Shield, Sparkles } from 'lucide-react'
+import {
+  ArrowUp,
+  FolderGit2,
+  Globe,
+  Link2,
+  Mic,
+  MicOff,
+  Shield,
+  Sparkles
+} from 'lucide-react'
 import type {
   AgentRuntime,
   BotState,
   CreateBotRequest,
   SandboxMode
 } from '../types/protocol'
+import { useVoiceInput } from '../hooks/useVoiceInput'
 
 interface CommandBarProps {
   disabled: boolean
@@ -39,6 +49,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
   const [showDepField, setShowDepField] = useState(false)
   const [runtime, setRuntime] = useState<AgentRuntime>('simulated')
   const [sandboxMode, setSandboxMode] = useState<SandboxMode>('strict')
+  const voice = useVoiceInput((transcript) => setGoal(transcript))
 
   // ⌘K / Ctrl+K focuses the dispatch pill immediately
   useEffect(() => {
@@ -181,6 +192,25 @@ export const CommandBar: React.FC<CommandBarProps> = ({
           >
             <Globe className="h-3.5 w-3.5" />
           </button>
+
+          {voice.supported && (
+            <button
+              type="button"
+              onClick={voice.toggle}
+              className={`flex h-7 w-7 items-center justify-center rounded-lg border text-xs transition-colors ${
+                voice.listening
+                  ? 'border-rose-500/60 bg-rose-500/20 text-rose-300 animate-pulse'
+                  : 'border-white/10 text-zinc-400 hover:text-zinc-200'
+              }`}
+              title={voice.listening ? 'Stop listening' : 'Voice dispatch'}
+            >
+              {voice.listening ? (
+                <MicOff className="h-3.5 w-3.5" />
+              ) : (
+                <Mic className="h-3.5 w-3.5" />
+              )}
+            </button>
+          )}
 
           <button
             type="submit"

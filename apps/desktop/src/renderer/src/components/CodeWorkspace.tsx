@@ -13,10 +13,14 @@ import {
   ChevronDown,
   ChevronRight,
   FileCode2,
+  FilePlus2,
   Folder,
   FolderOpen,
   RefreshCw,
-  Save
+  Save,
+  Search,
+  Trash2,
+  X
 } from 'lucide-react'
 import type { FileContentResponse, FileTreeNode } from '../types/protocol'
 
@@ -25,6 +29,7 @@ interface CodeWorkspaceProps {
   onFetchTree: () => Promise<FileTreeNode[]>
   onReadFile: (path: string) => Promise<FileContentResponse>
   onWriteFile: (path: string, content: string) => Promise<void>
+  onDeleteFile: (path: string) => Promise<void>
 }
 
 function getLanguageExtension(path: string) {
@@ -60,11 +65,30 @@ function getLanguageExtension(path: string) {
   }
 }
 
+function flattenFiles(nodes: FileTreeNode[]): FileTreeNode[] {
+  const out: FileTreeNode[] = []
+  for (const n of nodes) {
+    if (n.is_dir) {
+      if (n.children) out.push(...flattenFiles(n.children))
+    } else {
+      out.push(n)
+    }
+  }
+  return out
+}
+
+const GIT_BADGE_CLASS: Record<string, string> = {
+  M: 'text-amber-400',
+  A: 'text-emerald-400',
+  D: 'text-rose-400'
+}
+
 export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
   botId,
   onFetchTree,
   onReadFile,
-  onWriteFile
+  onWriteFile,
+  onDeleteFile
 }) => {
   const [tree, setTree] = useState<FileTreeNode[]>([])
   const [loadingTree, setLoadingTree] = useState(false)
@@ -76,14 +100,30 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
   const [saving, setSaving] = useState(false)
   const [justSaved, setJustSaved] = useState(false)
 
+  // New file inline input
+  const [creatingFile, setCreatingFile] = useState(false)
+  const [newFilePath, setNewFilePath] = useState('')
+
+  // ⌘P Quick Open modal
+  const [quickOpen, setQuickOpen] = useState(false)
+  const [quickQuery, setQuickQuery] = useState('')
+
   const isDirty = activePath !== null && content !== savedContent
+  const flatFiles = useMemo(() => flattenFiles(tree), [tree])
+
+  const filteredQuickFiles = useMemo(() => {
+    const q = quickQuery.trim().toLowerCase()
+    if (!q) return flatFiles.slice(0, 12)
+    return flatFiles
+      .filter((f) => f.path.toLowerCase().includes(q))
+      .slice(0, 12)
+  }, [flatFiles, quickQuery])
 
   const loadTree = useCallback(async () => {
     setLoadingTree(true)
     try {
       const nodes = await onFetchTree()
       setTree(nodes)
-      // Auto-expand top-level folders for quick orientation
       setExpandedDirs((prev) => {
         if (Object.keys(prev).length > 0) return prev
         const next: Record<string, boolean> = {}
@@ -107,18 +147,25 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
     void loadTree()
   }, [botId, loadTree])
 
-  const openFile = async (path: string) => {
-    setFileError(null)
-    setJustSaved(false)
-    try {
-      const res = await onReadFile(path)
-      setActivePath(res.path)
-      setContent(res.content)
-      setSavedContent(res.content)
-    } catch (err) {
-      setFileError(err instanceof Error ? err.message : 'Unable to open file')
-    }
-  }
+  const openFile = useCallback(
+    async (path: string) => {
+      setFileError(null)
+      setJustSaved(false)
+      setQuickOpen(false)
+      setQuickQuery('')
+      try {
+        const res = await onReadFile(path)
+        setActivePath(res.path)
+        setContent(res.content)
+        setSavedContent(res.content)
+      } catch (err) {
+        setFileError(
+          err instanceof Error ? err.message : 'Unable to open file'
+        )
+      }
+    },
+    [onReadFile]
+  )
 
   const handleSave = useCallback(async () => {
     if (!activePath || !isDirty || saving) return
@@ -128,15 +175,52 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
       await onWriteFile(activePath, content)
       setSavedContent(content)
       setJustSaved(true)
+      void loadTree()
       window.setTimeout(() => setJustSaved(false), 1500)
     } catch (err) {
       setFileError(err instanceof Error ? err.message : 'Failed to save file')
     } finally {
       setSaving(false)
     }
-  }, [activePath, content, isDirty, onWriteFile, saving])
+  }, [activePath, content, isDirty, loadTree, onWriteFile, saving])
 
-  // ⌘S / Ctrl+S saves active file immediately
+  const handleCreateFile = async (e: React.FormEvent) => {
+    e.preventDefault()
+    const path = newFilePath.trim().replace(/^\/+/, '')
+    if (!path) return
+    setFileError(null)
+    try {
+      await onWriteFile(path, '')
+      setCreatingFile(false)
+      setNewFilePath('')
+      await loadTree()
+      await openFile(path)
+    } catch (err) {
+      setFileError(
+        err instanceof Error ? err.message : 'Failed to create file'
+      )
+    }
+  }
+
+  const handleDeleteFile = async (e: React.MouseEvent, path: string) => {
+    e.stopPropagation()
+    setFileError(null)
+    try {
+      await onDeleteFile(path)
+      if (activePath === path) {
+        setActivePath(null)
+        setContent('')
+        setSavedContent('')
+      }
+      await loadTree()
+    } catch (err) {
+      setFileError(
+        err instanceof Error ? err.message : 'Failed to delete file'
+      )
+    }
+  }
+
+  // ⌘S saves active file; ⌘P toggles Quick Open file fuzzy search
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
@@ -144,11 +228,16 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
           e.preventDefault()
           void handleSave()
         }
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'p') {
+        e.preventDefault()
+        setQuickOpen((v) => !v)
+      } else if (e.key === 'Escape' && quickOpen) {
+        setQuickOpen(false)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [activePath, handleSave])
+  }, [activePath, handleSave, quickOpen])
 
   const extensions = useMemo(
     () => (activePath ? getLanguageExtension(activePath) : []),
@@ -159,6 +248,9 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
     nodes.map((node) => {
       const isExpanded = Boolean(expandedDirs[node.path])
       const isSelected = activePath === node.path
+      const badgeColor = node.git_status
+        ? GIT_BADGE_CLASS[node.git_status] ?? 'text-zinc-400'
+        : ''
 
       if (node.is_dir) {
         return (
@@ -172,19 +264,24 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
                 }))
               }
               style={{ paddingLeft: `${depth * 12 + 8}px` }}
-              className="flex w-full items-center gap-1.5 py-1 pr-2 text-left text-xs text-zinc-300 hover:bg-white/5"
+              className="flex w-full items-center justify-between gap-1.5 py-1 pr-2 text-left text-xs text-zinc-300 hover:bg-white/5"
             >
-              {isExpanded ? (
-                <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-              ) : (
-                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+              <span className="flex min-w-0 items-center gap-1.5">
+                {isExpanded ? (
+                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                ) : (
+                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                )}
+                {isExpanded ? (
+                  <FolderOpen className="h-3.5 w-3.5 shrink-0 text-indigo-400/80" />
+                ) : (
+                  <Folder className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
+                )}
+                <span className="truncate">{node.name}</span>
+              </span>
+              {node.git_status && (
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-400/80" />
               )}
-              {isExpanded ? (
-                <FolderOpen className="h-3.5 w-3.5 shrink-0 text-indigo-400/80" />
-              ) : (
-                <Folder className="h-3.5 w-3.5 shrink-0 text-zinc-500" />
-              )}
-              <span className="truncate">{node.name}</span>
             </button>
             {isExpanded &&
               node.children &&
@@ -194,12 +291,11 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
       }
 
       return (
-        <button
+        <div
           key={node.path}
-          type="button"
           onClick={() => void openFile(node.path)}
           style={{ paddingLeft: `${depth * 12 + 24}px` }}
-          className={`flex w-full items-center justify-between gap-1.5 py-1 pr-2 text-left text-xs transition-colors ${
+          className={`group flex w-full cursor-pointer items-center justify-between gap-1.5 py-1 pr-2 text-left text-xs transition-colors ${
             isSelected
               ? 'bg-indigo-500/15 text-indigo-200'
               : 'text-zinc-400 hover:bg-white/5 hover:text-zinc-200'
@@ -207,34 +303,93 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
         >
           <span className="flex min-w-0 items-center gap-1.5">
             <FileCode2 className="h-3.5 w-3.5 shrink-0 opacity-70" />
-            <span className="truncate">{node.name}</span>
+            <span className={`truncate ${badgeColor}`}>{node.name}</span>
           </span>
-          {isSelected && isDirty && (
-            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-indigo-400" />
-          )}
-        </button>
+
+          <span className="flex shrink-0 items-center gap-1">
+            {isSelected && isDirty && (
+              <span className="h-1.5 w-1.5 rounded-full bg-indigo-400" />
+            )}
+            {node.git_status && (
+              <span className={`font-mono text-[10px] font-semibold ${badgeColor}`}>
+                {node.git_status}
+              </span>
+            )}
+            <button
+              type="button"
+              onClick={(e) => void handleDeleteFile(e, node.path)}
+              className="hidden rounded p-0.5 text-zinc-500 hover:text-rose-400 group-hover:inline-flex"
+              title={`Delete ${node.path}`}
+            >
+              <Trash2 className="h-3 w-3" />
+            </button>
+          </span>
+        </div>
       )
     })
 
   return (
-    <div className="flex h-full w-full min-w-0 bg-zinc-950">
+    <div className="relative flex h-full w-full min-w-0 bg-zinc-950">
       {/* Left compact file tree */}
       <div className="flex w-56 shrink-0 flex-col border-r border-white/10 bg-zinc-950/80">
         <div className="flex h-10 items-center justify-between border-b border-white/5 px-3">
           <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
             Files
           </span>
-          <button
-            type="button"
-            onClick={() => void loadTree()}
-            className="rounded-md p-1 text-zinc-500 hover:bg-white/5 hover:text-zinc-200"
-            title="Refresh file tree"
-          >
-            <RefreshCw
-              className={`h-3 w-3 ${loadingTree ? 'animate-spin' : ''}`}
-            />
-          </button>
+          <div className="flex items-center gap-0.5">
+            <button
+              type="button"
+              onClick={() => setQuickOpen(true)}
+              className="rounded-md p-1 text-zinc-500 hover:bg-white/5 hover:text-zinc-200"
+              title="Quick Open file (⌘P)"
+            >
+              <Search className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setCreatingFile((v) => !v)}
+              className="rounded-md p-1 text-zinc-500 hover:bg-white/5 hover:text-zinc-200"
+              title="New file"
+            >
+              <FilePlus2 className="h-3 w-3" />
+            </button>
+            <button
+              type="button"
+              onClick={() => void loadTree()}
+              className="rounded-md p-1 text-zinc-500 hover:bg-white/5 hover:text-zinc-200"
+              title="Refresh file tree"
+            >
+              <RefreshCw
+                className={`h-3 w-3 ${loadingTree ? 'animate-spin' : ''}`}
+              />
+            </button>
+          </div>
         </div>
+
+        {creatingFile && (
+          <form
+            onSubmit={(e) => void handleCreateFile(e)}
+            className="flex items-center gap-1 border-b border-white/10 bg-zinc-900/90 px-2 py-1.5"
+          >
+            <input
+              autoFocus
+              value={newFilePath}
+              onChange={(e) => setNewFilePath(e.target.value)}
+              placeholder="src/newFile.ts"
+              className="min-w-0 flex-1 bg-transparent font-mono text-[11px] text-zinc-100 placeholder:text-zinc-600 focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={() => {
+                setCreatingFile(false)
+                setNewFilePath('')
+              }}
+              className="text-zinc-500 hover:text-zinc-200"
+            >
+              <X className="h-3 w-3" />
+            </button>
+          </form>
+        )}
 
         <div className="flex-1 overflow-y-auto py-1.5">
           {tree.length === 0 && !loadingTree ? (
@@ -251,7 +406,7 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
       <div className="flex min-w-0 flex-1 flex-col bg-[#282c34]">
         <div className="flex h-10 shrink-0 items-center justify-between border-b border-white/10 bg-zinc-950 px-3">
           <span className="truncate font-mono text-xs text-zinc-300">
-            {activePath || 'Select a file to inspect or edit'}
+            {activePath || 'Select a file or press ⌘P to search'}
           </span>
 
           {activePath && (
@@ -308,13 +463,74 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
             <div className="flex h-full flex-col items-center justify-center gap-2 bg-zinc-950 text-zinc-600">
               <FileCode2 className="h-8 w-8 opacity-30" />
               <p className="text-xs">
-                Pick any file from this Bot&apos;s isolated workspace to edit
-                inline
+                Pick any file or press ⌘P to quick-open inside this Bot&apos;s
+                workspace
               </p>
             </div>
           )}
         </div>
       </div>
+
+      {/* ⌘P Quick Open fuzzy search palette */}
+      {quickOpen && (
+        <div
+          onClick={() => setQuickOpen(false)}
+          className="absolute inset-0 z-30 flex items-start justify-center bg-black/50 pt-14 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md overflow-hidden rounded-xl border border-white/15 bg-zinc-900/95 shadow-2xl"
+          >
+            <div className="flex items-center gap-2 border-b border-white/10 px-3 py-2.5">
+              <Search className="h-4 w-4 text-zinc-500" />
+              <input
+                autoFocus
+                value={quickQuery}
+                onChange={(e) => setQuickQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && filteredQuickFiles.length > 0) {
+                    e.preventDefault()
+                    void openFile(filteredQuickFiles[0].path)
+                  }
+                }}
+                placeholder="Jump to file in Bot workspace…"
+                className="flex-1 bg-transparent text-xs text-zinc-100 placeholder:text-zinc-500 focus:outline-none"
+              />
+              <span className="rounded bg-white/5 px-1.5 py-0.5 text-[10px] text-zinc-500">
+                ESC
+              </span>
+            </div>
+
+            <div className="max-h-64 overflow-y-auto py-1">
+              {filteredQuickFiles.length === 0 ? (
+                <p className="px-3 py-3 text-center text-xs text-zinc-500">
+                  No matching files
+                </p>
+              ) : (
+                filteredQuickFiles.map((f) => (
+                  <button
+                    key={f.path}
+                    type="button"
+                    onClick={() => void openFile(f.path)}
+                    className="flex w-full items-center justify-between px-3 py-1.5 text-left text-xs text-zinc-300 hover:bg-indigo-500/20 hover:text-white"
+                  >
+                    <span className="truncate font-mono">{f.path}</span>
+                    {f.git_status && (
+                      <span
+                        className={`ml-2 font-mono text-[10px] font-semibold ${
+                          GIT_BADGE_CLASS[f.git_status] ?? ''
+                        }`}
+                      >
+                        {f.git_status}
+                      </span>
+                    )}
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

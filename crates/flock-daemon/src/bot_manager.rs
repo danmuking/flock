@@ -375,6 +375,7 @@ impl BotManager {
             AgentRuntime::Simulated => None,
             AgentRuntime::Antigravity
             | AgentRuntime::CodeBuddy
+            | AgentRuntime::CursorCli
             | AgentRuntime::ClaudeCode
             | AgentRuntime::Codex
             | AgentRuntime::GeminiCli
@@ -1756,6 +1757,7 @@ fn resolve_runtime_command(runtime: &AgentRuntime, custom: Option<&str>) -> Stri
     match runtime {
         AgentRuntime::Antigravity => "agy".to_string(),
         AgentRuntime::CodeBuddy => "codebuddy".to_string(),
+        AgentRuntime::CursorCli => resolve_cursor_cli_binary(),
         AgentRuntime::ClaudeCode => "claude".to_string(),
         AgentRuntime::Codex => "codex".to_string(),
         AgentRuntime::GeminiCli => "gemini".to_string(),
@@ -1764,6 +1766,17 @@ fn resolve_runtime_command(runtime: &AgentRuntime, custom: Option<&str>) -> Stri
         AgentRuntime::Shell => std::env::var("SHELL").unwrap_or_else(|_| "bash".into()),
         AgentRuntime::Simulated => String::new(),
     }
+}
+
+fn resolve_cursor_cli_binary() -> String {
+    if let Some(paths) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&paths) {
+            if dir.join("cursor-agent").is_file() {
+                return "cursor-agent".to_string();
+            }
+        }
+    }
+    "agent".to_string()
 }
 
 fn truncate(s: &str, max_chars: usize) -> String {

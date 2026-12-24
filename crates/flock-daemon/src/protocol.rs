@@ -54,6 +54,7 @@ pub enum AgentRuntime {
     Antigravity,
     #[serde(rename = "codebuddy")]
     CodeBuddy,
+    CursorCli,
     ClaudeCode,
     Codex,
     GeminiCli,
@@ -75,6 +76,7 @@ impl AgentRuntime {
         match self {
             Self::Antigravity => "antigravity",
             Self::CodeBuddy => "codebuddy",
+            Self::CursorCli => "cursor_cli",
             Self::ClaudeCode => "claude_code",
             Self::Codex => "codex",
             Self::GeminiCli => "gemini_cli",
@@ -89,6 +91,7 @@ impl AgentRuntime {
         match s {
             "antigravity" => Self::Antigravity,
             "codebuddy" => Self::CodeBuddy,
+            "cursor_cli" => Self::CursorCli,
             "claude_code" => Self::ClaudeCode,
             "codex" => Self::Codex,
             "gemini_cli" => Self::GeminiCli,

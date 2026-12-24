@@ -26,6 +26,7 @@ pub fn parse_cli_output(runtime: &AgentRuntime, clean_chunk: &str) -> Option<Par
         runtime,
         AgentRuntime::Antigravity
             | AgentRuntime::CodeBuddy
+            | AgentRuntime::CursorCli
             | AgentRuntime::ClaudeCode
             | AgentRuntime::Codex
             | AgentRuntime::GeminiCli

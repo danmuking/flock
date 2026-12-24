@@ -124,6 +124,7 @@ export const RoutinesDrawer: React.FC<RoutinesDrawerProps> = ({
             >
               <option value="antigravity">Antigravity</option>
               <option value="codebuddy">CodeBuddy</option>
+              <option value="cursor_cli">Cursor CLI</option>
               <option value="claude_code">Claude Code</option>
               <option value="codex">Codex</option>
               <option value="gemini_cli">Gemini CLI</option>

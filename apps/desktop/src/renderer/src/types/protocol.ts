@@ -11,6 +11,7 @@ export type BotStatus =
 export type AgentRuntime =
   | 'antigravity'
   | 'codebuddy'
+  | 'cursor_cli'
   | 'claude_code'
   | 'codex'
   | 'gemini_cli'

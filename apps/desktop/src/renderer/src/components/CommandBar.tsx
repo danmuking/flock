@@ -24,6 +24,8 @@ interface CommandBarProps {
 }
 
 const RUNTIMES: { id: AgentRuntime; label: string }[] = [
+  { id: 'antigravity', label: 'Antigravity' },
+  { id: 'codebuddy', label: 'CodeBuddy' },
   { id: 'claude_code', label: 'Claude Code' },
   { id: 'codex', label: 'Codex' },
   { id: 'gemini_cli', label: 'Gemini CLI' },

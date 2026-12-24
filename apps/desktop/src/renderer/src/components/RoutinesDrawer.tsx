@@ -122,6 +122,8 @@ export const RoutinesDrawer: React.FC<RoutinesDrawerProps> = ({
               onChange={(e) => setRuntime(e.target.value as AgentRuntime)}
               className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:outline-none dark:border-white/10 dark:bg-slate-900 dark:text-slate-300"
             >
+              <option value="antigravity">Antigravity</option>
+              <option value="codebuddy">CodeBuddy</option>
               <option value="claude_code">Claude Code</option>
               <option value="codex">Codex</option>
               <option value="gemini_cli">Gemini CLI</option>

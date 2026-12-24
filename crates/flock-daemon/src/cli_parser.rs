@@ -24,7 +24,9 @@ pub fn parse_cli_output(runtime: &AgentRuntime, clean_chunk: &str) -> Option<Par
 
     let is_agent_cli = matches!(
         runtime,
-        AgentRuntime::ClaudeCode
+        AgentRuntime::Antigravity
+            | AgentRuntime::CodeBuddy
+            | AgentRuntime::ClaudeCode
             | AgentRuntime::Codex
             | AgentRuntime::GeminiCli
             | AgentRuntime::OpenCode

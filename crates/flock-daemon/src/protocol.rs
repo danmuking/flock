@@ -51,6 +51,9 @@ impl BotStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentRuntime {
+    Antigravity,
+    #[serde(rename = "codebuddy")]
+    CodeBuddy,
     ClaudeCode,
     Codex,
     GeminiCli,
@@ -70,6 +73,8 @@ impl Default for AgentRuntime {
 impl AgentRuntime {
     pub fn as_str(&self) -> &'static str {
         match self {
+            Self::Antigravity => "antigravity",
+            Self::CodeBuddy => "codebuddy",
             Self::ClaudeCode => "claude_code",
             Self::Codex => "codex",
             Self::GeminiCli => "gemini_cli",
@@ -82,6 +87,8 @@ impl AgentRuntime {
 
     pub fn from_str(s: &str) -> Self {
         match s {
+            "antigravity" => Self::Antigravity,
+            "codebuddy" => Self::CodeBuddy,
             "claude_code" => Self::ClaudeCode,
             "codex" => Self::Codex,
             "gemini_cli" => Self::GeminiCli,

@@ -9,6 +9,8 @@ export type BotStatus =
   | 'error'
 
 export type AgentRuntime =
+  | 'antigravity'
+  | 'codebuddy'
   | 'claude_code'
   | 'codex'
   | 'gemini_cli'

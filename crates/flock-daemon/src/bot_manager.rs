@@ -373,7 +373,9 @@ impl BotManager {
 
         let pty_writer = match runtime {
             AgentRuntime::Simulated => None,
-            AgentRuntime::ClaudeCode
+            AgentRuntime::Antigravity
+            | AgentRuntime::CodeBuddy
+            | AgentRuntime::ClaudeCode
             | AgentRuntime::Codex
             | AgentRuntime::GeminiCli
             | AgentRuntime::OpenCode
@@ -1763,6 +1765,8 @@ fn resolve_runtime_command(runtime: &AgentRuntime, custom: Option<&str>) -> Stri
         return c.to_string();
     }
     match runtime {
+        AgentRuntime::Antigravity => "agy".to_string(),
+        AgentRuntime::CodeBuddy => "codebuddy".to_string(),
         AgentRuntime::ClaudeCode => "claude".to_string(),
         AgentRuntime::Codex => "codex".to_string(),
         AgentRuntime::GeminiCli => "gemini".to_string(),

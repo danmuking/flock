@@ -53,6 +53,8 @@ interface SettingsPageProps {
 type SettingsTab = 'general' | 'agents' | 'orchestration' | 'shortcuts'
 
 const RUNTIMES: { id: AgentRuntime; label: string; desc: string }[] = [
+  { id: 'antigravity', label: 'Antigravity', desc: 'Google Antigravity CLI (agy)' },
+  { id: 'codebuddy', label: 'CodeBuddy', desc: 'Tencent Cloud CLI (codebuddy)' },
   { id: 'claude_code', label: 'Claude Code', desc: 'Anthropic CLI (claude)' },
   { id: 'codex', label: 'Codex', desc: 'OpenAI CLI (codex)' },
   { id: 'gemini_cli', label: 'Gemini CLI', desc: 'Google CLI (gemini)' },

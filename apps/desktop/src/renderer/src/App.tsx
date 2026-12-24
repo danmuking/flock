@@ -232,25 +232,7 @@ export const App: React.FC = () => {
 
       {/* CENTER STAGE (+ Collapsible Right Preview/Code Pane) */}
       <main className="relative flex min-w-0 flex-1 overflow-hidden">
-        {settingsOpen ? (
-          <SettingsPage
-            theme={theme}
-            connected={connected}
-            serverUrl={serverUrl}
-            customServerUrl={customServerUrl}
-            authToken={authToken}
-            settings={settings}
-            onChangeTheme={setTheme}
-            onUpdateSettings={updateSettings}
-            onResetSettings={resetSettings}
-            onSaveConnection={setConnectionConfig}
-            onFetchDaemonSettings={fetchDaemonSettings}
-            onUpdateDaemonSettings={updateDaemonSettings}
-            onOpenExtensions={() => setExtensionsOpen(true)}
-            onOpenRoutines={() => setRoutinesOpen(true)}
-            onClose={() => setSettingsOpen(false)}
-          />
-        ) : selectedBot ? (
+        {selectedBot ? (
           <BotStage
             bot={selectedBot}
             bots={bots}
@@ -300,6 +282,31 @@ export const App: React.FC = () => {
           />
         )}
       </main>
+
+      <SettingsPage
+        open={settingsOpen}
+        theme={theme}
+        connected={connected}
+        serverUrl={serverUrl}
+        customServerUrl={customServerUrl}
+        authToken={authToken}
+        settings={settings}
+        onChangeTheme={setTheme}
+        onUpdateSettings={updateSettings}
+        onResetSettings={resetSettings}
+        onSaveConnection={setConnectionConfig}
+        onFetchDaemonSettings={fetchDaemonSettings}
+        onUpdateDaemonSettings={updateDaemonSettings}
+        onOpenExtensions={() => {
+          setSettingsOpen(false)
+          setExtensionsOpen(true)
+        }}
+        onOpenRoutines={() => {
+          setSettingsOpen(false)
+          setRoutinesOpen(true)
+        }}
+        onClose={() => setSettingsOpen(false)}
+      />
 
       <ExtensionsDrawer
         open={extensionsOpen}

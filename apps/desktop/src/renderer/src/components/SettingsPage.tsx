@@ -31,6 +31,7 @@ interface DaemonSettingsInfo {
 }
 
 interface SettingsPageProps {
+  open: boolean
   theme: 'light' | 'dark'
   connected: boolean
   serverUrl: string
@@ -74,6 +75,7 @@ const SHORTCUTS: { keys: string; action: string }[] = [
 ]
 
 export const SettingsPage: React.FC<SettingsPageProps> = ({
+  open,
   theme,
   connected,
   serverUrl,
@@ -154,44 +156,53 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     }
   ]
 
+  if (!open) return null
+
   return (
-    <div className="flex h-full w-full flex-col bg-white dark:bg-[#0B0F17]">
-      {/* Top Header */}
-      <header className="flex h-12 shrink-0 items-center justify-between border-b border-slate-200/80 px-5 dark:border-white/8">
-        <div className="flex items-center gap-2">
-          <Settings className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-          <h1 className="text-sm font-semibold tracking-tight text-slate-900 dark:text-slate-100">
-            Settings
-          </h1>
-          <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500 dark:bg-white/8 dark:text-slate-400">
-            Flock ADE
-          </span>
-        </div>
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 p-4 backdrop-blur-[2px] dark:bg-black/65"
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex h-[600px] max-h-[84vh] w-full max-w-[820px] flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xl dark:border-white/12 dark:bg-[#0E1117]"
+      >
+        {/* Top Header */}
+        <header className="flex h-12 shrink-0 items-center justify-between border-b border-slate-200/80 px-5 dark:border-white/8">
+          <div className="flex items-center gap-2">
+            <Settings className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+            <h1 className="text-sm font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+              Settings
+            </h1>
+            <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500 dark:bg-white/8 dark:text-slate-400">
+              Flock ADE
+            </span>
+          </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={onResetSettings}
-            className="flex items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 transition-colors hover:border-blue-300 hover:text-blue-700 dark:border-white/10 dark:bg-white/5 dark:text-slate-400 dark:hover:text-blue-300"
-            title="Reset preferences to defaults"
-          >
-            <RotateCcw className="h-3 w-3" />
-            Reset Defaults
-          </button>
-          <button
-            type="button"
-            onClick={onClose}
-            className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200/90 text-slate-500 transition-colors hover:border-blue-300 hover:text-blue-700 dark:border-white/10 dark:text-slate-400 dark:hover:text-blue-300"
-            title="Close Settings (Esc)"
-          >
-            <X className="h-3.5 w-3.5" />
-          </button>
-        </div>
-      </header>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={onResetSettings}
+              className="flex items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 transition-colors hover:border-blue-300 hover:text-blue-700 dark:border-white/10 dark:bg-white/5 dark:text-slate-400 dark:hover:text-blue-300"
+              title="Reset preferences to defaults"
+            >
+              <RotateCcw className="h-3 w-3" />
+              Reset Defaults
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200/90 text-slate-500 transition-colors hover:border-blue-300 hover:text-blue-700 dark:border-white/10 dark:text-slate-400 dark:hover:text-blue-300"
+              title="Close Settings (Esc)"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </header>
 
-      {/* Body: Left Category Nav + Right Settings Content */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        <nav className="flex w-52 shrink-0 flex-col gap-1 border-r border-slate-200/80 bg-[#F6F8FB]/70 p-3 dark:border-white/8 dark:bg-[#0E1117]/60">
+        {/* Body: Left Category Nav + Right Settings Content */}
+        <div className="flex min-h-0 flex-1 overflow-hidden">
+          <nav className="flex w-48 shrink-0 flex-col gap-1 border-r border-slate-200/80 bg-[#F6F8FB]/80 p-3 dark:border-white/8 dark:bg-[#0B0F17]/60">
           {navItems.map((item) => {
             const active = tab === item.id
             return (
@@ -735,6 +746,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             )}
           </div>
         </div>
+      </div>
       </div>
     </div>
   )

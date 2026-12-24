@@ -101,13 +101,13 @@ interface BotStageProps {
 }
 
 const STATUS_BADGE: Record<BotStatus, { label: string; dot: string }> = {
-  queued: { label: 'Queued', dot: 'bg-violet-500 animate-pulse' },
-  idle: { label: 'Idle', dot: 'bg-zinc-400' },
+  queued: { label: 'Queued', dot: 'bg-zinc-400 animate-pulse' },
+  idle: { label: 'Idle', dot: 'bg-zinc-300 dark:bg-zinc-600' },
   thinking: { label: 'Thinking', dot: 'bg-emerald-500 animate-pulse' },
   coding: { label: 'Coding', dot: 'bg-emerald-500 animate-pulse' },
-  inspecting_ui: { label: 'Inspecting UI', dot: 'bg-indigo-500 animate-pulse' },
+  inspecting_ui: { label: 'Inspecting UI', dot: 'bg-emerald-500 animate-pulse' },
   needs_input: { label: 'Needs Input', dot: 'bg-amber-500 animate-ping' },
-  done: { label: 'Ready', dot: 'bg-sky-500' },
+  done: { label: 'Ready', dot: 'bg-zinc-900 dark:bg-zinc-200' },
   error: { label: 'Error', dot: 'bg-rose-500' }
 }
 
@@ -478,10 +478,10 @@ export const BotStage: React.FC<BotStageProps> = ({
           <button
             type="button"
             onClick={() => void handleOpenEditor()}
-            className="flex h-7 items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:border-white/10 dark:bg-transparent dark:text-zinc-300 dark:hover:bg-white/5"
+            className="flex h-7 items-center gap-1 rounded-lg border border-zinc-200/90 bg-white px-2 text-xs font-medium text-zinc-700 transition-colors hover:border-zinc-300 hover:text-zinc-950 dark:border-white/10 dark:bg-transparent dark:text-zinc-300 dark:hover:bg-white/5"
             title="Open Bot worktree in Cursor / VS Code / Zed"
           >
-            <ExternalLink className="h-3.5 w-3.5" />
+            <ExternalLink className="h-3.5 w-3.5 text-zinc-500" />
             IDE
           </button>
 
@@ -489,17 +489,17 @@ export const BotStage: React.FC<BotStageProps> = ({
             type="button"
             disabled={verifyBusy}
             onClick={() => void handleVerify()}
-            className="flex h-7 items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2 text-xs font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-300"
+            className="flex h-7 items-center gap-1 rounded-lg border border-zinc-200/90 bg-white px-2 text-xs font-medium text-zinc-700 transition-colors hover:border-zinc-300 hover:text-zinc-950 disabled:opacity-50 dark:border-white/10 dark:bg-transparent dark:text-zinc-300 dark:hover:bg-white/5"
             title="Run .flock.json verify hooks (auto-heals Bot on failure)"
           >
-            <ShieldCheck className="h-3.5 w-3.5" />
+            <ShieldCheck className="h-3.5 w-3.5 text-zinc-500" />
             {verifyBusy ? '…' : 'Verify'}
           </button>
 
           <button
             type="button"
             onClick={() => void openReviewDrawer()}
-            className="flex h-7 items-center gap-1 rounded-lg border border-indigo-200 bg-indigo-50 px-2.5 text-xs font-medium text-indigo-700 hover:bg-indigo-100 dark:border-indigo-500/40 dark:bg-indigo-500/15 dark:text-indigo-200"
+            className="flex h-7 items-center gap-1 rounded-lg border border-zinc-900 bg-zinc-900 px-2.5 text-xs font-medium text-white transition-colors hover:bg-zinc-800 dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white"
           >
             <GitMerge className="h-3.5 w-3.5" />
             Review
@@ -508,7 +508,7 @@ export const BotStage: React.FC<BotStageProps> = ({
           <button
             type="button"
             onClick={onStop}
-            className="flex h-7 w-7 items-center justify-center rounded-lg border border-zinc-200 bg-white text-zinc-500 hover:border-rose-300 hover:text-rose-600 dark:border-white/10 dark:bg-transparent dark:text-zinc-400 dark:hover:text-rose-300"
+            className="flex h-7 w-7 items-center justify-center rounded-lg border border-zinc-200/90 bg-white text-zinc-500 transition-colors hover:border-zinc-300 hover:text-zinc-950 dark:border-white/10 dark:bg-transparent dark:text-zinc-400 dark:hover:text-zinc-100"
             title="Pause Bot (Ctrl+C)"
           >
             <Square className="h-3 w-3" />
@@ -516,8 +516,8 @@ export const BotStage: React.FC<BotStageProps> = ({
 
           <span className="mx-0.5 h-4 w-px bg-zinc-200 dark:bg-white/10" />
 
-          {/* Right Inspector Panel Switcher: Preview | Code | Hide */}
-          <div className="flex shrink-0 items-center rounded-lg border border-zinc-200 bg-zinc-100/80 p-0.5 text-[11px] dark:border-white/10 dark:bg-zinc-900">
+          {/* Right Inspector Panel Switcher: Preview | Code */}
+          <div className="flex shrink-0 items-center rounded-lg border border-zinc-200/90 bg-zinc-100/80 p-0.5 text-[11px] dark:border-white/10 dark:bg-zinc-900">
             <button
               type="button"
               onClick={() =>
@@ -525,7 +525,7 @@ export const BotStage: React.FC<BotStageProps> = ({
               }
               className={`flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors ${
                 rightPane === 'preview'
-                  ? 'bg-white font-medium text-indigo-700 shadow-2xs dark:bg-white/10 dark:text-indigo-300'
+                  ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-white/12 dark:text-white'
                   : 'text-zinc-500 hover:text-zinc-800 dark:text-zinc-400'
               }`}
               title="Toggle live Chromium preview & Skydive annotations"
@@ -540,7 +540,7 @@ export const BotStage: React.FC<BotStageProps> = ({
               }
               className={`flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors ${
                 rightPane === 'code'
-                  ? 'bg-white font-medium text-indigo-700 shadow-2xs dark:bg-white/10 dark:text-indigo-300'
+                  ? 'bg-white font-medium text-zinc-950 shadow-2xs dark:bg-white/12 dark:text-white'
                   : 'text-zinc-500 hover:text-zinc-800 dark:text-zinc-400'
               }`}
               title="Toggle workspace file tree & code editor"
@@ -573,13 +573,13 @@ export const BotStage: React.FC<BotStageProps> = ({
               <div className="flex-1 overflow-y-auto px-6 py-6">
                 <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
                   {/* Goal Context Header Card */}
-                  <div className="rounded-2xl border border-zinc-200/80 bg-zinc-50/70 px-4 py-3 dark:border-white/10 dark:bg-zinc-900/50">
+                  <div className="rounded-2xl border border-zinc-200/80 bg-[#F8F8F9] px-4 py-3 dark:border-white/10 dark:bg-zinc-900/50">
                     <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-500 dark:text-zinc-400">
                       <span className="flex items-center gap-1.5 font-medium text-zinc-700 dark:text-zinc-300">
-                        <Sparkles className="h-3.5 w-3.5 text-indigo-500" />
+                        <Sparkles className="h-3.5 w-3.5 text-zinc-500" />
                         Objective
                       </span>
-                      <span className="font-mono text-[10px] uppercase tracking-wider">
+                      <span className="font-mono text-[10px] uppercase tracking-wider text-zinc-400">
                         {bot.runtime.replace('_', ' ')}
                       </span>
                     </div>
@@ -593,11 +593,11 @@ export const BotStage: React.FC<BotStageProps> = ({
                     if (step.kind === 'user') {
                       return (
                         <div key={step.id} className="flex justify-end">
-                          <div className="flex max-w-[82%] items-start gap-2.5 rounded-2xl rounded-tr-sm bg-indigo-600 px-4 py-2.5 text-sm text-white shadow-xs">
+                          <div className="flex max-w-[82%] items-start gap-2.5 rounded-2xl rounded-tr-sm bg-zinc-900 px-4 py-2.5 text-sm text-white shadow-2xs dark:bg-zinc-100 dark:text-zinc-950">
                             <p className="whitespace-pre-wrap leading-relaxed">
                               {step.text}
                             </p>
-                            <User className="mt-0.5 h-4 w-4 shrink-0 opacity-75" />
+                            <User className="mt-0.5 h-4 w-4 shrink-0 opacity-60" />
                           </div>
                         </div>
                       )
@@ -612,15 +612,9 @@ export const BotStage: React.FC<BotStageProps> = ({
                       <div key={step.id} className="flex items-start gap-3">
                         <div
                           className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border ${
-                            isAnnotation
-                              ? 'border-indigo-200 bg-indigo-50 text-indigo-600 dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-300'
-                              : isHandoff
-                                ? 'border-violet-200 bg-violet-50 text-violet-600 dark:border-violet-500/30 dark:bg-violet-500/15 dark:text-violet-300'
-                                : isGuard
-                                  ? 'border-rose-200 bg-rose-50 text-rose-600 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300'
-                                  : isApproval
-                                    ? 'border-emerald-200 bg-emerald-50 text-emerald-600 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300'
-                                    : 'border-zinc-200 bg-zinc-50 text-zinc-600 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-300'
+                            isGuard
+                              ? 'border-rose-200 bg-rose-50 text-rose-600 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300'
+                              : 'border-zinc-200/90 bg-[#F8F8F9] text-zinc-600 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-300'
                           }`}
                         >
                           {isAnnotation ? (
@@ -632,13 +626,9 @@ export const BotStage: React.FC<BotStageProps> = ({
 
                         <div
                           className={`min-w-0 flex-1 rounded-2xl border px-4 py-2.5 text-sm leading-relaxed ${
-                            isAnnotation
-                              ? 'border-indigo-200/80 bg-indigo-50/60 text-indigo-950 dark:border-indigo-500/30 dark:bg-indigo-500/10 dark:text-indigo-100'
-                              : isHandoff
-                                ? 'border-violet-200/80 bg-violet-50/60 text-violet-950 dark:border-violet-500/30 dark:bg-violet-500/10 dark:text-violet-100'
-                                : isGuard
-                                  ? 'border-rose-200 bg-rose-50 text-rose-900 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-100'
-                                  : 'border-zinc-200/80 bg-white text-zinc-800 shadow-2xs dark:border-white/10 dark:bg-zinc-900/70 dark:text-zinc-200'
+                            isGuard
+                              ? 'border-rose-200 bg-rose-50/70 text-rose-900 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-100'
+                              : 'border-zinc-200/80 bg-white text-zinc-800 shadow-2xs dark:border-white/10 dark:bg-zinc-900/70 dark:text-zinc-200'
                           }`}
                         >
                           <div className="mb-1 flex items-center justify-between gap-2 text-[10px] font-medium uppercase tracking-wider text-zinc-400">
@@ -671,7 +661,7 @@ export const BotStage: React.FC<BotStageProps> = ({
 
                   {/* Prominent Inline Approval Card in Center Stream */}
                   {bot.pending_approval && (
-                    <div className="rounded-2xl border border-amber-300 bg-amber-50 p-4 shadow-xs dark:border-amber-500/40 dark:bg-amber-500/10">
+                    <div className="rounded-2xl border border-amber-300/80 bg-amber-50/60 p-4 dark:border-amber-500/30 dark:bg-amber-500/10">
                       <div className="text-xs font-semibold text-amber-900 dark:text-amber-200">
                         Approval Required
                       </div>
@@ -682,7 +672,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                         <button
                           type="button"
                           onClick={() => onRespondApproval(true)}
-                          className="flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-emerald-500"
+                          className="flex items-center gap-1.5 rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-zinc-800 dark:bg-zinc-100 dark:text-zinc-950"
                         >
                           <Check className="h-3.5 w-3.5" />
                           Allow Action
@@ -690,7 +680,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                         <button
                           type="button"
                           onClick={() => onRespondApproval(false)}
-                          className="flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:text-rose-600 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-200"
+                          className="flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:text-zinc-950 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-200"
                         >
                           <X className="h-3.5 w-3.5" />
                           Deny
@@ -711,7 +701,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                       e.preventDefault()
                       submitChat()
                     }}
-                    className="relative flex flex-col rounded-2xl border border-zinc-200 bg-zinc-50/60 shadow-xs transition-colors focus-within:border-indigo-400 focus-within:bg-white dark:border-white/15 dark:bg-zinc-900/80 dark:focus-within:border-indigo-500/60"
+                    className="relative flex flex-col rounded-2xl border border-zinc-200 bg-[#F8F8F9] shadow-2xs transition-colors focus-within:border-zinc-400 focus-within:bg-white dark:border-white/15 dark:bg-zinc-900/80 dark:focus-within:border-white/30"
                   >
                     <MentionPopover
                       open={mentionTrigger !== null}
@@ -778,10 +768,10 @@ export const BotStage: React.FC<BotStageProps> = ({
                         <button
                           type="button"
                           onClick={triggerAtSymbol}
-                          className="flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px] font-medium text-zinc-600 hover:border-indigo-300 hover:text-indigo-700 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300"
+                          className="flex items-center gap-1 rounded-lg border border-zinc-200/90 bg-white px-2 py-1 text-[11px] font-medium text-zinc-600 transition-colors hover:border-zinc-300 hover:text-zinc-950 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300"
                           title="Mention @file, @skill, @bot, @diff, or @errors"
                         >
-                          <AtSign className="h-3 w-3 text-indigo-500" />
+                          <AtSign className="h-3 w-3 text-zinc-500" />
                           Context
                         </button>
                         <button
@@ -790,15 +780,15 @@ export const BotStage: React.FC<BotStageProps> = ({
                             setRightPane('preview')
                             setInteractMode('annotate')
                           }}
-                          className="flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px] font-medium text-zinc-600 hover:border-indigo-300 hover:text-indigo-700 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300"
+                          className="flex items-center gap-1 rounded-lg border border-zinc-200/90 bg-white px-2 py-1 text-[11px] font-medium text-zinc-600 transition-colors hover:border-zinc-300 hover:text-zinc-950 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300"
                         >
-                          <Crosshair className="h-3 w-3 text-indigo-500" />
+                          <Crosshair className="h-3 w-3 text-zinc-500" />
                           Annotate UI
                         </button>
                         <button
                           type="button"
                           onClick={() => setRightPane('code')}
-                          className="flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px] font-medium text-zinc-600 hover:border-indigo-300 hover:text-indigo-700 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300"
+                          className="flex items-center gap-1 rounded-lg border border-zinc-200/90 bg-white px-2 py-1 text-[11px] font-medium text-zinc-600 transition-colors hover:border-zinc-300 hover:text-zinc-950 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300"
                         >
                           <Code2 className="h-3 w-3 text-zinc-500" />
                           Inspect Code
@@ -813,7 +803,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                             className={`flex h-8 w-8 items-center justify-center rounded-xl border transition-colors ${
                               voice.listening
                                 ? 'border-rose-300 bg-rose-50 text-rose-600 animate-pulse dark:border-rose-500/60 dark:bg-rose-500/20 dark:text-rose-300'
-                                : 'border-zinc-200 bg-white text-zinc-500 hover:text-zinc-800 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-400'
+                                : 'border-zinc-200/90 bg-white text-zinc-500 hover:text-zinc-900 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-400'
                             }`}
                             title={
                               voice.listening ? 'Stop voice input' : 'Talk to Bot'
@@ -829,7 +819,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                         <button
                           type="submit"
                           disabled={!chatInput.trim()}
-                          className="flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-600 text-white shadow-xs hover:bg-indigo-500 disabled:opacity-40"
+                          className="flex h-8 w-8 items-center justify-center rounded-xl bg-zinc-900 text-white shadow-2xs transition-colors hover:bg-zinc-800 disabled:opacity-35 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white"
                           title="Send"
                         >
                           <ArrowUp className="h-4 w-4" />
@@ -845,13 +835,13 @@ export const BotStage: React.FC<BotStageProps> = ({
 
         {/* RIGHT COLLAPSIBLE INSPECTOR: Skydive Live Preview or Sandboxed Code Editor */}
         {rightPane !== 'hidden' && (
-          <aside className="flex w-[44%] min-w-[380px] max-w-[660px] shrink-0 flex-col border-l border-zinc-200 bg-zinc-50 dark:border-white/10 dark:bg-zinc-950">
+          <aside className="flex w-[44%] min-w-[380px] max-w-[660px] shrink-0 flex-col border-l border-zinc-200/90 bg-[#F8F8F9] dark:border-white/10 dark:bg-zinc-950">
             {rightPane === 'preview' ? (
               <>
-                <div className="flex h-10 shrink-0 items-center gap-2 border-b border-zinc-200 bg-white px-3 dark:border-white/10 dark:bg-zinc-900/70">
+                <div className="flex h-10 shrink-0 items-center gap-2 border-b border-zinc-200/80 bg-white px-3 dark:border-white/10 dark:bg-zinc-900/70">
                   <form
                     onSubmit={handleUrlSubmit}
-                    className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-1 dark:border-white/10 dark:bg-zinc-950/80"
+                    className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-zinc-200/90 bg-zinc-50 px-2 py-1 dark:border-white/10 dark:bg-zinc-950/80"
                   >
                     <Globe className="h-3 w-3 shrink-0 text-zinc-400" />
                     <input
@@ -862,7 +852,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                     />
                   </form>
 
-                  <div className="flex shrink-0 items-center rounded-md border border-zinc-200 bg-zinc-100 p-0.5 text-[10px] dark:border-white/10 dark:bg-zinc-900">
+                  <div className="flex shrink-0 items-center rounded-md border border-zinc-200/90 bg-zinc-100 p-0.5 text-[10px] dark:border-white/10 dark:bg-zinc-900">
                     <button
                       type="button"
                       onClick={() => setInteractMode('interact')}
@@ -880,7 +870,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                       onClick={() => setInteractMode('annotate')}
                       className={`flex items-center gap-1 rounded px-1.5 py-0.5 ${
                         interactMode === 'annotate'
-                          ? 'bg-indigo-600 font-medium text-white'
+                          ? 'bg-zinc-900 font-medium text-white dark:bg-zinc-100 dark:text-zinc-950'
                           : 'text-zinc-500'
                       }`}
                     >
@@ -1167,14 +1157,14 @@ export const BotStage: React.FC<BotStageProps> = ({
               )}
             </div>
 
-            <div className="flex items-center justify-between gap-2 border-t border-zinc-200 p-4 dark:border-white/10">
+            <div className="flex items-center justify-between gap-2 border-t border-zinc-200/80 p-4 dark:border-white/10">
               <button
                 type="button"
                 onClick={() => {
                   setTracePlaying(false)
                   setReviewOpen(false)
                 }}
-                className="rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-white/10 dark:text-zinc-300 dark:hover:bg-white/5"
+                className="rounded-lg border border-zinc-200/90 px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-white/10 dark:text-zinc-300 dark:hover:bg-white/5"
               >
                 Close
               </button>
@@ -1183,16 +1173,16 @@ export const BotStage: React.FC<BotStageProps> = ({
                   type="button"
                   disabled={prBusy || !diffSummary?.has_changes}
                   onClick={() => void handleCreatePr()}
-                  className="flex items-center gap-1.5 rounded-lg border border-violet-200 bg-violet-50 px-3 py-1.5 text-xs font-medium text-violet-700 hover:bg-violet-100 disabled:opacity-40 dark:border-violet-500/40 dark:bg-violet-500/15 dark:text-violet-200"
+                  className="flex items-center gap-1.5 rounded-lg border border-zinc-200/90 bg-white px-3 py-1.5 text-xs font-medium text-zinc-800 hover:border-zinc-300 hover:bg-zinc-50 disabled:opacity-40 dark:border-white/15 dark:bg-zinc-900 dark:text-zinc-200 dark:hover:bg-white/10"
                 >
-                  <GitPullRequest className="h-3.5 w-3.5" />
+                  <GitPullRequest className="h-3.5 w-3.5 text-zinc-500" />
                   {prBusy ? 'Creating PR…' : 'Create PR'}
                 </button>
                 <button
                   type="button"
                   disabled={mergeBusy || !diffSummary?.has_changes}
                   onClick={() => void handleMerge()}
-                  className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-40"
+                  className="flex items-center gap-1.5 rounded-lg bg-zinc-900 px-4 py-1.5 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white"
                 >
                   <GitMerge className="h-3.5 w-3.5" />
                   {mergeBusy ? 'Merging…' : 'Merge to Main'}

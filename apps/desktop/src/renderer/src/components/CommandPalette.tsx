@@ -110,7 +110,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           group: `Current Bot (${focusedBot.name})`,
           label: 'Open Workspace in External IDE (Cursor / VS Code / Zed)',
           hint: 'IDE',
-          icon: <ExternalLink className="h-3.5 w-3.5 text-indigo-500" />,
+          icon: <ExternalLink className="h-3.5 w-3.5 opacity-70" />,
           run: () => onOpenInEditor(focusedBot.id)
         },
         {
@@ -118,7 +118,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           group: `Current Bot (${focusedBot.name})`,
           label: 'Run .flock.json Verify Hooks (auto-heal on fail)',
           hint: 'Verify',
-          icon: <ShieldCheck className="h-3.5 w-3.5 text-emerald-500" />,
+          icon: <ShieldCheck className="h-3.5 w-3.5 opacity-70" />,
           run: () => onVerifyBot(focusedBot.id)
         },
         {
@@ -126,7 +126,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           group: `Current Bot (${focusedBot.name})`,
           label: 'Push Branch & Create GitHub Pull Request',
           hint: 'gh pr',
-          icon: <GitPullRequest className="h-3.5 w-3.5 text-violet-500" />,
+          icon: <GitPullRequest className="h-3.5 w-3.5 opacity-70" />,
           run: () => onCreatePr(focusedBot.id)
         },
         {
@@ -134,7 +134,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           group: `Current Bot (${focusedBot.name})`,
           label: `Stop ${focusedBot.name}`,
           hint: 'Ctrl+C',
-          icon: <Square className="h-3.5 w-3.5 text-rose-500" />,
+          icon: <Square className="h-3.5 w-3.5 opacity-70" />,
           run: () => onStopBot(focusedBot.id)
         }
       )
@@ -150,7 +150,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         icon: bot.rate_limited ? (
           <AlertTriangle className="h-3.5 w-3.5 text-amber-500" />
         ) : (
-          <Bot className="h-3.5 w-3.5 text-indigo-500" />
+          <Bot className="h-3.5 w-3.5 opacity-70" />
         ),
         run: () => onSelectBot(bot.id)
       })
@@ -163,7 +163,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         group: 'Actions',
         label: 'Dispatch New Bot',
         hint: '⌘N',
-        icon: <Plus className="h-3.5 w-3.5 text-indigo-500" />,
+        icon: <Plus className="h-3.5 w-3.5 opacity-70" />,
         run: onFocusNewBot
       },
       {
@@ -171,7 +171,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         group: 'Actions',
         label: 'Configure MCP Servers & Skills',
         hint: 'MCP / @skill',
-        icon: <Blocks className="h-3.5 w-3.5 text-indigo-500" />,
+        icon: <Blocks className="h-3.5 w-3.5 opacity-70" />,
         run: onOpenExtensions
       },
       {
@@ -179,7 +179,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         group: 'Actions',
         label: 'Open Scheduled Routines',
         hint: 'Cron',
-        icon: <Clock className="h-3.5 w-3.5 text-sky-500" />,
+        icon: <Clock className="h-3.5 w-3.5 opacity-70" />,
         run: onOpenRoutines
       },
       {
@@ -190,9 +190,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         hint: 'Theme',
         icon:
           theme === 'light' ? (
-            <Moon className="h-3.5 w-3.5 text-zinc-500" />
+            <Moon className="h-3.5 w-3.5 opacity-70" />
           ) : (
-            <Sun className="h-3.5 w-3.5 text-amber-500" />
+            <Sun className="h-3.5 w-3.5 opacity-70" />
           ),
         run: onToggleTheme
       },
@@ -201,7 +201,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         group: 'Actions',
         label: 'Switch to Floating HUD Pill Mode',
         hint: 'HUD',
-        icon: <Minimize2 className="h-3.5 w-3.5 text-zinc-500" />,
+        icon: <Minimize2 className="h-3.5 w-3.5 opacity-70" />,
         run: onEnterHud
       }
     )
@@ -249,13 +249,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-start justify-center bg-zinc-900/25 px-4 pt-24 backdrop-blur-xs dark:bg-black/60"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-zinc-900/20 px-4 pt-24 backdrop-blur-xs dark:bg-black/60"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-2xl dark:border-white/15 dark:bg-zinc-950"
+        className="flex w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-zinc-200/90 bg-white shadow-2xl dark:border-white/15 dark:bg-zinc-950"
       >
-        <div className="flex items-center gap-2.5 border-b border-zinc-200 px-3.5 py-2.5 dark:border-white/10">
+        <div className="flex items-center gap-2.5 border-b border-zinc-200/80 px-3.5 py-2.5 dark:border-white/10">
           <Search className="h-4 w-4 text-zinc-400" />
           <input
             ref={inputRef}
@@ -313,7 +313,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     onClick={() => execute(item)}
                     className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition-colors ${
                       active
-                        ? 'bg-indigo-50 text-indigo-900 dark:bg-indigo-500/20 dark:text-indigo-100'
+                        ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950'
                         : 'text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-white/5'
                     }`}
                   >
@@ -322,7 +322,13 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                       <span className="truncate font-medium">{item.label}</span>
                     </div>
                     {item.hint && (
-                      <span className="shrink-0 rounded border border-zinc-200/80 bg-white/80 px-1.5 py-0.5 text-[10px] text-zinc-500 dark:border-white/10 dark:bg-white/5 dark:text-zinc-400">
+                      <span
+                        className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${
+                          active
+                            ? 'bg-white/15 text-zinc-200 dark:bg-black/10 dark:text-zinc-600'
+                            : 'border border-zinc-200/80 bg-zinc-50 text-zinc-500 dark:border-white/10 dark:bg-white/5 dark:text-zinc-400'
+                        }`}
+                      >
                         {item.hint}
                       </span>
                     )}

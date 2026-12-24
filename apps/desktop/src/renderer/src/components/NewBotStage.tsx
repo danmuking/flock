@@ -171,7 +171,7 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
   return (
     <div className="flex h-full w-full flex-col items-center justify-center bg-white px-6 dark:bg-zinc-950">
       <div className="flex w-full max-w-2xl flex-col items-center">
-        <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-2xl border border-indigo-200/80 bg-indigo-50 text-indigo-600 shadow-xs dark:border-indigo-500/30 dark:bg-indigo-500/15 dark:text-indigo-400">
+        <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-2xl border border-zinc-200 bg-zinc-50 text-zinc-800 shadow-2xs dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-200">
           <Sparkles className="h-5 w-5" />
         </div>
 
@@ -179,13 +179,18 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
           What should your next Bot build?
         </h1>
         <p className="mt-1.5 text-center text-xs text-zinc-500 dark:text-zinc-400">
-          Type <code className="rounded bg-zinc-100 px-1 py-0.5 text-indigo-600 dark:bg-white/10 dark:text-indigo-300">@</code> to attach Skills or reference other Bots. Each Bot runs in an isolated git worktree with MCP &amp; live Chromium preview.
+          Type{' '}
+          <code className="rounded bg-zinc-100 px-1 py-0.5 font-medium text-zinc-800 dark:bg-white/10 dark:text-zinc-200">
+            @
+          </code>{' '}
+          to attach Skills or reference other Bots. Each Bot runs in an isolated
+          git worktree with MCP &amp; live Chromium preview.
         </p>
 
         {/* Central AI Prompt Composer */}
         <form
           onSubmit={handleSubmit}
-          className="relative mt-6 flex w-full flex-col rounded-2xl border border-zinc-200 bg-white shadow-[0_8px_30px_rgba(15,23,42,0.06)] transition-colors focus-within:border-indigo-400 dark:border-white/15 dark:bg-zinc-900/90 dark:shadow-none dark:focus-within:border-indigo-500/60"
+          className="relative mt-6 flex w-full flex-col rounded-2xl border border-zinc-200 bg-white shadow-[0_6px_24px_rgba(15,23,42,0.05)] transition-colors focus-within:border-zinc-400 dark:border-white/15 dark:bg-zinc-900/90 dark:shadow-none dark:focus-within:border-white/30"
         >
           <MentionPopover
             open={mentionTrigger !== null}
@@ -296,16 +301,16 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
               <button
                 type="button"
                 onClick={triggerAtSymbol}
-                className="flex h-7 items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 text-[11px] font-medium text-zinc-600 hover:border-indigo-300 hover:text-indigo-700 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300"
+                className="flex h-7 items-center gap-1 rounded-lg border border-zinc-200/90 bg-white px-2 text-[11px] font-medium text-zinc-600 transition-colors hover:border-zinc-300 hover:text-zinc-950 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300"
                 title="Insert @ mention (Skill or Bot)"
               >
-                <AtSign className="h-3.5 w-3.5 text-indigo-500" />
+                <AtSign className="h-3.5 w-3.5" />
               </button>
 
               <select
                 value={runtime}
                 onChange={(e) => setRuntime(e.target.value as AgentRuntime)}
-                className="h-7 rounded-lg border border-zinc-200 bg-zinc-50 px-2 text-[11px] font-medium text-zinc-700 focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-300"
+                className="h-7 rounded-lg border border-zinc-200/90 bg-zinc-50 px-2 text-[11px] font-medium text-zinc-700 focus:outline-none dark:border-white/10 dark:bg-zinc-950 dark:text-zinc-300"
               >
                 {RUNTIMES.map((r) => (
                   <option key={r.id} value={r.id}>
@@ -319,8 +324,8 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
                 onClick={() => void handlePickRepo()}
                 className={`flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition-colors ${
                   repoPath || showRepoField
-                    ? 'border-sky-300 bg-sky-50 text-sky-700 dark:border-sky-500/40 dark:bg-sky-500/15 dark:text-sky-200'
-                    : 'border-zinc-200 text-zinc-500 hover:bg-zinc-50 hover:text-zinc-800 dark:border-white/10 dark:text-zinc-400 dark:hover:text-zinc-200'
+                    ? 'border-zinc-900/20 bg-zinc-100 text-zinc-900 dark:border-white/25 dark:bg-white/10 dark:text-zinc-100'
+                    : 'border-zinc-200/90 text-zinc-500 hover:bg-zinc-50 hover:text-zinc-800 dark:border-white/10 dark:text-zinc-400 dark:hover:text-zinc-200'
                 }`}
                 title={repoPath ? `Project: ${repoPath}` : 'Choose project folder'}
               >
@@ -335,8 +340,8 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
                 onClick={() => setShowUrlField((v) => !v)}
                 className={`flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition-colors ${
                   showUrlField || previewUrl
-                    ? 'border-indigo-300 bg-indigo-50 text-indigo-700 dark:border-indigo-500/50 dark:bg-indigo-500/15 dark:text-indigo-300'
-                    : 'border-zinc-200 text-zinc-500 hover:bg-zinc-50 hover:text-zinc-800 dark:border-white/10 dark:text-zinc-400 dark:hover:text-zinc-200'
+                    ? 'border-zinc-900/20 bg-zinc-100 text-zinc-900 dark:border-white/25 dark:bg-white/10 dark:text-zinc-100'
+                    : 'border-zinc-200/90 text-zinc-500 hover:bg-zinc-50 hover:text-zinc-800 dark:border-white/10 dark:text-zinc-400 dark:hover:text-zinc-200'
                 }`}
                 title="Attach live browser preview URL"
               >
@@ -350,8 +355,8 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
                   onClick={() => setShowDepField((v) => !v)}
                   className={`flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition-colors ${
                     dependsOnId || showDepField
-                      ? 'border-violet-300 bg-violet-50 text-violet-700 dark:border-violet-500/50 dark:bg-violet-500/15 dark:text-violet-300'
-                      : 'border-zinc-200 text-zinc-500 hover:bg-zinc-50 hover:text-zinc-800 dark:border-white/10 dark:text-zinc-400 dark:hover:text-zinc-200'
+                      ? 'border-zinc-900/20 bg-zinc-100 text-zinc-900 dark:border-white/25 dark:bg-white/10 dark:text-zinc-100'
+                      : 'border-zinc-200/90 text-zinc-500 hover:bg-zinc-50 hover:text-zinc-800 dark:border-white/10 dark:text-zinc-400 dark:hover:text-zinc-200'
                   }`}
                   title="Chain after an existing Bot"
                 >
@@ -369,8 +374,8 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
                 }
                 className={`flex h-7 w-7 items-center justify-center rounded-lg border transition-colors ${
                   sandboxMode === 'strict'
-                    ? 'border-emerald-300 bg-emerald-50 text-emerald-700 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-300'
-                    : 'border-zinc-200 text-zinc-400 hover:text-zinc-700 dark:border-white/10 dark:text-zinc-500'
+                    ? 'border-zinc-900/20 bg-zinc-100 text-zinc-900 dark:border-white/25 dark:bg-white/10 dark:text-zinc-100'
+                    : 'border-zinc-200/90 text-zinc-400 hover:text-zinc-700 dark:border-white/10 dark:text-zinc-500'
                 }`}
                 title={
                   sandboxMode === 'strict'
@@ -390,7 +395,7 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
                   className={`flex h-8 w-8 items-center justify-center rounded-xl border transition-colors ${
                     voice.listening
                       ? 'border-rose-300 bg-rose-50 text-rose-600 animate-pulse dark:border-rose-500/60 dark:bg-rose-500/20 dark:text-rose-300'
-                      : 'border-zinc-200 text-zinc-500 hover:bg-zinc-50 hover:text-zinc-800 dark:border-white/10 dark:text-zinc-400'
+                      : 'border-zinc-200/90 text-zinc-500 hover:bg-zinc-50 hover:text-zinc-800 dark:border-white/10 dark:text-zinc-400'
                   }`}
                   title={voice.listening ? 'Stop listening' : 'Voice dispatch'}
                 >
@@ -405,7 +410,7 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
               <button
                 type="submit"
                 disabled={!goal.trim() || disabled}
-                className="flex h-8 items-center gap-1.5 rounded-xl bg-indigo-600 px-3 text-xs font-medium text-white shadow-xs hover:bg-indigo-500 disabled:opacity-40"
+                className="flex h-8 items-center gap-1.5 rounded-xl bg-zinc-900 px-3.5 text-xs font-medium text-white shadow-2xs transition-colors hover:bg-zinc-800 disabled:opacity-35 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-white"
               >
                 Dispatch
                 <ArrowUp className="h-3.5 w-3.5" />
@@ -424,7 +429,7 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
                 setGoal(starter)
                 inputRef.current?.focus()
               }}
-              className="rounded-full border border-zinc-200 bg-zinc-50 px-3 py-1 text-[11px] text-zinc-600 transition-colors hover:border-indigo-300 hover:bg-indigo-50/50 hover:text-indigo-700 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:border-indigo-500/40 dark:hover:text-indigo-300"
+              className="rounded-full border border-zinc-200/90 bg-zinc-50/80 px-3 py-1 text-[11px] text-zinc-600 transition-colors hover:border-zinc-300 hover:bg-zinc-100 hover:text-zinc-900 dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-400 dark:hover:border-white/20 dark:hover:text-zinc-200"
             >
               {starter}
             </button>

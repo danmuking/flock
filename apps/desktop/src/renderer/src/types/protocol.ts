@@ -30,6 +30,13 @@ export interface RuntimeInfo {
   install_cmd?: string | null
   docs_url?: string | null
 }
+
+export interface WorkspaceGitInfo {
+  path: string
+  folder_name: string
+  is_git_repo: boolean
+  branch?: string | null
+}
 export type SandboxMode = 'standard' | 'strict'
 
 export interface NormalizedRect {

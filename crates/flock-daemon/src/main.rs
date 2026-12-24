@@ -435,6 +435,7 @@ pub fn build_router(state: AppState) -> Router {
             get(get_settings_handler).patch(update_settings_handler),
         )
         .route("/api/runtimes", get(list_runtimes_handler))
+        .route("/api/workspace/info", get(workspace_info_handler))
         .route("/ws", get(ws_handler))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
@@ -456,6 +457,25 @@ pub fn build_router(state: AppState) -> Router {
 
 async fn list_runtimes_handler() -> impl IntoResponse {
     Json(runtimes::detect_runtimes())
+}
+
+#[derive(Deserialize)]
+struct WorkspaceInfoQuery {
+    path: Option<String>,
+}
+
+async fn workspace_info_handler(Query(q): Query<WorkspaceInfoQuery>) -> impl IntoResponse {
+    let info = tokio::task::spawn_blocking(move || {
+        workspace::inspect_workspace_git_info(q.path.as_deref())
+    })
+    .await
+    .unwrap_or_else(|_| crate::protocol::WorkspaceGitInfo {
+        path: ".".into(),
+        folder_name: ".".into(),
+        is_git_repo: false,
+        branch: None,
+    });
+    Json(info)
 }
 
 #[derive(Deserialize)]

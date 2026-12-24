@@ -596,6 +596,16 @@ export function useDaemon() {
     return (await res.json()) as import('../types/protocol').RuntimeInfo[]
   }, [apiFetch])
 
+  const fetchWorkspaceInfo = useCallback(
+    async (path?: string) => {
+      const qs = path ? `?path=${encodeURIComponent(path)}` : ''
+      const res = await apiFetch(`/api/workspace/info${qs}`)
+      if (!res.ok) return null
+      return (await res.json()) as import('../types/protocol').WorkspaceGitInfo
+    },
+    [apiFetch]
+  )
+
   return {
     connected,
     serverUrl: httpBase,
@@ -643,6 +653,7 @@ export function useDaemon() {
     deleteSkill,
     fetchDaemonSettings,
     updateDaemonSettings,
-    fetchRuntimes
+    fetchRuntimes,
+    fetchWorkspaceInfo
   }
 }

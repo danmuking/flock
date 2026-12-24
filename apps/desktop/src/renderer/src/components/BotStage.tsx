@@ -10,6 +10,7 @@ import {
   ExternalLink,
   Eye,
   Film,
+  FolderGit2,
   GitBranch,
   GitMerge,
   GitPullRequest,
@@ -682,14 +683,62 @@ export const BotStage: React.FC<BotStageProps> = ({
               </div>
 
               {/* Anchored Center AI Composer */}
-              <div className="shrink-0 border-t border-slate-100 bg-white px-6 pb-5 pt-3 dark:border-white/5 dark:bg-[#09090B]">
+              <div className="shrink-0 border-t border-black/[0.06] bg-white px-6 pb-5 pt-3 dark:border-white/[0.06] dark:bg-[#09090B]">
                 <div className="mx-auto w-full max-w-3xl">
+                  {/* Folder & Git Branch Bar above chat dialog */}
+                  <div className="mb-1.5 flex items-center justify-between gap-2 px-1 text-[11px] text-neutral-500 dark:text-neutral-400">
+                    <div className="flex min-w-0 items-center gap-2">
+                      <span
+                        className="inline-flex min-w-0 items-center gap-1.5 font-mono font-medium text-neutral-700 dark:text-neutral-300"
+                        title={bot.workdir}
+                      >
+                        <FolderGit2 className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                        <span className="truncate">
+                          {bot.workdir.split(/[/\\]/).filter(Boolean).pop() ??
+                            bot.workdir}
+                        </span>
+                      </span>
+
+                      {bot.branch && (
+                        <>
+                          <span className="text-neutral-300 dark:text-neutral-700">
+                            /
+                          </span>
+                          <span
+                            className="inline-flex shrink-0 items-center gap-1 rounded-md bg-black/[0.045] px-1.5 py-0.5 font-mono text-[10px] font-medium text-neutral-700 dark:bg-white/[0.07] dark:text-neutral-300"
+                            title={`Git branch: ${bot.branch}`}
+                          >
+                            <GitBranch className="h-3 w-3 opacity-75" />
+                            {bot.branch}
+                          </span>
+                        </>
+                      )}
+
+                      {bot.is_worktree && (
+                        <span className="hidden rounded bg-black/[0.035] px-1.5 py-0.5 text-[10px] text-neutral-400 sm:inline dark:bg-white/[0.05] dark:text-neutral-500">
+                          worktree
+                        </span>
+                      )}
+                    </div>
+
+                    {(bot.diff_files ?? 0) > 0 && (
+                      <span className="shrink-0 font-mono text-[10px]">
+                        <span className="text-emerald-600 dark:text-emerald-400">
+                          +{bot.diff_additions ?? 0}
+                        </span>{' '}
+                        <span className="text-rose-600 dark:text-rose-400">
+                          -{bot.diff_deletions ?? 0}
+                        </span>
+                      </span>
+                    )}
+                  </div>
+
                   <form
                     onSubmit={(e) => {
                       e.preventDefault()
                       submitChat()
                     }}
-                    className="relative flex flex-col rounded-2xl border border-slate-200 bg-[#FAFAFA] shadow-2xs transition-colors focus-within:border-neutral-900/35 dark:focus-within:border-white/30 focus-within:bg-white dark:border-white/15 dark:bg-slate-900/80 dark:focus-within:border-blue-400/70"
+                    className="relative flex flex-col rounded-2xl border border-black/[0.09] bg-[#FAFAFA] transition-colors focus-within:border-neutral-900/30 focus-within:bg-white dark:border-white/[0.09] dark:bg-[#121216] dark:focus-within:border-white/25"
                   >
                     <MentionPopover
                       open={mentionTrigger !== null}

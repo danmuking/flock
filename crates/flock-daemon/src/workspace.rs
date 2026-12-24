@@ -511,6 +511,45 @@ fn detect_default_branch(repo_path: &Path) -> Option<String> {
     None
 }
 
+/// Inspects a workspace path (or daemon cwd if omitted) and returns its folder name and active Git branch.
+pub fn inspect_workspace_git_info(raw_path: Option<&str>) -> crate::protocol::WorkspaceGitInfo {
+    let target = raw_path
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from(".")));
+
+    let canonical = std::fs::canonicalize(&target).unwrap_or(target);
+    let folder_name = canonical
+        .file_name()
+        .and_then(|n| n.to_str())
+        .map(ToString::to_string)
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| canonical.display().to_string());
+
+    let git_repo = canonical.is_dir() && is_git_repo(&canonical);
+    let branch = if git_repo {
+        Command::new("git")
+            .arg("-C")
+            .arg(&canonical)
+            .args(["rev-parse", "--abbrev-ref", "HEAD"])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .filter(|s| !s.is_empty())
+    } else {
+        None
+    };
+
+    crate::protocol::WorkspaceGitInfo {
+        path: canonical.display().to_string(),
+        folder_name,
+        is_git_repo: git_repo,
+        branch,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -527,6 +566,11 @@ mod tests {
         std::fs::write(tmp.join("README.md"), "hello\n").unwrap();
         assert!(Command::new("git").arg("-C").arg(&tmp).args(["add", "."]).status().unwrap().success());
         assert!(Command::new("git").arg("-C").arg(&tmp).args(["commit", "-m", "init"]).status().unwrap().success());
+
+        // Inspect workspace git info on git repo
+        let info = inspect_workspace_git_info(tmp.to_str());
+        assert!(info.is_git_repo);
+        assert_eq!(info.branch.as_deref(), Some("main"));
 
         // Provision worktree for a bot
         let ws = provision_workspace(&tmp, "12345678-test");
@@ -553,6 +597,17 @@ mod tests {
         assert!(tmp.join("feature.txt").exists());
         assert!(!ws.workdir.exists());
 
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn inspects_non_git_folder_cleanly() {
+        let tmp = std::env::temp_dir().join(format!("flock-nongit-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        let info = inspect_workspace_git_info(tmp.to_str());
+        assert!(!info.is_git_repo);
+        assert_eq!(info.branch, None);
+        assert!(info.folder_name.starts_with("flock-nongit-"));
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

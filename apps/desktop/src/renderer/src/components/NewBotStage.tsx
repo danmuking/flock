@@ -6,6 +6,7 @@ import {
   Check,
   Copy,
   FolderGit2,
+  GitBranch,
   Globe,
   Link2,
   Mic,
@@ -19,7 +20,8 @@ import type {
   CreateBotRequest,
   RuntimeInfo,
   SandboxMode,
-  SkillConfig
+  SkillConfig,
+  WorkspaceGitInfo
 } from '../types/protocol'
 import { useVoiceInput } from '../hooks/useVoiceInput'
 import {
@@ -37,6 +39,7 @@ interface NewBotStageProps {
   runtimes: RuntimeInfo[]
   settings: FlockSettings
   onRefreshRuntimes: () => Promise<void>
+  onFetchWorkspaceInfo: (path?: string) => Promise<WorkspaceGitInfo | null>
   onOpenSettings: () => void
   onDispatch: (req: CreateBotRequest) => void
 }
@@ -69,6 +72,7 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
   runtimes,
   settings,
   onRefreshRuntimes,
+  onFetchWorkspaceInfo,
   onOpenSettings,
   onDispatch
 }) => {
@@ -94,6 +98,23 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
   )
   const [copiedInstall, setCopiedInstall] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
+  const [workspaceInfo, setWorkspaceInfo] = useState<WorkspaceGitInfo | null>(
+    null
+  )
+
+  useEffect(() => {
+    if (disabled) return
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      void onFetchWorkspaceInfo(repoPath.trim() || undefined).then((info) => {
+        if (!cancelled) setWorkspaceInfo(info)
+      })
+    }, 120)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [disabled, repoPath, onFetchWorkspaceInfo])
 
   const installedRuntimes = runtimes.filter((r) => r.installed)
   const uninstalledRuntimes = runtimes.filter((r) => !r.installed)
@@ -252,10 +273,53 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
           )}
         </p>
 
+        {/* Folder & Git Branch Bar above dialog box */}
+        <div className="mt-6 mb-2 flex w-full items-center justify-between gap-2 px-1 text-[11px] text-neutral-500 dark:text-neutral-400">
+          <div className="flex min-w-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void handlePickRepo()}
+              className="inline-flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 font-medium text-neutral-700 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-300 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+              title={
+                workspaceInfo?.path ||
+                repoPath ||
+                'Click to choose project folder'
+              }
+            >
+              <FolderGit2 className="h-3.5 w-3.5 shrink-0 opacity-75" />
+              <span className="truncate font-mono">
+                {workspaceInfo?.folder_name ?? shortRepoLabel ?? 'Workspace'}
+              </span>
+            </button>
+
+            {workspaceInfo?.branch && (
+              <>
+                <span className="text-neutral-300 dark:text-neutral-700">/</span>
+                <span
+                  className="inline-flex shrink-0 items-center gap-1 rounded-md bg-black/[0.045] px-1.5 py-0.5 font-mono text-[10px] font-medium text-neutral-700 dark:bg-white/[0.07] dark:text-neutral-300"
+                  title={`Active Git branch: ${workspaceInfo.branch}`}
+                >
+                  <GitBranch className="h-3 w-3 opacity-75" />
+                  {workspaceInfo.branch}
+                </span>
+              </>
+            )}
+          </div>
+
+          {workspaceInfo?.path && (
+            <span
+              className="hidden max-w-[260px] truncate font-mono text-[10px] text-neutral-400 sm:inline dark:text-neutral-500"
+              title={workspaceInfo.path}
+            >
+              {workspaceInfo.path}
+            </span>
+          )}
+        </div>
+
         {/* Central AI Prompt Composer */}
         <form
           onSubmit={handleSubmit}
-          className="relative mt-6 flex w-full flex-col rounded-2xl border border-black/[0.09] bg-white shadow-[0_2px_12px_-2px_rgba(0,0,0,0.05)] transition-colors focus-within:border-neutral-900/30 dark:border-white/[0.09] dark:bg-[#121216] dark:shadow-[0_12px_32px_-12px_rgba(0,0,0,0.7)] dark:focus-within:border-white/25"
+          className="relative flex w-full flex-col rounded-2xl border border-black/[0.09] bg-white shadow-[0_2px_12px_-2px_rgba(0,0,0,0.05)] transition-colors focus-within:border-neutral-900/30 dark:border-white/[0.09] dark:bg-[#121216] dark:shadow-[0_12px_32px_-12px_rgba(0,0,0,0.7)] dark:focus-within:border-white/25"
         >
           <MentionPopover
             open={mentionTrigger !== null}

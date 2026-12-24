@@ -225,6 +225,15 @@ pub struct CreatePrRequest {
     pub draft: bool,
 }
 
+/// Resolved directory and Git branch info shown above the dialog composer.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkspaceGitInfo {
+    pub path: String,
+    pub folder_name: String,
+    pub is_git_repo: bool,
+    pub branch: Option<String>,
+}
+
 /// Result of running `.flock.json` setup or verify lifecycle hooks.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct HookRunResult {

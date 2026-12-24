@@ -63,7 +63,8 @@ export const App: React.FC = () => {
     deleteSkill,
     fetchDaemonSettings,
     updateDaemonSettings,
-    fetchRuntimes
+    fetchRuntimes,
+    fetchWorkspaceInfo
   } = useDaemon()
 
   const { settings, updateSettings, resetSettings } = useSettings()
@@ -391,6 +392,7 @@ export const App: React.FC = () => {
               runtimes={runtimes}
               settings={settings}
               onRefreshRuntimes={refreshRuntimes}
+              onFetchWorkspaceInfo={fetchWorkspaceInfo}
               onOpenSettings={() => setSettingsOpen(true)}
               onDispatch={handleDispatch}
             />

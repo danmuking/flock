@@ -10,7 +10,7 @@ import { CommandPalette } from './components/CommandPalette'
 import { ExtensionsDrawer } from './components/ExtensionsDrawer'
 import { HudPill } from './components/HudPill'
 import { RoutinesDrawer } from './components/RoutinesDrawer'
-import type { CreateBotRequest, SkillConfig } from './types/protocol'
+import type { CreateBotRequest, RuntimeInfo, SkillConfig } from './types/protocol'
 
 const THEME_STORAGE_KEY = 'flock:theme'
 
@@ -61,7 +61,8 @@ export const App: React.FC = () => {
     toggleSkill,
     deleteSkill,
     fetchDaemonSettings,
-    updateDaemonSettings
+    updateDaemonSettings,
+    fetchRuntimes
   } = useDaemon()
 
   const { settings, updateSettings, resetSettings } = useSettings()
@@ -73,6 +74,7 @@ export const App: React.FC = () => {
   const [extensionsOpen, setExtensionsOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [skills, setSkills] = useState<SkillConfig[]>([])
+  const [runtimes, setRuntimes] = useState<RuntimeInfo[]>([])
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     const saved = window.localStorage.getItem(THEME_STORAGE_KEY)
     return saved === 'dark' ? 'dark' : 'light'
@@ -80,6 +82,16 @@ export const App: React.FC = () => {
 
   const pendingAutoSelectRef = useRef(false)
   const prevBotIdsRef = useRef<Set<string>>(new Set())
+
+  const refreshRuntimes = async () => {
+    const list = await fetchRuntimes()
+    setRuntimes(list)
+  }
+
+  useEffect(() => {
+    if (!connected) return
+    void fetchRuntimes().then(setRuntimes)
+  }, [connected, fetchRuntimes])
 
   useEffect(() => {
     const root = document.documentElement
@@ -277,7 +289,10 @@ export const App: React.FC = () => {
             disabled={!connected}
             bots={bots}
             skills={skills}
+            runtimes={runtimes}
             settings={settings}
+            onRefreshRuntimes={refreshRuntimes}
+            onOpenSettings={() => setSettingsOpen(true)}
             onDispatch={handleDispatch}
           />
         )}
@@ -290,11 +305,13 @@ export const App: React.FC = () => {
         serverUrl={serverUrl}
         customServerUrl={customServerUrl}
         authToken={authToken}
+        runtimes={runtimes}
         settings={settings}
         onChangeTheme={setTheme}
         onUpdateSettings={updateSettings}
         onResetSettings={resetSettings}
         onSaveConnection={setConnectionConfig}
+        onRefreshRuntimes={refreshRuntimes}
         onFetchDaemonSettings={fetchDaemonSettings}
         onUpdateDaemonSettings={updateDaemonSettings}
         onOpenExtensions={() => {

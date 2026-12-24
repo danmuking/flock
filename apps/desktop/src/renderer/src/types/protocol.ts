@@ -19,6 +19,17 @@ export type AgentRuntime =
   | 'aider'
   | 'shell'
   | 'simulated'
+
+export interface RuntimeInfo {
+  id: AgentRuntime
+  label: string
+  description: string
+  binary: string
+  installed: boolean
+  resolved_path?: string | null
+  install_cmd?: string | null
+  docs_url?: string | null
+}
 export type SandboxMode = 'standard' | 'strict'
 
 export interface NormalizedRect {

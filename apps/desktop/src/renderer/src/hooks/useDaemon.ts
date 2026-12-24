@@ -590,6 +590,12 @@ export function useDaemon() {
     [apiFetch]
   )
 
+  const fetchRuntimes = useCallback(async () => {
+    const res = await apiFetch('/api/runtimes')
+    if (!res.ok) return []
+    return (await res.json()) as import('../types/protocol').RuntimeInfo[]
+  }, [apiFetch])
+
   return {
     connected,
     serverUrl: httpBase,
@@ -636,6 +642,7 @@ export function useDaemon() {
     toggleSkill,
     deleteSkill,
     fetchDaemonSettings,
-    updateDaemonSettings
+    updateDaemonSettings,
+    fetchRuntimes
   }
 }

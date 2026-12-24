@@ -6,11 +6,13 @@ import {
   Clock,
   Copy,
   Cpu,
+  ExternalLink,
   FolderGit2,
   Globe,
   Keyboard,
   Moon,
   Radio,
+  RefreshCw,
   RotateCcw,
   Settings,
   Shield,
@@ -19,7 +21,7 @@ import {
   Terminal,
   X
 } from 'lucide-react'
-import type { AgentRuntime } from '../types/protocol'
+import type { AgentRuntime, RuntimeInfo } from '../types/protocol'
 import type { FlockSettings } from '../hooks/useSettings'
 
 interface DaemonSettingsInfo {
@@ -37,11 +39,13 @@ interface SettingsPageProps {
   serverUrl: string
   customServerUrl: string
   authToken: string
+  runtimes: RuntimeInfo[]
   settings: FlockSettings
   onChangeTheme: (theme: 'light' | 'dark') => void
   onUpdateSettings: (patch: Partial<FlockSettings>) => void
   onResetSettings: () => void
   onSaveConnection: (serverUrl: string, token: string) => void
+  onRefreshRuntimes: () => Promise<void>
   onFetchDaemonSettings: () => Promise<DaemonSettingsInfo>
   onUpdateDaemonSettings: (patch: {
     max_concurrency?: number
@@ -53,16 +57,16 @@ interface SettingsPageProps {
 
 type SettingsTab = 'general' | 'agents' | 'orchestration' | 'shortcuts'
 
-const RUNTIMES: { id: AgentRuntime; label: string; desc: string }[] = [
-  { id: 'antigravity', label: 'Antigravity', desc: 'Google Antigravity CLI (agy)' },
-  { id: 'codebuddy', label: 'CodeBuddy', desc: 'Tencent Cloud CLI (codebuddy)' },
-  { id: 'cursor_cli', label: 'Cursor CLI', desc: 'Cursor Agent CLI (cursor-agent / agent)' },
-  { id: 'claude_code', label: 'Claude Code', desc: 'Anthropic CLI (claude)' },
-  { id: 'codex', label: 'Codex', desc: 'OpenAI CLI (codex)' },
-  { id: 'gemini_cli', label: 'Gemini CLI', desc: 'Google CLI (gemini)' },
-  { id: 'open_code', label: 'OpenCode', desc: 'OpenCode CLI (opencode)' },
-  { id: 'aider', label: 'Aider', desc: 'Aider CLI (aider)' },
-  { id: 'shell', label: 'Shell', desc: 'Interactive local shell ($SHELL)' }
+const FALLBACK_RUNTIMES: RuntimeInfo[] = [
+  { id: 'antigravity', label: 'Antigravity', description: 'Google Antigravity CLI', binary: 'agy', installed: false, install_cmd: 'https://antigravity.google/', docs_url: 'https://antigravity.google/' },
+  { id: 'codebuddy', label: 'CodeBuddy', description: 'Tencent Cloud CodeBuddy CLI', binary: 'codebuddy', installed: false, install_cmd: 'npm install -g @tencent-ai/codebuddy-code', docs_url: 'https://www.codebuddy.ai/cli' },
+  { id: 'cursor_cli', label: 'Cursor CLI', description: 'Cursor Agent CLI', binary: 'cursor-agent', installed: false, install_cmd: 'curl https://cursor.com/install -fsS | bash', docs_url: 'https://cursor.com/cli' },
+  { id: 'claude_code', label: 'Claude Code', description: 'Anthropic Claude Code CLI', binary: 'claude', installed: false, install_cmd: 'npm install -g @anthropic-ai/claude-code', docs_url: 'https://docs.anthropic.com/en/docs/claude-code' },
+  { id: 'codex', label: 'Codex', description: 'OpenAI Codex CLI', binary: 'codex', installed: false, install_cmd: 'npm install -g @openai/codex', docs_url: 'https://github.com/openai/codex' },
+  { id: 'gemini_cli', label: 'Gemini CLI', description: 'Google Gemini CLI', binary: 'gemini', installed: false, install_cmd: 'npm install -g @google/gemini-cli', docs_url: 'https://github.com/google-gemini/gemini-cli' },
+  { id: 'open_code', label: 'OpenCode', description: 'OpenCode terminal coding agent', binary: 'opencode', installed: false, install_cmd: 'curl -fsSL https://opencode.ai/install | bash', docs_url: 'https://opencode.ai' },
+  { id: 'aider', label: 'Aider', description: 'AI pair programming in your terminal', binary: 'aider', installed: false, install_cmd: 'python3 -m pip install -U aider-install && aider-install', docs_url: 'https://aider.chat' },
+  { id: 'shell', label: 'Shell', description: 'Interactive local shell', binary: 'bash', installed: true }
 ]
 
 const SHORTCUTS: { keys: string; action: string }[] = [
@@ -81,11 +85,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   serverUrl,
   customServerUrl,
   authToken,
+  runtimes,
   settings,
   onChangeTheme,
   onUpdateSettings,
   onResetSettings,
   onSaveConnection,
+  onRefreshRuntimes,
   onFetchDaemonSettings,
   onUpdateDaemonSettings,
   onOpenExtensions,
@@ -95,10 +101,24 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const [tab, setTab] = useState<SettingsTab>('general')
   const [daemonInfo, setDaemonInfo] = useState<DaemonSettingsInfo | null>(null)
   const [savingConcurrency, setSavingConcurrency] = useState(false)
+  const [refreshingRuntimes, setRefreshingRuntimes] = useState(false)
   const [copiedKey, setCopiedKey] = useState<string | null>(null)
   const [draftServerUrl, setDraftServerUrl] = useState(customServerUrl)
   const [draftToken, setDraftToken] = useState(authToken)
   const [connSaved, setConnSaved] = useState(false)
+
+  const runtimeList = runtimes.length > 0 ? runtimes : FALLBACK_RUNTIMES
+  const installedRuntimes = runtimeList.filter((r) => r.installed)
+  const availableRuntimes = runtimeList.filter((r) => !r.installed)
+
+  const handleRefreshRuntimes = async () => {
+    setRefreshingRuntimes(true)
+    try {
+      await onRefreshRuntimes()
+    } finally {
+      window.setTimeout(() => setRefreshingRuntimes(false), 300)
+    }
+  }
 
   useEffect(() => {
     setDraftServerUrl(customServerUrl)
@@ -339,20 +359,37 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
             {tab === 'agents' && (
               <>
+                {/* Orca-style Installed / Available to install section */}
                 <section className="flex flex-col gap-3">
-                  <div>
-                    <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      Default Agent Runtime
-                    </h2>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Selected automatically when dispatching a new Bot or
-                      creating a Scheduled Routine.
-                    </p>
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <h2 className="text-sm font-medium text-neutral-950 dark:text-neutral-100">
+                        Installed Agents
+                      </h2>
+                      <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                        Detected on host PATH. Click any installed agent to set
+                        it as your default runtime.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => void handleRefreshRuntimes()}
+                      disabled={!connected || refreshingRuntimes}
+                      className="flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium text-neutral-600 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 disabled:opacity-40 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+                      title="Re-scan host PATH for installed CLIs"
+                    >
+                      <RefreshCw
+                        className={`h-3.5 w-3.5 ${
+                          refreshingRuntimes ? 'animate-spin' : ''
+                        }`}
+                      />
+                      Refresh
+                    </button>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-2.5">
-                    {RUNTIMES.map((rt) => {
-                      const active = settings.defaultRuntime === rt.id
+                  <div className="flex flex-col divide-y divide-black/[0.06] overflow-hidden rounded-xl border border-black/[0.08] bg-white dark:divide-white/[0.06] dark:border-white/[0.08] dark:bg-[#121216]">
+                    {installedRuntimes.map((rt) => {
+                      const isDefault = settings.defaultRuntime === rt.id
                       return (
                         <button
                           key={rt.id}
@@ -360,28 +397,121 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                           onClick={() =>
                             onUpdateSettings({ defaultRuntime: rt.id })
                           }
-                          className={`flex flex-col gap-0.5 rounded-xl border p-3 text-left transition-all ${
-                            active
-                              ? 'border-neutral-950 dark:border-neutral-200 bg-black/[0.03]  dark:border-neutral-200 dark:bg-white/[0.06]'
-                              : 'border-slate-200/90 bg-white hover:border-black/20 dark:border-white/20 dark:border-white/10 dark:bg-slate-900/50'
+                          className={`flex items-center justify-between gap-3 px-3.5 py-2.5 text-left transition-colors ${
+                            isDefault
+                              ? 'bg-black/[0.035] dark:bg-white/[0.06]'
+                              : 'hover:bg-black/[0.02] dark:hover:bg-white/[0.03]'
                           }`}
                         >
-                          <div className="flex items-center justify-between">
-                            <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                              {rt.label}
-                            </span>
-                            {active && (
-                              <Check className="h-3.5 w-3.5 text-neutral-800 dark:text-neutral-200 dark:text-neutral-300" />
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500" />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-2">
+                                <span className="text-xs font-medium text-neutral-950 dark:text-neutral-100">
+                                  {rt.label}
+                                </span>
+                                <code className="rounded bg-black/[0.045] px-1.5 py-0.5 font-mono text-[10px] text-neutral-600 dark:bg-white/[0.07] dark:text-neutral-300">
+                                  {rt.binary}
+                                </code>
+                              </div>
+                              <div className="truncate font-mono text-[10px] text-neutral-400 dark:text-neutral-500">
+                                {rt.resolved_path ?? rt.description}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-1.5">
+                            {isDefault ? (
+                              <span className="inline-flex items-center gap-1 rounded-md bg-neutral-950 px-2 py-0.5 text-[10px] font-medium text-white dark:bg-neutral-100 dark:text-neutral-950">
+                                <Check className="h-2.5 w-2.5" />
+                                Default
+                              </span>
+                            ) : (
+                              <span className="text-[11px] text-neutral-400 dark:text-neutral-500">
+                                Set default
+                              </span>
                             )}
                           </div>
-                          <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                            {rt.desc}
-                          </span>
                         </button>
                       )
                     })}
                   </div>
                 </section>
+
+                {availableRuntimes.length > 0 && (
+                  <section className="flex flex-col gap-3 border-t border-black/[0.06] pt-5 dark:border-white/[0.06]">
+                    <div>
+                      <h2 className="text-sm font-medium text-neutral-950 dark:text-neutral-100">
+                        Available to install
+                      </h2>
+                      <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                        Flock reuses your existing CLI subscriptions. Install in
+                        your terminal and sign in once, then click Refresh.
+                      </p>
+                    </div>
+
+                    <div className="flex flex-col divide-y divide-black/[0.06] overflow-hidden rounded-xl border border-black/[0.08] bg-[#FAFAFA] dark:divide-white/[0.06] dark:border-white/[0.08] dark:bg-[#0B0B0E]">
+                      {availableRuntimes.map((rt) => (
+                        <div
+                          key={rt.id}
+                          className="flex flex-col gap-2 px-3.5 py-3"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-neutral-300 dark:bg-neutral-700" />
+                              <span className="text-xs font-medium text-neutral-800 dark:text-neutral-200">
+                                {rt.label}
+                              </span>
+                              <span className="text-[11px] text-neutral-400 dark:text-neutral-500">
+                                {rt.description}
+                              </span>
+                            </div>
+
+                            {rt.docs_url && (
+                              <a
+                                href={rt.docs_url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+                              >
+                                Docs
+                                <ExternalLink className="h-3 w-3" />
+                              </a>
+                            )}
+                          </div>
+
+                          {rt.install_cmd && (
+                            <div className="flex items-center justify-between gap-2 rounded-lg border border-black/[0.06] bg-white px-2.5 py-1.5 dark:border-white/[0.07] dark:bg-[#121216]">
+                              <code className="truncate font-mono text-[11px] text-neutral-700 dark:text-neutral-300">
+                                {rt.install_cmd}
+                              </code>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  copyText(`install-${rt.id}`, rt.install_cmd!)
+                                }
+                                className="flex shrink-0 items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium text-neutral-600 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+                                title="Copy install command"
+                              >
+                                {copiedKey === `install-${rt.id}` ? (
+                                  <>
+                                    <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                                    Copied
+                                  </>
+                                ) : (
+                                  <>
+                                    <Copy className="h-3 w-3" />
+                                    Copy
+                                  </>
+                                )}
+                              </button>
+                            </div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                )}
 
                 <section className="flex flex-col gap-3 border-t border-slate-200/80 pt-5 dark:border-white/8">
                   <div>

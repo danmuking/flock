@@ -3,17 +3,21 @@ import {
   ArrowUp,
   AtSign,
   Bot,
+  Check,
+  Copy,
   FolderGit2,
   Globe,
   Link2,
   Mic,
   MicOff,
+  RefreshCw,
   Shield
 } from 'lucide-react'
 import type {
   AgentRuntime,
   BotState,
   CreateBotRequest,
+  RuntimeInfo,
   SandboxMode,
   SkillConfig
 } from '../types/protocol'
@@ -29,7 +33,10 @@ interface NewBotStageProps {
   disabled: boolean
   bots: BotState[]
   skills: SkillConfig[]
+  runtimes: RuntimeInfo[]
   settings: FlockSettings
+  onRefreshRuntimes: () => Promise<void>
+  onOpenSettings: () => void
   onDispatch: (req: CreateBotRequest) => void
 }
 
@@ -57,7 +64,10 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
   disabled,
   bots,
   skills,
+  runtimes,
   settings,
+  onRefreshRuntimes,
+  onOpenSettings,
   onDispatch
 }) => {
   const nameInputRef = useRef<HTMLInputElement | null>(null)
@@ -80,6 +90,12 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
   const [sandboxMode, setSandboxMode] = useState<SandboxMode>(
     settings.defaultSandboxMode
   )
+  const [copiedInstall, setCopiedInstall] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
+
+  const installedRuntimes = runtimes.filter((r) => r.installed)
+  const uninstalledRuntimes = runtimes.filter((r) => !r.installed)
+  const selectedRuntimeInfo = runtimes.find((r) => r.id === runtime) ?? null
   const [mentionTrigger, setMentionTrigger] = useState<{
     start: number
     query: string
@@ -382,15 +398,46 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
                 onChange={(e) => setRuntime(e.target.value as AgentRuntime)}
                 className="h-7 rounded-md bg-transparent px-2 text-[11px] font-medium text-neutral-800 transition-colors hover:bg-black/[0.05] focus:outline-none dark:text-neutral-200 dark:hover:bg-white/[0.06]"
               >
-                {RUNTIMES.map((r) => (
-                  <option
-                    key={r.id}
-                    value={r.id}
-                    className="bg-white text-neutral-900 dark:bg-[#121216] dark:text-neutral-100"
-                  >
-                    {r.label}
-                  </option>
-                ))}
+                {runtimes.length > 0 ? (
+                  <>
+                    {installedRuntimes.length > 0 && (
+                      <optgroup label="Installed">
+                        {installedRuntimes.map((r) => (
+                          <option
+                            key={r.id}
+                            value={r.id}
+                            className="bg-white text-neutral-900 dark:bg-[#121216] dark:text-neutral-100"
+                          >
+                            {r.label}
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                    {uninstalledRuntimes.length > 0 && (
+                      <optgroup label="Not Installed">
+                        {uninstalledRuntimes.map((r) => (
+                          <option
+                            key={r.id}
+                            value={r.id}
+                            className="bg-white text-neutral-500 dark:bg-[#121216] dark:text-neutral-400"
+                          >
+                            {r.label} (not installed)
+                          </option>
+                        ))}
+                      </optgroup>
+                    )}
+                  </>
+                ) : (
+                  RUNTIMES.map((r) => (
+                    <option
+                      key={r.id}
+                      value={r.id}
+                      className="bg-white text-neutral-900 dark:bg-[#121216] dark:text-neutral-100"
+                    >
+                      {r.label}
+                    </option>
+                  ))
+                )}
               </select>
 
               <button
@@ -493,6 +540,76 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
             </div>
           </div>
         </form>
+
+        {/* Quiet inline install guidance when selected CLI is not detected */}
+        {selectedRuntimeInfo && !selectedRuntimeInfo.installed && (
+          <div className="mt-3 flex w-full flex-wrap items-center justify-between gap-2 rounded-xl border border-black/[0.08] bg-[#FAFAFA] px-3.5 py-2 text-[11px] dark:border-white/[0.08] dark:bg-[#121216]">
+            <div className="flex min-w-0 items-center gap-2 text-neutral-600 dark:text-neutral-400">
+              <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
+              <span className="shrink-0 font-medium text-neutral-800 dark:text-neutral-200">
+                {selectedRuntimeInfo.label} not installed
+              </span>
+              {selectedRuntimeInfo.install_cmd && (
+                <code className="truncate rounded bg-black/[0.05] px-1.5 py-0.5 font-mono text-[10px] text-neutral-700 dark:bg-white/[0.07] dark:text-neutral-300">
+                  {selectedRuntimeInfo.install_cmd}
+                </code>
+              )}
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1">
+              {selectedRuntimeInfo.install_cmd && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(
+                      selectedRuntimeInfo.install_cmd!
+                    )
+                    setCopiedInstall(true)
+                    window.setTimeout(() => setCopiedInstall(false), 1500)
+                  }}
+                  className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium text-neutral-700 transition-colors hover:bg-black/[0.06] dark:text-neutral-300 dark:hover:bg-white/[0.08]"
+                >
+                  {copiedInstall ? (
+                    <>
+                      <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                      Copied
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3 w-3" />
+                      Copy
+                    </>
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={async () => {
+                  setRefreshing(true)
+                  try {
+                    await onRefreshRuntimes()
+                  } finally {
+                    window.setTimeout(() => setRefreshing(false), 300)
+                  }
+                }}
+                className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-medium text-neutral-600 transition-colors hover:bg-black/[0.06] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.08] dark:hover:text-neutral-100"
+                title="Re-scan installed CLIs"
+              >
+                <RefreshCw
+                  className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`}
+                />
+                Refresh
+              </button>
+              <button
+                type="button"
+                onClick={onOpenSettings}
+                className="rounded-md px-2 py-0.5 text-[10px] font-medium text-neutral-600 transition-colors hover:bg-black/[0.06] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.08] dark:hover:text-neutral-100"
+              >
+                All Agents
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* Quick starter prompts */}
         <div className="mt-4 flex flex-wrap justify-center gap-1.5">

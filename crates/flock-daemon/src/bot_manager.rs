@@ -1754,29 +1754,29 @@ fn resolve_runtime_command(runtime: &AgentRuntime, custom: Option<&str>) -> Stri
     if let Some(c) = custom.filter(|s| !s.trim().is_empty()) {
         return c.to_string();
     }
-    match runtime {
-        AgentRuntime::Antigravity => "agy".to_string(),
-        AgentRuntime::CodeBuddy => "codebuddy".to_string(),
-        AgentRuntime::CursorCli => resolve_cursor_cli_binary(),
-        AgentRuntime::ClaudeCode => "claude".to_string(),
-        AgentRuntime::Codex => "codex".to_string(),
-        AgentRuntime::GeminiCli => "gemini".to_string(),
-        AgentRuntime::OpenCode => "opencode".to_string(),
-        AgentRuntime::Aider => "aider".to_string(),
-        AgentRuntime::Shell => std::env::var("SHELL").unwrap_or_else(|_| "bash".into()),
-        AgentRuntime::Simulated => String::new(),
-    }
-}
-
-fn resolve_cursor_cli_binary() -> String {
-    if let Some(paths) = std::env::var_os("PATH") {
-        for dir in std::env::split_paths(&paths) {
-            if dir.join("cursor-agent").is_file() {
-                return "cursor-agent".to_string();
-            }
+    let candidates: Vec<&str> = match runtime {
+        AgentRuntime::Antigravity => vec!["agy"],
+        AgentRuntime::CodeBuddy => vec!["codebuddy", "cbc"],
+        AgentRuntime::CursorCli => vec!["cursor-agent", "agent"],
+        AgentRuntime::ClaudeCode => vec!["claude"],
+        AgentRuntime::Codex => vec!["codex"],
+        AgentRuntime::GeminiCli => vec!["gemini"],
+        AgentRuntime::OpenCode => vec!["opencode"],
+        AgentRuntime::Aider => vec!["aider"],
+        AgentRuntime::Shell => {
+            let shell = std::env::var("SHELL").unwrap_or_else(|_| "bash".into());
+            return crate::runtimes::find_binary(&shell)
+                .map(|p| p.display().to_string())
+                .unwrap_or(shell);
+        }
+        AgentRuntime::Simulated => return String::new(),
+    };
+    for bin in &candidates {
+        if let Some(path) = crate::runtimes::find_binary(bin) {
+            return path.display().to_string();
         }
     }
-    "agent".to_string()
+    candidates[0].to_string()
 }
 
 fn truncate(s: &str, max_chars: usize) -> String {

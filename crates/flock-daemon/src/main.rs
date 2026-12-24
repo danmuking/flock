@@ -7,6 +7,7 @@ mod guard;
 mod hooks;
 mod mcp;
 mod protocol;
+mod runtimes;
 mod sandbox;
 mod scheduler;
 mod storage;
@@ -433,6 +434,7 @@ pub fn build_router(state: AppState) -> Router {
             "/api/settings",
             get(get_settings_handler).patch(update_settings_handler),
         )
+        .route("/api/runtimes", get(list_runtimes_handler))
         .route("/ws", get(ws_handler))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
@@ -450,6 +452,10 @@ pub fn build_router(state: AppState) -> Router {
     }
 
     router.layer(CorsLayer::permissive()).with_state(state)
+}
+
+async fn list_runtimes_handler() -> impl IntoResponse {
+    Json(runtimes::detect_runtimes())
 }
 
 #[derive(Deserialize)]

@@ -1,6 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { ArrowUp, Globe, Sparkles } from 'lucide-react'
-import type { AgentRuntime, CreateBotRequest } from '../types/protocol'
+import { ArrowUp, Globe, Shield, Sparkles } from 'lucide-react'
+import type {
+  AgentRuntime,
+  CreateBotRequest,
+  SandboxMode
+} from '../types/protocol'
 
 interface CommandBarProps {
   disabled: boolean
@@ -23,6 +27,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
   const [previewUrl, setPreviewUrl] = useState('')
   const [showUrlField, setShowUrlField] = useState(false)
   const [runtime, setRuntime] = useState<AgentRuntime>('simulated')
+  const [sandboxMode, setSandboxMode] = useState<SandboxMode>('strict')
 
   // ⌘K / Ctrl+K focuses the dispatch pill immediately
   useEffect(() => {
@@ -42,6 +47,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
     onDispatch({
       goal: goal.trim(),
       runtime,
+      sandbox_mode: sandboxMode,
       preview_url: previewUrl.trim() || undefined
     })
     setGoal('')
@@ -74,6 +80,25 @@ export const CommandBar: React.FC<CommandBarProps> = ({
               </option>
             ))}
           </select>
+
+          <button
+            type="button"
+            onClick={() =>
+              setSandboxMode((m) => (m === 'strict' ? 'standard' : 'strict'))
+            }
+            className={`flex h-7 w-7 items-center justify-center rounded-lg border text-xs transition-colors ${
+              sandboxMode === 'strict'
+                ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-300'
+                : 'border-white/10 text-zinc-500 hover:text-zinc-300'
+            }`}
+            title={
+              sandboxMode === 'strict'
+                ? 'OS Sandbox: Strict (confined to Bot worktree)'
+                : 'OS Sandbox: Standard'
+            }
+          >
+            <Shield className="h-3.5 w-3.5" />
+          </button>
 
           <button
             type="button"

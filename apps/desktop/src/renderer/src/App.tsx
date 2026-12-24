@@ -12,12 +12,17 @@ export const App: React.FC = () => {
     connected,
     bots,
     terminalLogs,
+    viewportFrames,
     createBot,
     sendMessage,
+    respondApproval,
     sendAnnotation,
     setPreviewUrl,
+    browserInteract,
     stopBot,
-    removeBot
+    removeBot,
+    fetchDiff,
+    mergeBot
   } = useDaemon()
 
   const [focusedBotId, setFocusedBotId] = useState<string | null>(null)
@@ -91,20 +96,33 @@ export const App: React.FC = () => {
             <FocusView
               bot={focusedBot}
               terminalLog={terminalLogs[focusedBot.id] ?? ''}
+              viewportFrame={viewportFrames[focusedBot.id]}
               onBack={() => setFocusedBotId(null)}
               onSendMessage={(text) => sendMessage(focusedBot.id, text)}
+              onRespondApproval={(approve) =>
+                respondApproval(focusedBot.id, approve)
+              }
               onSendAnnotation={(rect, note, url) =>
                 sendAnnotation(focusedBot.id, rect, note, url)
               }
               onSetPreviewUrl={(url) => setPreviewUrl(focusedBot.id, url)}
+              onBrowserInteract={(action) =>
+                browserInteract(focusedBot.id, action)
+              }
               onStop={() => stopBot(focusedBot.id)}
+              onFetchDiff={() => fetchDiff(focusedBot.id)}
+              onMerge={() => mergeBot(focusedBot.id)}
             />
           ) : (
             <>
               <BotWall
                 bots={bots}
+                viewportFrames={viewportFrames}
                 onSelect={(id) => setFocusedBotId(id)}
                 onRemove={(id) => removeBot(id)}
+                onRespondApproval={(id, approve) =>
+                  respondApproval(id, approve)
+                }
               />
               <CommandBar disabled={!connected} onDispatch={createBot} />
             </>

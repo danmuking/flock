@@ -1,17 +1,24 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type {
+  BotDiffSummary,
   BotState,
+  BrowserAction,
   CreateBotRequest,
+  MergeResult,
   NormalizedRect,
   ServerEvent
 } from '../types/protocol'
 
+const DAEMON_HTTP_URL = 'http://127.0.0.1:17420'
 const DAEMON_WS_URL = 'ws://127.0.0.1:17420/ws'
 
 export function useDaemon() {
   const [connected, setConnected] = useState(false)
   const [bots, setBots] = useState<BotState[]>([])
   const [terminalLogs, setTerminalLogs] = useState<Record<string, string>>({})
+  const [viewportFrames, setViewportFrames] = useState<Record<string, string>>(
+    {}
+  )
   const wsRef = useRef<WebSocket | null>(null)
   const reconnectTimer = useRef<number | null>(null)
 
@@ -21,9 +28,7 @@ export function useDaemon() {
     const ws = new WebSocket(DAEMON_WS_URL)
     wsRef.current = ws
 
-    ws.onopen = () => {
-      setConnected(true)
-    }
+    ws.onopen = () => setConnected(true)
 
     ws.onclose = () => {
       setConnected(false)
@@ -31,9 +36,7 @@ export function useDaemon() {
       reconnectTimer.current = window.setTimeout(connect, 2000)
     }
 
-    ws.onerror = () => {
-      ws.close()
-    }
+    ws.onerror = () => ws.close()
 
     ws.onmessage = (event) => {
       try {
@@ -53,11 +56,24 @@ export function useDaemon() {
             break
           case 'bot_removed':
             setBots((prev) => prev.filter((b) => b.id !== msg.bot_id))
+            setViewportFrames((prev) => {
+              const next = { ...prev }
+              delete next[msg.bot_id]
+              return next
+            })
             break
           case 'bot_terminal_chunk':
             setTerminalLogs((prev) => ({
               ...prev,
-              [msg.bot_id]: ((prev[msg.bot_id] ?? '') + msg.chunk).slice(-16000)
+              [msg.bot_id]: ((prev[msg.bot_id] ?? '') + msg.chunk).slice(
+                -16000
+              )
+            }))
+            break
+          case 'bot_viewport_frame':
+            setViewportFrames((prev) => ({
+              ...prev,
+              [msg.bot_id]: `data:${msg.mime};base64,${msg.data_base64}`
             }))
             break
           default:
@@ -94,6 +110,12 @@ export function useDaemon() {
     [send]
   )
 
+  const respondApproval = useCallback(
+    (botId: string, approve: boolean) =>
+      send({ type: 'respond_approval', bot_id: botId, approve }),
+    [send]
+  )
+
   const sendAnnotation = useCallback(
     (botId: string, rect: NormalizedRect, note: string, url?: string) =>
       send({
@@ -113,6 +135,12 @@ export function useDaemon() {
     [send]
   )
 
+  const browserInteract = useCallback(
+    (botId: string, interaction: BrowserAction) =>
+      send({ type: 'browser_interact', bot_id: botId, interaction }),
+    [send]
+  )
+
   const stopBot = useCallback(
     (botId: string) => send({ type: 'stop_bot', bot_id: botId }),
     [send]
@@ -123,15 +151,37 @@ export function useDaemon() {
     [send]
   )
 
+  const fetchDiff = useCallback(
+    async (botId: string): Promise<BotDiffSummary> => {
+      const res = await fetch(`${DAEMON_HTTP_URL}/api/bots/${botId}/diff`)
+      if (!res.ok) throw new Error('Failed to fetch diff')
+      return (await res.json()) as BotDiffSummary
+    },
+    []
+  )
+
+  const mergeBot = useCallback(async (botId: string): Promise<MergeResult> => {
+    const res = await fetch(`${DAEMON_HTTP_URL}/api/bots/${botId}/merge`, {
+      method: 'POST'
+    })
+    if (!res.ok) throw new Error('Failed to merge bot branch')
+    return (await res.json()) as MergeResult
+  }, [])
+
   return {
     connected,
     bots,
     terminalLogs,
+    viewportFrames,
     createBot,
     sendMessage,
+    respondApproval,
     sendAnnotation,
     setPreviewUrl,
+    browserInteract,
     stopBot,
-    removeBot
+    removeBot,
+    fetchDiff,
+    mergeBot
   }
 }

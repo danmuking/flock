@@ -1,0 +1,435 @@
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+use chrono::{DateTime, Utc};
+use rusqlite::{params, Connection};
+use tracing::info;
+
+use crate::protocol::{
+    AgentRuntime, BotState, BotStatus, BotTimelineStep, NormalizedRect, SandboxMode,
+    VisualAnnotation,
+};
+
+/// Embedded SQLite store ensuring all Bots, timelines, and visual annotations
+/// survive daemon or Electron restarts.
+pub struct Storage {
+    conn: Mutex<Connection>,
+}
+
+impl Storage {
+    pub fn open_default() -> Result<Self, String> {
+        let path = if let Ok(custom) = std::env::var("FLOCK_DB_PATH") {
+            PathBuf::from(custom)
+        } else {
+            let base = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
+            base.join(".flock").join("flock.db")
+        };
+
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed to create db directory: {e}"))?;
+        }
+
+        info!("Opening SQLite state store at {}", path.display());
+        Self::open_path(&path)
+    }
+
+    pub fn open_path(path: &Path) -> Result<Self, String> {
+        let conn = Connection::open(path).map_err(|e| format!("SQLite open failed: {e}"))?;
+        let store = Self {
+            conn: Mutex::new(conn),
+        };
+        store.init_schema()?;
+        Ok(store)
+    }
+
+    #[cfg(test)]
+    pub fn open_in_memory() -> Result<Self, String> {
+        let conn =
+            Connection::open_in_memory().map_err(|e| format!("SQLite in-memory open failed: {e}"))?;
+        let store = Self {
+            conn: Mutex::new(conn),
+        };
+        store.init_schema()?;
+        Ok(store)
+    }
+
+    fn init_schema(&self) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute_batch(
+            "
+            PRAGMA journal_mode = WAL;
+            PRAGMA foreign_keys = ON;
+
+            CREATE TABLE IF NOT EXISTS bots (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                goal TEXT NOT NULL,
+                runtime TEXT NOT NULL,
+                sandbox_mode TEXT NOT NULL,
+                status TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                repo_path TEXT NOT NULL,
+                workdir TEXT NOT NULL,
+                branch TEXT,
+                is_worktree INTEGER NOT NULL DEFAULT 0,
+                preview_url TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS bot_steps (
+                id TEXT PRIMARY KEY,
+                bot_id TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                text TEXT NOT NULL,
+                timestamp TEXT NOT NULL,
+                FOREIGN KEY (bot_id) REFERENCES bots(id) ON DELETE CASCADE
+            );
+
+            CREATE TABLE IF NOT EXISTS bot_annotations (
+                id TEXT PRIMARY KEY,
+                bot_id TEXT NOT NULL,
+                rect_x REAL NOT NULL,
+                rect_y REAL NOT NULL,
+                rect_w REAL NOT NULL,
+                rect_h REAL NOT NULL,
+                note TEXT NOT NULL,
+                url TEXT,
+                selector TEXT,
+                element_text TEXT,
+                screenshot_path TEXT,
+                console_errors_json TEXT NOT NULL DEFAULT '[]',
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (bot_id) REFERENCES bots(id) ON DELETE CASCADE
+            );
+            ",
+        )
+        .map_err(|e| format!("Failed to initialize SQLite schema: {e}"))
+    }
+
+    pub fn upsert_bot(&self, bot: &BotState) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let sandbox_str = match bot.sandbox_mode {
+            SandboxMode::Strict => "strict",
+            SandboxMode::Standard => "standard",
+        };
+        conn.execute(
+            "
+            INSERT INTO bots (
+                id, name, goal, runtime, sandbox_mode, status, summary,
+                repo_path, workdir, branch, is_worktree, preview_url, created_at, updated_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+            ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                goal = excluded.goal,
+                runtime = excluded.runtime,
+                sandbox_mode = excluded.sandbox_mode,
+                status = excluded.status,
+                summary = excluded.summary,
+                repo_path = excluded.repo_path,
+                workdir = excluded.workdir,
+                branch = excluded.branch,
+                is_worktree = excluded.is_worktree,
+                preview_url = excluded.preview_url,
+                updated_at = excluded.updated_at
+            ",
+            params![
+                bot.id,
+                bot.name,
+                bot.goal,
+                bot.runtime.as_str(),
+                sandbox_str,
+                bot.status.as_str(),
+                bot.summary,
+                bot.repo_path,
+                bot.workdir,
+                bot.branch,
+                if bot.is_worktree { 1 } else { 0 },
+                bot.preview_url,
+                bot.created_at.to_rfc3339(),
+                bot.updated_at.to_rfc3339(),
+            ],
+        )
+        .map_err(|e| format!("Failed to upsert bot: {e}"))?;
+        Ok(())
+    }
+
+    pub fn insert_step(&self, bot_id: &str, step: &BotTimelineStep) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT OR REPLACE INTO bot_steps (id, bot_id, kind, text, timestamp) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![step.id, bot_id, step.kind, step.text, step.timestamp.to_rfc3339()],
+        )
+        .map_err(|e| format!("Failed to insert step: {e}"))?;
+        Ok(())
+    }
+
+    pub fn insert_annotation(&self, bot_id: &str, ann: &VisualAnnotation) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let errors_json = serde_json::to_string(&ann.console_errors).unwrap_or_else(|_| "[]".into());
+        conn.execute(
+            "
+            INSERT OR REPLACE INTO bot_annotations (
+                id, bot_id, rect_x, rect_y, rect_w, rect_h,
+                note, url, selector, element_text, screenshot_path, console_errors_json, created_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+            ",
+            params![
+                ann.id,
+                bot_id,
+                ann.rect.x,
+                ann.rect.y,
+                ann.rect.width,
+                ann.rect.height,
+                ann.note,
+                ann.url,
+                ann.selector,
+                ann.element_text,
+                ann.screenshot_path,
+                errors_json,
+                ann.created_at.to_rfc3339(),
+            ],
+        )
+        .map_err(|e| format!("Failed to insert annotation: {e}"))?;
+        Ok(())
+    }
+
+    pub fn delete_bot(&self, bot_id: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM bots WHERE id = ?1", params![bot_id])
+            .map_err(|e| format!("Failed to delete bot: {e}"))?;
+        Ok(())
+    }
+
+    /// Loads all persisted Bots from SQLite. Active transient statuses are safely downgraded
+    /// to `Idle` on cold daemon boot so the UI accurately reflects that PTYs are waiting to resume.
+    pub fn load_all_bots(&self) -> Result<Vec<BotState>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "
+                SELECT id, name, goal, runtime, sandbox_mode, status, summary,
+                       repo_path, workdir, branch, is_worktree, preview_url, created_at, updated_at
+                FROM bots
+                ORDER BY created_at DESC
+                ",
+            )
+            .map_err(|e| format!("Failed to prepare bots query: {e}"))?;
+
+        let rows = stmt
+            .query_map([], |row| {
+                let id: String = row.get(0)?;
+                let runtime_str: String = row.get(3)?;
+                let sandbox_str: String = row.get(4)?;
+                let status_str: String = row.get(5)?;
+                let is_wt: i64 = row.get(10)?;
+                let created_str: String = row.get(12)?;
+                let updated_str: String = row.get(13)?;
+
+                let mut status = BotStatus::from_str(&status_str);
+                if matches!(
+                    status,
+                    BotStatus::Thinking | BotStatus::Coding | BotStatus::InspectingUi
+                ) {
+                    status = BotStatus::Idle;
+                }
+
+                Ok(BotState {
+                    id,
+                    name: row.get(1)?,
+                    goal: row.get(2)?,
+                    runtime: AgentRuntime::from_str(&runtime_str),
+                    sandbox_mode: if sandbox_str == "strict" {
+                        SandboxMode::Strict
+                    } else {
+                        SandboxMode::Standard
+                    },
+                    status,
+                    summary: row.get(6)?,
+                    repo_path: row.get(7)?,
+                    workdir: row.get(8)?,
+                    branch: row.get(9)?,
+                    is_worktree: is_wt != 0,
+                    preview_url: row.get(11)?,
+                    cdp_connected: false,
+                    cdp_port: None,
+                    pending_approval: None,
+                    steps: Vec::new(),
+                    annotations: Vec::new(),
+                    created_at: parse_dt(&created_str),
+                    updated_at: parse_dt(&updated_str),
+                })
+            })
+            .map_err(|e| format!("Failed to query bots: {e}"))?;
+
+        let mut bots = Vec::new();
+        for item in rows {
+            bots.push(item.map_err(|e| e.to_string())?);
+        }
+
+        for bot in &mut bots {
+            bot.steps = load_steps(&conn, &bot.id)?;
+            bot.annotations = load_annotations(&conn, &bot.id)?;
+        }
+
+        Ok(bots)
+    }
+}
+
+fn load_steps(conn: &Connection, bot_id: &str) -> Result<Vec<BotTimelineStep>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, kind, text, timestamp FROM bot_steps WHERE bot_id = ?1 ORDER BY timestamp ASC",
+        )
+        .map_err(|e| e.to_string())?;
+
+    let rows = stmt
+        .query_map(params![bot_id], |row| {
+            let ts: String = row.get(3)?;
+            Ok(BotTimelineStep {
+                id: row.get(0)?,
+                kind: row.get(1)?,
+                text: row.get(2)?,
+                timestamp: parse_dt(&ts),
+            })
+        })
+        .map_err(|e| e.to_string())?;
+
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r.map_err(|e| e.to_string())?);
+    }
+    Ok(out)
+}
+
+fn load_annotations(conn: &Connection, bot_id: &str) -> Result<Vec<VisualAnnotation>, String> {
+    let mut stmt = conn
+        .prepare(
+            "
+            SELECT id, rect_x, rect_y, rect_w, rect_h, note, url, selector,
+                   element_text, screenshot_path, console_errors_json, created_at
+            FROM bot_annotations
+            WHERE bot_id = ?1
+            ORDER BY created_at ASC
+            ",
+        )
+        .map_err(|e| e.to_string())?;
+
+    let rows = stmt
+        .query_map(params![bot_id], |row| {
+            let errors_json: String = row.get(10)?;
+            let ts: String = row.get(11)?;
+            Ok(VisualAnnotation {
+                id: row.get(0)?,
+                rect: NormalizedRect {
+                    x: row.get(1)?,
+                    y: row.get(2)?,
+                    width: row.get(3)?,
+                    height: row.get(4)?,
+                },
+                note: row.get(5)?,
+                url: row.get(6)?,
+                selector: row.get(7)?,
+                element_text: row.get(8)?,
+                screenshot_path: row.get(9)?,
+                console_errors: serde_json::from_str(&errors_json).unwrap_or_default(),
+                created_at: parse_dt(&ts),
+            })
+        })
+        .map_err(|e| e.to_string())?;
+
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r.map_err(|e| e.to_string())?);
+    }
+    Ok(out)
+}
+
+fn parse_dt(s: &str) -> DateTime<Utc> {
+    DateTime::parse_from_rfc3339(s)
+        .map(|dt| dt.with_timezone(&Utc))
+        .unwrap_or_else(|_| Utc::now())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn persists_and_restores_bots_steps_and_annotations() {
+        let store = Storage::open_in_memory().unwrap();
+        let now = Utc::now();
+        let bot = BotState {
+            id: "bot-1".into(),
+            name: "UI-Polisher".into(),
+            goal: "Fix header alignment".into(),
+            runtime: AgentRuntime::ClaudeCode,
+            sandbox_mode: SandboxMode::Strict,
+            status: BotStatus::Coding,
+            summary: "Editing header.tsx".into(),
+            repo_path: "/tmp/repo".into(),
+            workdir: "/tmp/repo/.flock/worktrees/bot-1".into(),
+            branch: Some("flock/bot-1".into()),
+            is_worktree: true,
+            preview_url: "http://localhost:5173".into(),
+            cdp_connected: false,
+            cdp_port: None,
+            pending_approval: None,
+            steps: vec![],
+            annotations: vec![],
+            created_at: now,
+            updated_at: now,
+        };
+
+        store.upsert_bot(&bot).unwrap();
+        store
+            .insert_step(
+                "bot-1",
+                &BotTimelineStep {
+                    id: "step-1".into(),
+                    kind: "user".into(),
+                    text: "Fix header alignment".into(),
+                    timestamp: now,
+                },
+            )
+            .unwrap();
+        store
+            .insert_annotation(
+                "bot-1",
+                &VisualAnnotation {
+                    id: "ann-1".into(),
+                    rect: NormalizedRect {
+                        x: 0.1,
+                        y: 0.2,
+                        width: 0.3,
+                        height: 0.1,
+                    },
+                    note: "Move left by 8px".into(),
+                    url: Some("http://localhost:5173".into()),
+                    selector: Some("header > nav".into()),
+                    element_text: Some("Home".into()),
+                    screenshot_path: None,
+                    console_errors: vec!["TypeError: undefined".into()],
+                    created_at: now,
+                },
+            )
+            .unwrap();
+
+        let restored = store.load_all_bots().unwrap();
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].name, "UI-Polisher");
+        // Transient Coding status downgrades safely to Idle on restart
+        assert_eq!(restored[0].status, BotStatus::Idle);
+        assert_eq!(restored[0].steps.len(), 1);
+        assert_eq!(restored[0].annotations.len(), 1);
+        assert_eq!(
+            restored[0].annotations[0].selector.as_deref(),
+            Some("header > nav")
+        );
+        assert_eq!(restored[0].annotations[0].console_errors.len(), 1);
+
+        store.delete_bot("bot-1").unwrap();
+        assert!(store.load_all_bots().unwrap().is_empty());
+    }
+}

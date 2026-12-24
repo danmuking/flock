@@ -3,38 +3,68 @@ use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex as StdMutex};
 
+use base64::Engine;
 use chrono::Utc;
-use portable_pty::{native_pty_system, CommandBuilder, PtySize};
+use portable_pty::{native_pty_system, PtySize};
 use tokio::sync::{broadcast, RwLock};
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
+use crate::cdp::CdpSession;
+use crate::cli_parser::parse_cli_output;
 use crate::guard::{evaluate_command, GuardDecision};
 use crate::protocol::{
-    AgentRuntime, BotState, BotStatus, BotTimelineStep, CreateBotRequest, NormalizedRect,
-    ServerEvent, VisualAnnotation,
+    AgentRuntime, BotDiffSummary, BotState, BotStatus, BotTimelineStep, BrowserAction,
+    CreateBotRequest, MergeResult, NormalizedRect, SandboxMode, ServerEvent, VisualAnnotation,
 };
+use crate::sandbox::build_sandboxed_command;
+use crate::storage::Storage;
 use crate::vision::format_annotation_prompt;
-use crate::workspace::{cleanup_workspace, provision_workspace};
+use crate::workspace::{
+    cleanup_workspace, get_diff_summary, merge_worktree_to_main, provision_workspace,
+};
 
 struct LiveBotEntry {
     state: BotState,
-    is_worktree: bool,
     pty_writer: Option<Arc<StdMutex<Box<dyn Write + Send>>>>,
+    cdp: Option<Arc<CdpSession>>,
 }
 
 #[derive(Clone)]
 pub struct BotManager {
     bots: Arc<RwLock<HashMap<String, LiveBotEntry>>>,
     events: broadcast::Sender<ServerEvent>,
+    storage: Arc<Storage>,
+    daemon_port: u16,
 }
 
 impl BotManager {
-    pub fn new() -> Self {
+    pub fn new(storage: Arc<Storage>, daemon_port: u16) -> Self {
         let (events, _) = broadcast::channel(512);
+        let mut initial_map = HashMap::new();
+
+        match storage.load_all_bots() {
+            Ok(persisted) => {
+                info!("Restored {} persisted Bot(s) from SQLite", persisted.len());
+                for bot in persisted {
+                    initial_map.insert(
+                        bot.id.clone(),
+                        LiveBotEntry {
+                            state: bot,
+                            pty_writer: None,
+                            cdp: None,
+                        },
+                    );
+                }
+            }
+            Err(err) => warn!("Failed to load persisted bots: {err}"),
+        }
+
         Self {
-            bots: Arc::new(RwLock::new(HashMap::new())),
+            bots: Arc::new(RwLock::new(initial_map)),
             events,
+            storage,
+            daemon_port,
         }
     }
 
@@ -58,6 +88,7 @@ impl BotManager {
             .unwrap_or_else(|| format!("Bot-{short_id}"));
 
         let runtime = req.runtime.unwrap_or_default();
+        let sandbox_mode = req.sandbox_mode.unwrap_or_default();
         let repo_path = req
             .repo_path
             .filter(|s| !s.trim().is_empty())
@@ -87,14 +118,18 @@ impl BotManager {
             name,
             goal: req.goal.clone(),
             runtime: runtime.clone(),
+            sandbox_mode,
             status: BotStatus::Thinking,
             summary: format!("Starting task: {}", truncate(&req.goal, 64)),
             repo_path: repo_path.clone(),
             workdir: isolated.workdir.to_string_lossy().to_string(),
             branch: isolated.branch,
-            preview_url,
-            cdp_endpoint: None,
-            steps: vec![initial_step],
+            is_worktree: isolated.is_worktree,
+            preview_url: preview_url.clone(),
+            cdp_connected: false,
+            cdp_port: None,
+            pending_approval: None,
+            steps: vec![initial_step.clone()],
             annotations: vec![],
             created_at: now,
             updated_at: now,
@@ -110,7 +145,13 @@ impl BotManager {
                     AgentRuntime::Simulated => String::new(),
                 });
 
-                match self.spawn_pty_process(&bot_id, &isolated.workdir, &cmd_line) {
+                match self.spawn_pty_process(
+                    &bot_id,
+                    &runtime,
+                    sandbox_mode,
+                    &isolated.workdir,
+                    &cmd_line,
+                ) {
                     Ok(writer) => Some(writer),
                     Err(err) => {
                         warn!("PTY spawn failed for {bot_id}: {err}; falling back to simulated");
@@ -126,17 +167,33 @@ impl BotManager {
                 bot_id.clone(),
                 LiveBotEntry {
                     state: bot_state.clone(),
-                    is_worktree: isolated.is_worktree,
                     pty_writer: pty_writer.clone(),
+                    cdp: None,
                 },
             );
         }
+
+        let _ = self.storage.upsert_bot(&bot_state);
+        let _ = self.storage.insert_step(&bot_id, &initial_step);
 
         let _ = self.events.send(ServerEvent::BotUpdated {
             bot: bot_state.clone(),
         });
 
-        // Kick off initial goal either through PTY or simulated loop
+        // Auto-attach isolated headless Chromium CDP session when preview_url is HTTP(S) or explicitly requested
+        let should_attach_cdp = req
+            .enable_cdp
+            .unwrap_or_else(|| preview_url.starts_with("http://") || preview_url.starts_with("https://"));
+
+        if should_attach_cdp {
+            let mgr = self.clone();
+            let id_c = bot_id.clone();
+            let url_c = preview_url.clone();
+            tokio::spawn(async move {
+                mgr.attach_cdp_session(&id_c, &url_c).await;
+            });
+        }
+
         if let Some(writer) = pty_writer {
             if let Ok(mut guard) = writer.lock() {
                 let _ = writeln!(guard, "{}", req.goal);
@@ -146,33 +203,43 @@ impl BotManager {
             self.spawn_simulated_turn(bot_id.clone(), req.goal.clone());
         }
 
-        info!("Created bot {} ({:?})", bot_state.id, bot_state.runtime);
+        info!("Created bot {} ({:?}, {:?})", bot_state.id, bot_state.runtime, sandbox_mode);
         Ok(bot_state)
     }
 
     pub async fn send_message(&self, bot_id: &str, text: String) -> Result<(), String> {
         if let GuardDecision::Block { reason } = evaluate_command(&text) {
-            self.push_step(bot_id, "guard", format!("Blocked: {reason}"), Some(BotStatus::NeedsInput), Some(reason.clone()))
-                .await;
+            self.push_step(
+                bot_id,
+                "guard",
+                format!("Blocked: {reason}"),
+                Some(BotStatus::NeedsInput),
+                Some(reason.clone()),
+            )
+            .await;
             return Err(reason);
         }
+
+        let step = BotTimelineStep {
+            id: Uuid::new_v4().to_string(),
+            kind: "user".to_string(),
+            text: text.clone(),
+            timestamp: Utc::now(),
+        };
 
         let writer = {
             let mut map = self.bots.write().await;
             let entry = map
                 .get_mut(bot_id)
                 .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
-            let now = Utc::now();
-            entry.state.steps.push(BotTimelineStep {
-                id: Uuid::new_v4().to_string(),
-                kind: "user".to_string(),
-                text: text.clone(),
-                timestamp: now,
-            });
+            entry.state.steps.push(step.clone());
             entry.state.status = BotStatus::Thinking;
+            entry.state.pending_approval = None;
             entry.state.summary = format!("Processing: {}", truncate(&text, 60));
-            entry.state.updated_at = now;
+            entry.state.updated_at = step.timestamp;
             let snapshot = entry.state.clone();
+            let _ = self.storage.upsert_bot(&snapshot);
+            let _ = self.storage.insert_step(bot_id, &step);
             let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
             entry.pty_writer.clone()
         };
@@ -189,25 +256,142 @@ impl BotManager {
         Ok(())
     }
 
+    /// Responds to an interactive approval prompt (e.g. Claude Code `[y/n]`) directly from the UI.
+    pub async fn respond_approval(&self, bot_id: &str, approve: bool) -> Result<(), String> {
+        let (writer, reply_text) = {
+            let mut map = self.bots.write().await;
+            let entry = map
+                .get_mut(bot_id)
+                .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+
+            let input = entry
+                .state
+                .pending_approval
+                .take()
+                .map(|a| if approve { a.approve_input } else { a.deny_input })
+                .unwrap_or_else(|| if approve { "y".into() } else { "n".into() });
+
+            let step = BotTimelineStep {
+                id: Uuid::new_v4().to_string(),
+                kind: "approval".into(),
+                text: if approve {
+                    "Approved pending Bot action".into()
+                } else {
+                    "Denied pending Bot action".into()
+                },
+                timestamp: Utc::now(),
+            };
+            entry.state.steps.push(step.clone());
+            entry.state.status = if approve {
+                BotStatus::Coding
+            } else {
+                BotStatus::Idle
+            };
+            entry.state.summary = step.text.clone();
+            entry.state.updated_at = step.timestamp;
+            let snapshot = entry.state.clone();
+            let _ = self.storage.upsert_bot(&snapshot);
+            let _ = self.storage.insert_step(bot_id, &step);
+            let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
+
+            (entry.pty_writer.clone(), input)
+        };
+
+        if let Some(writer) = writer {
+            if let Ok(mut guard) = writer.lock() {
+                let _ = writeln!(guard, "{reply_text}");
+                let _ = guard.flush();
+            }
+        }
+
+        Ok(())
+    }
+
     pub async fn send_annotation(
         &self,
         bot_id: &str,
         rect: NormalizedRect,
         note: String,
         url: Option<String>,
-        selector: Option<String>,
+        explicit_selector: Option<String>,
     ) -> Result<VisualAnnotation, String> {
+        let (cdp_opt, workdir) = {
+            let map = self.bots.read().await;
+            let entry = map
+                .get(bot_id)
+                .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+            (entry.cdp.clone(), PathBuf::from(&entry.state.workdir))
+        };
+
+        // Enrich annotation via live CDP session (DOM selector, element text, screenshot, console errors)
+        let mut resolved_selector = explicit_selector;
+        let mut element_text = None;
+        let mut screenshot_path = None;
+        let mut console_errors = Vec::new();
+        let mut resolved_url = url;
+
+        let ann_id = Uuid::new_v4().to_string();
+
+        if let Some(cdp) = cdp_opt {
+            let cx = rect.x + rect.width / 2.0;
+            let cy = rect.y + rect.height / 2.0;
+
+            if resolved_selector.is_none() {
+                let inspected = cdp.inspect_element_at(cx, cy).await;
+                resolved_selector = inspected.selector;
+                element_text = inspected.element_text;
+            }
+
+            if resolved_url.is_none() {
+                resolved_url = Some(cdp.current_url().await);
+            }
+
+            console_errors = cdp.get_console_errors().await;
+
+            if let Ok(b64) = cdp.capture_screenshot(80).await {
+                if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(&b64) {
+                    let shots_dir = workdir.join(".flock").join("screenshots");
+                    if std::fs::create_dir_all(&shots_dir).is_ok() {
+                        let path = shots_dir.join(format!("{}.jpg", &ann_id[..8]));
+                        if std::fs::write(&path, bytes).is_ok() {
+                            screenshot_path = Some(path.to_string_lossy().to_string());
+                        }
+                    }
+                }
+                let _ = self.events.send(ServerEvent::BotViewportFrame {
+                    bot_id: bot_id.to_string(),
+                    mime: "image/jpeg".into(),
+                    data_base64: b64,
+                    url: resolved_url.clone().unwrap_or_default(),
+                });
+            }
+        }
+
         let now = Utc::now();
         let annotation = VisualAnnotation {
-            id: Uuid::new_v4().to_string(),
+            id: ann_id,
             rect,
             note: note.clone(),
-            url,
-            selector,
+            url: resolved_url,
+            selector: resolved_selector.clone(),
+            element_text,
+            screenshot_path,
+            console_errors,
             created_at: now,
         };
 
         let formatted_prompt = format_annotation_prompt(&annotation);
+        let step_label = match &resolved_selector {
+            Some(sel) => format!("Pinned `{sel}`: {}", note.trim()),
+            None => format!("Pinned UI feedback: {}", note.trim()),
+        };
+
+        let step = BotTimelineStep {
+            id: Uuid::new_v4().to_string(),
+            kind: "annotation".to_string(),
+            text: step_label,
+            timestamp: now,
+        };
 
         let writer = {
             let mut map = self.bots.write().await;
@@ -216,16 +400,14 @@ impl BotManager {
                 .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
 
             entry.state.annotations.push(annotation.clone());
-            entry.state.steps.push(BotTimelineStep {
-                id: Uuid::new_v4().to_string(),
-                kind: "annotation".to_string(),
-                text: format!("Pinned UI feedback: {}", note.trim()),
-                timestamp: now,
-            });
+            entry.state.steps.push(step.clone());
             entry.state.status = BotStatus::InspectingUi;
             entry.state.summary = format!("Inspecting highlighted UI: {}", truncate(&note, 52));
             entry.state.updated_at = now;
             let snapshot = entry.state.clone();
+            let _ = self.storage.upsert_bot(&snapshot);
+            let _ = self.storage.insert_step(bot_id, &step);
+            let _ = self.storage.insert_annotation(bot_id, &annotation);
             let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
             entry.pty_writer.clone()
         };
@@ -236,23 +418,143 @@ impl BotManager {
                 let _ = guard.flush();
             }
         } else {
-            self.spawn_simulated_visual_fix(bot_id.to_string(), note);
+            self.spawn_simulated_visual_fix(bot_id.to_string(), note, resolved_selector);
         }
 
         Ok(annotation)
     }
 
     pub async fn set_preview_url(&self, bot_id: &str, url: String) -> Result<(), String> {
-        let mut map = self.bots.write().await;
-        let entry = map
-            .get_mut(bot_id)
-            .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
-        entry.state.preview_url = url;
-        entry.state.updated_at = Utc::now();
-        let _ = self.events.send(ServerEvent::BotUpdated {
-            bot: entry.state.clone(),
-        });
+        let cdp_opt = {
+            let mut map = self.bots.write().await;
+            let entry = map
+                .get_mut(bot_id)
+                .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+            entry.state.preview_url = url.clone();
+            entry.state.updated_at = Utc::now();
+            let snapshot = entry.state.clone();
+            let _ = self.storage.upsert_bot(&snapshot);
+            let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
+            entry.cdp.clone()
+        };
+
+        if let Some(cdp) = cdp_opt {
+            cdp.navigate(&url).await?;
+            tokio::time::sleep(std::time::Duration::from_millis(350)).await;
+            self.capture_and_broadcast_frame(bot_id, &cdp).await;
+        } else if url.starts_with("http://") || url.starts_with("https://") || url.starts_with("data:") {
+            let mgr = self.clone();
+            let id_c = bot_id.to_string();
+            let url_c = url.clone();
+            tokio::spawn(async move {
+                mgr.attach_cdp_session(&id_c, &url_c).await;
+            });
+        }
+
         Ok(())
+    }
+
+    pub async fn browser_interact(
+        &self,
+        bot_id: &str,
+        action: BrowserAction,
+    ) -> Result<Option<String>, String> {
+        let cdp = {
+            let map = self.bots.read().await;
+            let entry = map
+                .get(bot_id)
+                .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+            entry
+                .cdp
+                .clone()
+                .ok_or_else(|| "No active CDP browser session attached to this Bot".to_string())?
+        };
+
+        match action {
+            BrowserAction::Click { x, y } => cdp.click_at(x, y).await?,
+            BrowserAction::Type { text } => cdp.type_text(&text).await?,
+            BrowserAction::Scroll { delta_x, delta_y } => cdp.scroll(delta_x, delta_y).await?,
+            BrowserAction::Reload => cdp.reload().await?,
+            BrowserAction::Capture => {}
+        }
+
+        tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+        let frame = self.capture_and_broadcast_frame(bot_id, &cdp).await;
+        Ok(frame)
+    }
+
+    pub async fn get_browser_errors(&self, bot_id: &str) -> Result<Vec<String>, String> {
+        let map = self.bots.read().await;
+        let entry = map
+            .get(bot_id)
+            .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+        if let Some(cdp) = &entry.cdp {
+            Ok(cdp.get_console_errors().await)
+        } else {
+            Ok(vec![])
+        }
+    }
+
+    pub async fn get_diff(&self, bot_id: &str) -> Result<BotDiffSummary, String> {
+        let (repo_path, workdir, branch) = {
+            let map = self.bots.read().await;
+            let entry = map
+                .get(bot_id)
+                .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+            (
+                PathBuf::from(&entry.state.repo_path),
+                PathBuf::from(&entry.state.workdir),
+                entry.state.branch.clone(),
+            )
+        };
+
+        Ok(get_diff_summary(
+            bot_id,
+            &repo_path,
+            &workdir,
+            branch.as_deref(),
+        ))
+    }
+
+    pub async fn merge_bot(&self, bot_id: &str) -> Result<MergeResult, String> {
+        let (name, repo_path, workdir, branch, is_worktree) = {
+            let map = self.bots.read().await;
+            let entry = map
+                .get(bot_id)
+                .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+            (
+                entry.state.name.clone(),
+                PathBuf::from(&entry.state.repo_path),
+                PathBuf::from(&entry.state.workdir),
+                entry.state.branch.clone(),
+                entry.state.is_worktree,
+            )
+        };
+
+        let result = merge_worktree_to_main(
+            bot_id,
+            &name,
+            &repo_path,
+            &workdir,
+            branch.as_deref(),
+            is_worktree,
+        );
+
+        let status = if result.merged {
+            BotStatus::Done
+        } else {
+            BotStatus::NeedsInput
+        };
+        self.push_step(
+            bot_id,
+            "system",
+            result.message.clone(),
+            Some(status),
+            Some(result.message.clone()),
+        )
+        .await;
+
+        Ok(result)
     }
 
     pub async fn stop_bot(&self, bot_id: &str) -> Result<(), String> {
@@ -262,17 +564,17 @@ impl BotManager {
             .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
         if let Some(writer) = &entry.pty_writer {
             if let Ok(mut guard) = writer.lock() {
-                // Send Ctrl+C
                 let _ = guard.write_all(&[0x03]);
                 let _ = guard.flush();
             }
         }
         entry.state.status = BotStatus::Idle;
+        entry.state.pending_approval = None;
         entry.state.summary = "Paused by user".to_string();
         entry.state.updated_at = Utc::now();
-        let _ = self.events.send(ServerEvent::BotUpdated {
-            bot: entry.state.clone(),
-        });
+        let snapshot = entry.state.clone();
+        let _ = self.storage.upsert_bot(&snapshot);
+        let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
         Ok(())
     }
 
@@ -283,11 +585,16 @@ impl BotManager {
         };
 
         if let Some(entry) = removed {
+            if let Some(cdp) = entry.cdp {
+                cdp.shutdown().await;
+            }
             cleanup_workspace(
                 &PathBuf::from(&entry.state.repo_path),
                 &PathBuf::from(&entry.state.workdir),
-                entry.is_worktree,
+                entry.state.branch.as_deref(),
+                entry.state.is_worktree,
             );
+            let _ = self.storage.delete_bot(bot_id);
             let _ = self.events.send(ServerEvent::BotRemoved {
                 bot_id: bot_id.to_string(),
             });
@@ -297,9 +604,75 @@ impl BotManager {
         }
     }
 
+    async fn attach_cdp_session(&self, bot_id: &str, url: &str) {
+        match CdpSession::launch(bot_id, url).await {
+            Ok(session) => {
+                let port = session.port;
+                {
+                    let mut map = self.bots.write().await;
+                    if let Some(entry) = map.get_mut(bot_id) {
+                        entry.cdp = Some(session.clone());
+                        entry.state.cdp_connected = true;
+                        entry.state.cdp_port = Some(port);
+                        entry.state.updated_at = Utc::now();
+                        let _ = self.events.send(ServerEvent::BotUpdated {
+                            bot: entry.state.clone(),
+                        });
+                    } else {
+                        session.shutdown().await;
+                        return;
+                    }
+                }
+
+                // Wait briefly for initial paint, then broadcast first frame + low-overhead periodic refresh
+                tokio::time::sleep(std::time::Duration::from_millis(450)).await;
+                self.capture_and_broadcast_frame(bot_id, &session).await;
+
+                let mgr = self.clone();
+                let id_c = bot_id.to_string();
+                let weak_cdp = Arc::downgrade(&session);
+                tokio::spawn(async move {
+                    let mut ticker = tokio::time::interval(std::time::Duration::from_secs(2));
+                    loop {
+                        ticker.tick().await;
+                        let Some(cdp) = weak_cdp.upgrade() else {
+                            break;
+                        };
+                        let still_exists = mgr.bots.read().await.contains_key(&id_c);
+                        if !still_exists {
+                            break;
+                        }
+                        mgr.capture_and_broadcast_frame(&id_c, &cdp).await;
+                    }
+                });
+            }
+            Err(err) => {
+                warn!("CDP launch skipped/failed for bot {bot_id}: {err}");
+            }
+        }
+    }
+
+    async fn capture_and_broadcast_frame(&self, bot_id: &str, cdp: &CdpSession) -> Option<String> {
+        match cdp.capture_screenshot(68).await {
+            Ok(b64) => {
+                let url = cdp.current_url().await;
+                let _ = self.events.send(ServerEvent::BotViewportFrame {
+                    bot_id: bot_id.to_string(),
+                    mime: "image/jpeg".into(),
+                    data_base64: b64.clone(),
+                    url,
+                });
+                Some(b64)
+            }
+            Err(_) => None,
+        }
+    }
+
     fn spawn_pty_process(
         &self,
         bot_id: &str,
+        runtime: &AgentRuntime,
+        sandbox_mode: SandboxMode,
         workdir: &PathBuf,
         command_line: &str,
     ) -> Result<Arc<StdMutex<Box<dyn Write + Send>>>, String> {
@@ -315,11 +688,16 @@ impl BotManager {
 
         let mut parts = command_line.split_whitespace();
         let program = parts.next().ok_or_else(|| "Empty command".to_string())?;
-        let mut cmd = CommandBuilder::new(program);
-        for arg in parts {
-            cmd.arg(arg);
-        }
-        cmd.cwd(workdir);
+        let args: Vec<String> = parts.map(String::from).collect();
+
+        let cmd = build_sandboxed_command(
+            program,
+            &args,
+            workdir,
+            sandbox_mode,
+            bot_id,
+            self.daemon_port,
+        );
 
         let _child = pair
             .slave
@@ -335,6 +713,7 @@ impl BotManager {
 
         let manager = self.clone();
         let bot_id_owned = bot_id.to_string();
+        let runtime_owned = runtime.clone();
         let rt_handle = tokio::runtime::Handle::current();
 
         tokio::task::spawn_blocking(move || {
@@ -349,16 +728,11 @@ impl BotManager {
                             bot_id: bot_id_owned.clone(),
                             chunk,
                         });
-                        if let Some(line) = clean
-                            .lines()
-                            .map(str::trim)
-                            .find(|l| l.len() > 4)
-                        {
-                            let summary = truncate(line, 72);
+                        if let Some(signal) = parse_cli_output(&runtime_owned, &clean) {
                             let bot_id_c = bot_id_owned.clone();
                             let mgr_c = manager.clone();
                             rt_handle.spawn(async move {
-                                mgr_c.update_summary(&bot_id_c, BotStatus::Coding, summary).await;
+                                mgr_c.apply_cli_signal(&bot_id_c, signal).await;
                             });
                         }
                     }
@@ -373,15 +747,29 @@ impl BotManager {
         Ok(writer_arc)
     }
 
-    async fn update_summary(&self, bot_id: &str, status: BotStatus, summary: String) {
+    async fn apply_cli_signal(&self, bot_id: &str, signal: crate::cli_parser::ParsedCliSignal) {
         let mut map = self.bots.write().await;
         if let Some(entry) = map.get_mut(bot_id) {
-            entry.state.status = status;
-            entry.state.summary = summary;
-            entry.state.updated_at = Utc::now();
-            let _ = self.events.send(ServerEvent::BotUpdated {
-                bot: entry.state.clone(),
-            });
+            let now = Utc::now();
+            entry.state.status = signal.status;
+            entry.state.summary = signal.summary.clone();
+            entry.state.pending_approval = signal.approval;
+            entry.state.updated_at = now;
+
+            if signal.notable_step {
+                let step = BotTimelineStep {
+                    id: Uuid::new_v4().to_string(),
+                    kind: "bot".into(),
+                    text: signal.summary,
+                    timestamp: now,
+                };
+                entry.state.steps.push(step.clone());
+                let _ = self.storage.insert_step(bot_id, &step);
+            }
+
+            let snapshot = entry.state.clone();
+            let _ = self.storage.upsert_bot(&snapshot);
+            let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
         }
     }
 
@@ -396,12 +784,13 @@ impl BotManager {
         let mut map = self.bots.write().await;
         if let Some(entry) = map.get_mut(bot_id) {
             let now = Utc::now();
-            entry.state.steps.push(BotTimelineStep {
+            let step = BotTimelineStep {
                 id: Uuid::new_v4().to_string(),
                 kind: kind.to_string(),
                 text,
                 timestamp: now,
-            });
+            };
+            entry.state.steps.push(step.clone());
             if let Some(st) = status {
                 entry.state.status = st;
             }
@@ -409,16 +798,17 @@ impl BotManager {
                 entry.state.summary = sum;
             }
             entry.state.updated_at = now;
-            let _ = self.events.send(ServerEvent::BotUpdated {
-                bot: entry.state.clone(),
-            });
+            let snapshot = entry.state.clone();
+            let _ = self.storage.upsert_bot(&snapshot);
+            let _ = self.storage.insert_step(bot_id, &step);
+            let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
         }
     }
 
     fn spawn_simulated_turn(&self, bot_id: String, goal: String) {
         let manager = self.clone();
         tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(700)).await;
             manager
                 .push_step(
                     &bot_id,
@@ -429,7 +819,7 @@ impl BotManager {
                 )
                 .await;
 
-            tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
             manager
                 .push_step(
                     &bot_id,
@@ -440,7 +830,7 @@ impl BotManager {
                 )
                 .await;
 
-            tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(900)).await;
             manager
                 .push_step(
                     &bot_id,
@@ -453,21 +843,29 @@ impl BotManager {
         });
     }
 
-    fn spawn_simulated_visual_fix(&self, bot_id: String, note: String) {
+    fn spawn_simulated_visual_fix(
+        &self,
+        bot_id: String,
+        note: String,
+        selector: Option<String>,
+    ) {
         let manager = self.clone();
         tokio::spawn(async move {
-            tokio::time::sleep(std::time::Duration::from_millis(700)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(600)).await;
+            let target = selector
+                .map(|s| format!("`{s}`"))
+                .unwrap_or_else(|| "highlighted UI region".into());
             manager
                 .push_step(
                     &bot_id,
                     "bot",
-                    format!("Located UI element for feedback: \"{}\"", truncate(&note, 48)),
+                    format!("Located {target} for feedback: \"{}\"", truncate(&note, 48)),
                     Some(BotStatus::Coding),
-                    Some("Applying visual fix to source…".into()),
+                    Some(format!("Applying visual fix to {target}…")),
                 )
                 .await;
 
-            tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
+            tokio::time::sleep(std::time::Duration::from_millis(900)).await;
             manager
                 .push_step(
                     &bot_id,

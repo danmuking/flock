@@ -14,6 +14,32 @@ pub enum BotStatus {
     Error,
 }
 
+impl BotStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::Idle => "idle",
+            Self::Thinking => "thinking",
+            Self::Coding => "coding",
+            Self::InspectingUi => "inspecting_ui",
+            Self::NeedsInput => "needs_input",
+            Self::Done => "done",
+            Self::Error => "error",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Self {
+        match s {
+            "thinking" => Self::Thinking,
+            "coding" => Self::Coding,
+            "inspecting_ui" => Self::InspectingUi,
+            "needs_input" => Self::NeedsInput,
+            "done" => Self::Done,
+            "error" => Self::Error,
+            _ => Self::Idle,
+        }
+    }
+}
+
 /// Supported backing agent runtime for a Bot.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -28,6 +54,42 @@ pub enum AgentRuntime {
 impl Default for AgentRuntime {
     fn default() -> Self {
         Self::Simulated
+    }
+}
+
+impl AgentRuntime {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "claude_code",
+            Self::Codex => "codex",
+            Self::Shell => "shell",
+            Self::Simulated => "simulated",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Self {
+        match s {
+            "claude_code" => Self::ClaudeCode,
+            "codex" => Self::Codex,
+            "shell" => Self::Shell,
+            _ => Self::Simulated,
+        }
+    }
+}
+
+/// OS-level sandbox policy applied to a Bot's child processes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SandboxMode {
+    /// CommandGuard + scoped environment variables.
+    Standard,
+    /// OS-level write confinement (macOS Seatbelt sandbox-exec / Linux bubblewrap when available).
+    Strict,
+}
+
+impl Default for SandboxMode {
+    fn default() -> Self {
+        Self::Standard
     }
 }
 
@@ -48,6 +110,9 @@ pub struct VisualAnnotation {
     pub note: String,
     pub url: Option<String>,
     pub selector: Option<String>,
+    pub element_text: Option<String>,
+    pub screenshot_path: Option<String>,
+    pub console_errors: Vec<String>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -55,9 +120,46 @@ pub struct VisualAnnotation {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BotTimelineStep {
     pub id: String,
-    pub kind: String, // "user" | "bot" | "annotation" | "system" | "guard"
+    pub kind: String, // "user" | "bot" | "annotation" | "system" | "guard" | "approval"
     pub text: String,
     pub timestamp: DateTime<Utc>,
+}
+
+/// Pending interactive approval prompt detected from Claude Code / Codex CLI output.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PendingApproval {
+    pub prompt: String,
+    pub approve_input: String,
+    pub deny_input: String,
+}
+
+/// Compact Git diff file entry for the minimal Review & Merge drawer.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DiffFileStat {
+    pub path: String,
+    pub status: String, // "added" | "modified" | "deleted" | "renamed"
+    pub additions: usize,
+    pub deletions: usize,
+}
+
+/// Result of inspecting a Bot's isolated worktree changes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BotDiffSummary {
+    pub bot_id: String,
+    pub branch: Option<String>,
+    pub files: Vec<DiffFileStat>,
+    pub unified_diff: String,
+    pub has_changes: bool,
+}
+
+/// Result of merging a Bot's worktree branch back into the main branch.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MergeResult {
+    pub bot_id: String,
+    pub merged: bool,
+    pub target_branch: String,
+    pub commit_message: Option<String>,
+    pub message: String,
 }
 
 /// Core Bot state synchronized to the Electron/Web UI.
@@ -67,6 +169,7 @@ pub struct BotState {
     pub name: String,
     pub goal: String,
     pub runtime: AgentRuntime,
+    pub sandbox_mode: SandboxMode,
     pub status: BotStatus,
     /// Single-line distilled status shown on the Bot Wall card.
     pub summary: String,
@@ -75,10 +178,14 @@ pub struct BotState {
     /// Actual isolated working directory (auto-managed git worktree or repo_path).
     pub workdir: String,
     pub branch: Option<String>,
+    pub is_worktree: bool,
     /// Live browser URL rendered inside the Bot's viewport.
     pub preview_url: String,
-    /// Optional CDP WebSocket endpoint if attached to a live Chromium/Electron target.
-    pub cdp_endpoint: Option<String>,
+    /// Whether a real headless Chromium CDP session is attached to this Bot.
+    pub cdp_connected: bool,
+    pub cdp_port: Option<u16>,
+    /// Optional pending approval prompt (e.g. Claude Code asking [y/n]).
+    pub pending_approval: Option<PendingApproval>,
     pub steps: Vec<BotTimelineStep>,
     pub annotations: Vec<VisualAnnotation>,
     pub created_at: DateTime<Utc>,
@@ -91,9 +198,23 @@ pub struct CreateBotRequest {
     pub name: Option<String>,
     pub goal: String,
     pub runtime: Option<AgentRuntime>,
+    pub sandbox_mode: Option<SandboxMode>,
     pub repo_path: Option<String>,
     pub preview_url: Option<String>,
     pub command: Option<String>,
+    /// If true (default when preview_url is http/https), attach a dedicated CDP browser session.
+    pub enable_cdp: Option<bool>,
+}
+
+/// Browser remote interaction actions sent from UI Interact mode or Bot HTTP tools.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(tag = "action", rename_all = "snake_case")]
+pub enum BrowserAction {
+    Click { x: f64, y: f64 },
+    Type { text: String },
+    Scroll { delta_x: f64, delta_y: f64 },
+    Reload,
+    Capture,
 }
 
 /// Incoming client commands over WebSocket.
@@ -108,6 +229,10 @@ pub enum ClientCommand {
         bot_id: String,
         text: String,
     },
+    RespondApproval {
+        bot_id: String,
+        approve: bool,
+    },
     SendAnnotation {
         bot_id: String,
         rect: NormalizedRect,
@@ -118,6 +243,10 @@ pub enum ClientCommand {
     SetPreviewUrl {
         bot_id: String,
         url: String,
+    },
+    BrowserInteract {
+        bot_id: String,
+        interaction: BrowserAction,
     },
     StopBot {
         bot_id: String,
@@ -142,6 +271,13 @@ pub enum ServerEvent {
     BotTerminalChunk {
         bot_id: String,
         chunk: String,
+    },
+    /// Live JPEG/PNG frame captured from the Bot's dedicated CDP Chromium viewport.
+    BotViewportFrame {
+        bot_id: String,
+        mime: String,
+        data_base64: String,
+        url: String,
     },
     BotRemoved {
         bot_id: String,

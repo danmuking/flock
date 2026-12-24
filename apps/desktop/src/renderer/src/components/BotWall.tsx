@@ -1,12 +1,23 @@
 import React from 'react'
 import { motion } from 'framer-motion'
-import { Bot, Eye, Globe, Sparkles, Trash2 } from 'lucide-react'
+import {
+  Bot,
+  Check,
+  Eye,
+  Globe,
+  Shield,
+  Sparkles,
+  Trash2,
+  X
+} from 'lucide-react'
 import type { BotState, BotStatus } from '../types/protocol'
 
 interface BotWallProps {
   bots: BotState[]
+  viewportFrames: Record<string, string>
   onSelect: (botId: string) => void
   onRemove: (botId: string) => void
+  onRespondApproval: (botId: string, approve: boolean) => void
 }
 
 const STATUS_META: Record<
@@ -34,9 +45,9 @@ const STATUS_META: Record<
     ring: 'border-indigo-500/50 shadow-[0_0_24px_rgba(99,102,241,0.14)]'
   },
   needs_input: {
-    label: 'Needs Input',
+    label: 'Needs Approval',
     dot: 'bg-amber-400 animate-ping',
-    ring: 'border-amber-400/50'
+    ring: 'border-amber-400/60 shadow-[0_0_24px_rgba(251,191,36,0.12)]'
   },
   done: {
     label: 'Ready',
@@ -52,8 +63,10 @@ const STATUS_META: Record<
 
 export const BotWall: React.FC<BotWallProps> = ({
   bots,
+  viewportFrames,
   onSelect,
-  onRemove
+  onRemove,
+  onRespondApproval
 }) => {
   if (bots.length === 0) {
     return (
@@ -65,9 +78,9 @@ export const BotWall: React.FC<BotWallProps> = ({
           Your Flock is ready
         </h2>
         <p className="mt-1.5 max-w-md text-sm text-zinc-400">
-          Dispatch one or more Bots below. Each Bot runs in an invisible isolated
-          workspace with its own live browser viewport you can draw on at any
-          time.
+          Dispatch one or more Bots below. Each Bot runs in an invisible
+          isolated workspace with its own headless Chromium viewport you can
+          draw on at any time.
         </p>
       </div>
     )
@@ -78,6 +91,7 @@ export const BotWall: React.FC<BotWallProps> = ({
       <div className="mx-auto grid max-w-7xl grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
         {bots.map((bot) => {
           const meta = STATUS_META[bot.status]
+          const frameSrc = viewportFrames[bot.id]
           const hasLiveUrl =
             bot.preview_url &&
             bot.preview_url !== 'about:blank' &&
@@ -90,9 +104,15 @@ export const BotWall: React.FC<BotWallProps> = ({
               onClick={() => onSelect(bot.id)}
               className={`group relative flex cursor-pointer flex-col overflow-hidden rounded-2xl border bg-zinc-900/70 backdrop-blur-md transition-colors hover:bg-zinc-900/90 ${meta.ring}`}
             >
-              {/* Live visual thumbnail viewport */}
+              {/* Live visual thumbnail viewport (prefers real CDP frame over iframe) */}
               <div className="relative h-44 w-full overflow-hidden border-b border-white/5 bg-zinc-950">
-                {hasLiveUrl ? (
+                {frameSrc ? (
+                  <img
+                    src={frameSrc}
+                    alt={`${bot.name} live viewport`}
+                    className="h-full w-full object-cover object-top"
+                  />
+                ) : hasLiveUrl ? (
                   <iframe
                     src={bot.preview_url}
                     title={bot.name}
@@ -107,10 +127,15 @@ export const BotWall: React.FC<BotWallProps> = ({
                   </div>
                 )}
 
-                {/* Subtle status pill overlay */}
+                {/* Status pill overlay */}
                 <div className="absolute left-3 top-3 flex items-center gap-1.5 rounded-full border border-white/10 bg-zinc-950/80 px-2.5 py-1 text-[11px] font-medium text-zinc-200 backdrop-blur-md">
                   <span className={`h-2 w-2 rounded-full ${meta.dot}`} />
                   {meta.label}
+                  {bot.cdp_connected && (
+                    <span className="ml-1 rounded bg-indigo-500/20 px-1 text-[9px] text-indigo-300">
+                      CDP
+                    </span>
+                  )}
                 </div>
 
                 {/* Quick delete on hover */}
@@ -135,6 +160,14 @@ export const BotWall: React.FC<BotWallProps> = ({
                     <span className="truncate text-sm font-medium text-zinc-100">
                       {bot.name}
                     </span>
+                    {bot.sandbox_mode === 'strict' && (
+                      <span
+                        title="OS-level strict sandbox active"
+                        className="inline-flex shrink-0"
+                      >
+                        <Shield className="h-3.5 w-3.5 text-emerald-400" />
+                      </span>
+                    )}
                   </div>
                   <span className="shrink-0 rounded-md border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] uppercase tracking-wider text-zinc-400">
                     {bot.runtime.replace('_', ' ')}
@@ -145,15 +178,44 @@ export const BotWall: React.FC<BotWallProps> = ({
                   {bot.summary}
                 </p>
 
-                <div className="mt-1 flex items-center justify-between text-[11px] text-zinc-500">
-                  <span className="truncate">{bot.goal}</span>
-                  {bot.annotations.length > 0 && (
-                    <span className="ml-2 flex shrink-0 items-center gap-1 text-indigo-400">
-                      <Eye className="h-3 w-3" />
-                      {bot.annotations.length}
+                {/* Inline one-click approval bar when CLI asks [y/n] */}
+                {bot.pending_approval ? (
+                  <div
+                    onClick={(e) => e.stopPropagation()}
+                    className="mt-1.5 flex items-center justify-between gap-2 rounded-xl border border-amber-400/30 bg-amber-500/10 px-2.5 py-1.5"
+                  >
+                    <span className="truncate text-[11px] text-amber-200">
+                      {bot.pending_approval.prompt}
                     </span>
-                  )}
-                </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => onRespondApproval(bot.id, true)}
+                        className="flex h-6 items-center gap-1 rounded-md bg-emerald-500 px-2 text-[11px] font-medium text-white hover:bg-emerald-400"
+                      >
+                        <Check className="h-3 w-3" />
+                        Allow
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => onRespondApproval(bot.id, false)}
+                        className="flex h-6 items-center gap-1 rounded-md border border-white/10 bg-zinc-900 px-2 text-[11px] text-zinc-300 hover:text-rose-300"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="mt-1 flex items-center justify-between text-[11px] text-zinc-500">
+                    <span className="truncate">{bot.goal}</span>
+                    {bot.annotations.length > 0 && (
+                      <span className="ml-2 flex shrink-0 items-center gap-1 text-indigo-400">
+                        <Eye className="h-3 w-3" />
+                        {bot.annotations.length}
+                      </span>
+                    )}
+                  </div>
+                )}
               </div>
             </motion.div>
           )

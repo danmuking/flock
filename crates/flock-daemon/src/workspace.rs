@@ -2,6 +2,8 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use tracing::{info, warn};
 
+use crate::protocol::{BotDiffSummary, DiffFileStat, MergeResult};
+
 /// Result of provisioning an invisible isolated workspace for a Bot.
 #[derive(Debug, Clone)]
 pub struct IsolatedWorkspace {
@@ -14,15 +16,7 @@ pub struct IsolatedWorkspace {
 /// is a valid git repository. Falls back cleanly to `repo_path` otherwise so the user
 /// never has to manually configure git worktrees.
 pub fn provision_workspace(repo_path: &Path, bot_id: &str) -> IsolatedWorkspace {
-    let is_git = Command::new("git")
-        .arg("-C")
-        .arg(repo_path)
-        .args(["rev-parse", "--is-inside-work-tree"])
-        .output()
-        .map(|o| o.status.success())
-        .unwrap_or(false);
-
-    if !is_git {
+    if !is_git_repo(repo_path) {
         return IsolatedWorkspace {
             workdir: repo_path.to_path_buf(),
             branch: None,
@@ -84,8 +78,8 @@ pub fn provision_workspace(repo_path: &Path, bot_id: &str) -> IsolatedWorkspace 
     }
 }
 
-/// Cleans up a previously created invisible git worktree.
-pub fn cleanup_workspace(repo_path: &Path, workdir: &Path, is_worktree: bool) {
+/// Cleans up a previously created invisible git worktree and optional temporary branch.
+pub fn cleanup_workspace(repo_path: &Path, workdir: &Path, branch: Option<&str>, is_worktree: bool) {
     if !is_worktree {
         return;
     }
@@ -95,4 +89,304 @@ pub fn cleanup_workspace(repo_path: &Path, workdir: &Path, is_worktree: bool) {
         .args(["worktree", "remove", "--force"])
         .arg(workdir)
         .output();
+
+    if let Some(br) = branch {
+        let _ = Command::new("git")
+            .arg("-C")
+            .arg(repo_path)
+            .args(["branch", "-D", br])
+            .output();
+    }
+}
+
+/// Computes a compact diff summary (file stats + bounded unified diff) for a Bot's workspace,
+/// including both committed changes on its branch and uncommitted/untracked files.
+pub fn get_diff_summary(
+    bot_id: &str,
+    repo_path: &Path,
+    workdir: &Path,
+    branch: Option<&str>,
+) -> BotDiffSummary {
+    if !is_git_repo(workdir) {
+        return BotDiffSummary {
+            bot_id: bot_id.to_string(),
+            branch: branch.map(String::from),
+            files: vec![],
+            unified_diff: String::new(),
+            has_changes: false,
+        };
+    }
+
+    let base_ref = detect_default_branch(repo_path).unwrap_or_else(|| "HEAD".to_string());
+    let mut files = Vec::new();
+
+    // 1. Committed + working tree diff against base_ref
+    let numstat = Command::new("git")
+        .arg("-C")
+        .arg(workdir)
+        .args(["diff", "--numstat", &base_ref])
+        .output();
+
+    if let Ok(out) = numstat {
+        if out.status.success() {
+            let text = String::from_utf8_lossy(&out.stdout);
+            for line in text.lines() {
+                let parts: Vec<&str> = line.split('\t').collect();
+                if parts.len() >= 3 {
+                    let additions = parts[0].parse::<usize>().unwrap_or(0);
+                    let deletions = parts[1].parse::<usize>().unwrap_or(0);
+                    let path = parts[2].to_string();
+                    files.push(DiffFileStat {
+                        path,
+                        status: "modified".into(),
+                        additions,
+                        deletions,
+                    });
+                }
+            }
+        }
+    }
+
+    // 2. Untracked new files
+    let untracked = Command::new("git")
+        .arg("-C")
+        .arg(workdir)
+        .args(["ls-files", "--others", "--exclude-standard"])
+        .output();
+
+    if let Ok(out) = untracked {
+        if out.status.success() {
+            let text = String::from_utf8_lossy(&out.stdout);
+            for line in text.lines().map(str::trim).filter(|l| !l.is_empty()) {
+                if !files.iter().any(|f| f.path == line) {
+                    let line_count = std::fs::read_to_string(workdir.join(line))
+                        .map(|c| c.lines().count())
+                        .unwrap_or(0);
+                    files.push(DiffFileStat {
+                        path: line.to_string(),
+                        status: "added".into(),
+                        additions: line_count,
+                        deletions: 0,
+                    });
+                }
+            }
+        }
+    }
+
+    // 3. Bounded unified diff (capped at 40KB for crisp UI rendering)
+    let diff_out = Command::new("git")
+        .arg("-C")
+        .arg(workdir)
+        .args(["diff", &base_ref])
+        .output();
+
+    let mut unified_diff = diff_out
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).to_string())
+        .unwrap_or_default();
+
+    if unified_diff.len() > 40_000 {
+        unified_diff.truncate(40_000);
+        unified_diff.push_str("\n... (diff truncated for preview)\n");
+    }
+
+    let has_changes = !files.is_empty() || !unified_diff.trim().is_empty();
+
+    BotDiffSummary {
+        bot_id: bot_id.to_string(),
+        branch: branch.map(String::from),
+        files,
+        unified_diff,
+        has_changes,
+    }
+}
+
+/// Commits any pending worktree edits on the Bot's branch and merges it back into the repo's
+/// primary branch using `--no-ff`. Cleans up the invisible worktree on success.
+pub fn merge_worktree_to_main(
+    bot_id: &str,
+    bot_name: &str,
+    repo_path: &Path,
+    workdir: &Path,
+    branch: Option<&str>,
+    is_worktree: bool,
+) -> MergeResult {
+    let target_branch = detect_default_branch(repo_path).unwrap_or_else(|| "main".to_string());
+
+    let Some(bot_branch) = branch else {
+        return MergeResult {
+            bot_id: bot_id.to_string(),
+            merged: false,
+            target_branch,
+            commit_message: None,
+            message: "Bot is not running on an isolated git worktree branch.".into(),
+        };
+    };
+
+    // 1. Auto-stage & commit any uncommitted changes inside the Bot's worktree
+    let status_out = Command::new("git")
+        .arg("-C")
+        .arg(workdir)
+        .args(["status", "--porcelain"])
+        .output();
+
+    let has_dirty = status_out
+        .ok()
+        .map(|o| !String::from_utf8_lossy(&o.stdout).trim().is_empty())
+        .unwrap_or(false);
+
+    let commit_msg = format!("flock({bot_name}): apply bot changes");
+    if has_dirty {
+        let _ = Command::new("git")
+            .arg("-C")
+            .arg(workdir)
+            .args(["add", "-A"])
+            .output();
+
+        let commit = Command::new("git")
+            .arg("-C")
+            .arg(workdir)
+            .args(["commit", "-m", &commit_msg])
+            .output();
+
+        match commit {
+            Ok(out) if !out.status.success() => {
+                let err = String::from_utf8_lossy(&out.stderr).to_string();
+                return MergeResult {
+                    bot_id: bot_id.to_string(),
+                    merged: false,
+                    target_branch,
+                    commit_message: None,
+                    message: format!("Failed to commit worktree changes: {err}"),
+                };
+            }
+            Err(err) => {
+                return MergeResult {
+                    bot_id: bot_id.to_string(),
+                    merged: false,
+                    target_branch,
+                    commit_message: None,
+                    message: format!("Git commit error: {err}"),
+                };
+            }
+            _ => {}
+        }
+    }
+
+    // 2. Merge bot branch into the main repository
+    let merge = Command::new("git")
+        .arg("-C")
+        .arg(repo_path)
+        .args(["merge", "--no-ff", bot_branch, "-m", &format!("Merge {bot_branch} ({bot_name})")])
+        .output();
+
+    match merge {
+        Ok(out) if out.status.success() => {
+            cleanup_workspace(repo_path, workdir, Some(bot_branch), is_worktree);
+            MergeResult {
+                bot_id: bot_id.to_string(),
+                merged: true,
+                target_branch: target_branch.clone(),
+                commit_message: Some(commit_msg),
+                message: format!("Merged `{bot_branch}` into `{target_branch}` and cleaned up workspace."),
+            }
+        }
+        Ok(out) => {
+            // Abort partial merge conflict so the main repo stays clean
+            let _ = Command::new("git")
+                .arg("-C")
+                .arg(repo_path)
+                .args(["merge", "--abort"])
+                .output();
+            let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+            let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+            MergeResult {
+                bot_id: bot_id.to_string(),
+                merged: false,
+                target_branch,
+                commit_message: None,
+                message: format!("Merge conflict or error (aborted cleanly): {stderr} {stdout}").trim().to_string(),
+            }
+        }
+        Err(err) => MergeResult {
+            bot_id: bot_id.to_string(),
+            merged: false,
+            target_branch,
+            commit_message: None,
+            message: format!("Failed to invoke git merge: {err}"),
+        },
+    }
+}
+
+fn is_git_repo(path: &Path) -> bool {
+    Command::new("git")
+        .arg("-C")
+        .arg(path)
+        .args(["rev-parse", "--is-inside-work-tree"])
+        .output()
+        .map(|o| o.status.success())
+        .unwrap_or(false)
+}
+
+fn detect_default_branch(repo_path: &Path) -> Option<String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(repo_path)
+        .args(["rev-parse", "--abbrev-ref", "HEAD"])
+        .output()
+        .ok()?;
+    if out.status.success() {
+        let name = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if !name.is_empty() && name != "HEAD" {
+            return Some(name);
+        }
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn provisions_diffs_and_merges_isolated_worktree() {
+        let tmp = std::env::temp_dir().join(format!("flock-wt-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp).unwrap();
+
+        // Init repo with an initial commit
+        assert!(Command::new("git").arg("-C").arg(&tmp).args(["init", "-b", "main"]).status().unwrap().success());
+        assert!(Command::new("git").arg("-C").arg(&tmp).args(["config", "user.email", "test@flock.dev"]).status().unwrap().success());
+        assert!(Command::new("git").arg("-C").arg(&tmp).args(["config", "user.name", "Flock Test"]).status().unwrap().success());
+        std::fs::write(tmp.join("README.md"), "hello\n").unwrap();
+        assert!(Command::new("git").arg("-C").arg(&tmp).args(["add", "."]).status().unwrap().success());
+        assert!(Command::new("git").arg("-C").arg(&tmp).args(["commit", "-m", "init"]).status().unwrap().success());
+
+        // Provision worktree for a bot
+        let ws = provision_workspace(&tmp, "12345678-test");
+        assert!(ws.is_worktree);
+        assert!(ws.branch.is_some());
+
+        // Bot writes a new file inside its isolated worktree
+        std::fs::write(ws.workdir.join("feature.txt"), "line1\nline2\n").unwrap();
+
+        let diff = get_diff_summary("12345678", &tmp, &ws.workdir, ws.branch.as_deref());
+        assert!(diff.has_changes);
+        assert!(diff.files.iter().any(|f| f.path == "feature.txt" && f.status == "added"));
+
+        // Merge back to main
+        let res = merge_worktree_to_main(
+            "12345678",
+            "Bot-1",
+            &tmp,
+            &ws.workdir,
+            ws.branch.as_deref(),
+            ws.is_worktree,
+        );
+        assert!(res.merged, "Merge failed: {}", res.message);
+        assert!(tmp.join("feature.txt").exists());
+        assert!(!ws.workdir.exists());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }

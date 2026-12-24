@@ -8,6 +8,7 @@ export type BotStatus =
   | 'error'
 
 export type AgentRuntime = 'claude_code' | 'codex' | 'shell' | 'simulated'
+export type SandboxMode = 'standard' | 'strict'
 
 export interface NormalizedRect {
   x: number
@@ -22,14 +23,46 @@ export interface VisualAnnotation {
   note: string
   url?: string | null
   selector?: string | null
+  element_text?: string | null
+  screenshot_path?: string | null
+  console_errors: string[]
   created_at: string
 }
 
 export interface BotTimelineStep {
   id: string
-  kind: 'user' | 'bot' | 'annotation' | 'system' | 'guard' | string
+  kind: 'user' | 'bot' | 'annotation' | 'system' | 'guard' | 'approval' | string
   text: string
   timestamp: string
+}
+
+export interface PendingApproval {
+  prompt: string
+  approve_input: string
+  deny_input: string
+}
+
+export interface DiffFileStat {
+  path: string
+  status: string
+  additions: number
+  deletions: number
+}
+
+export interface BotDiffSummary {
+  bot_id: string
+  branch?: string | null
+  files: DiffFileStat[]
+  unified_diff: string
+  has_changes: boolean
+}
+
+export interface MergeResult {
+  bot_id: string
+  merged: boolean
+  target_branch: string
+  commit_message?: string | null
+  message: string
 }
 
 export interface BotState {
@@ -37,13 +70,17 @@ export interface BotState {
   name: string
   goal: string
   runtime: AgentRuntime
+  sandbox_mode: SandboxMode
   status: BotStatus
   summary: string
   repo_path: string
   workdir: string
   branch?: string | null
+  is_worktree: boolean
   preview_url: string
-  cdp_endpoint?: string | null
+  cdp_connected: boolean
+  cdp_port?: number | null
+  pending_approval?: PendingApproval | null
   steps: BotTimelineStep[]
   annotations: VisualAnnotation[]
   created_at: string
@@ -54,16 +91,32 @@ export interface CreateBotRequest {
   name?: string
   goal: string
   runtime?: AgentRuntime
+  sandbox_mode?: SandboxMode
   repo_path?: string
   preview_url?: string
   command?: string
+  enable_cdp?: boolean
 }
+
+export type BrowserAction =
+  | { action: 'click'; x: number; y: number }
+  | { action: 'type'; text: string }
+  | { action: 'scroll'; delta_x: number; delta_y: number }
+  | { action: 'reload' }
+  | { action: 'capture' }
 
 export type ServerEvent =
   | { type: 'pong' }
   | { type: 'snapshot'; bots: BotState[] }
   | { type: 'bot_updated'; bot: BotState }
   | { type: 'bot_terminal_chunk'; bot_id: string; chunk: string }
+  | {
+      type: 'bot_viewport_frame'
+      bot_id: string
+      mime: string
+      data_base64: string
+      url: string
+    }
   | { type: 'bot_removed'; bot_id: string }
   | { type: 'error'; message: string }
 

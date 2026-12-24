@@ -1,37 +1,57 @@
-import React, { useState } from 'react'
+import React, { useRef, useState } from 'react'
 import { motion } from 'framer-motion'
 import {
   ArrowLeft,
+  Check,
   Crosshair,
+  GitMerge,
   Globe,
   MousePointerClick,
   RefreshCw,
   Send,
   Square,
-  Terminal
+  Terminal,
+  X
 } from 'lucide-react'
-import type { BotState, NormalizedRect } from '../types/protocol'
+import type {
+  BotDiffSummary,
+  BotState,
+  BrowserAction,
+  MergeResult,
+  NormalizedRect
+} from '../types/protocol'
 import { AnnotationCanvas } from './AnnotationCanvas'
 
 interface FocusViewProps {
   bot: BotState
   terminalLog: string
+  viewportFrame?: string
   onBack: () => void
   onSendMessage: (text: string) => void
+  onRespondApproval: (approve: boolean) => void
   onSendAnnotation: (rect: NormalizedRect, note: string, url?: string) => void
   onSetPreviewUrl: (url: string) => void
+  onBrowserInteract: (action: BrowserAction) => void
   onStop: () => void
+  onFetchDiff: () => Promise<BotDiffSummary>
+  onMerge: () => Promise<MergeResult>
 }
 
 export const FocusView: React.FC<FocusViewProps> = ({
   bot,
   terminalLog,
+  viewportFrame,
   onBack,
   onSendMessage,
+  onRespondApproval,
   onSendAnnotation,
   onSetPreviewUrl,
-  onStop
+  onBrowserInteract,
+  onStop,
+  onFetchDiff,
+  onMerge
 }) => {
+  const viewportRef = useRef<HTMLDivElement | null>(null)
   const [mode, setMode] = useState<'interact' | 'annotate'>('annotate')
   const [urlInput, setUrlInput] = useState(
     bot.preview_url === 'about:blank' ? 'http://localhost:5173' : bot.preview_url
@@ -39,6 +59,13 @@ export const FocusView: React.FC<FocusViewProps> = ({
   const [reloadKey, setReloadKey] = useState(0)
   const [chatInput, setChatInput] = useState('')
   const [showRawTerminal, setShowRawTerminal] = useState(false)
+
+  // Minimal Review & Merge drawer state
+  const [reviewOpen, setReviewOpen] = useState(false)
+  const [diffSummary, setDiffSummary] = useState<BotDiffSummary | null>(null)
+  const [diffLoading, setDiffLoading] = useState(false)
+  const [mergeBusy, setMergeBusy] = useState(false)
+  const [mergeResult, setMergeResult] = useState<MergeResult | null>(null)
 
   const hasLiveUrl =
     bot.preview_url &&
@@ -63,10 +90,51 @@ export const FocusView: React.FC<FocusViewProps> = ({
     setChatInput('')
   }
 
+  const handleCdpClick = (e: React.MouseEvent<HTMLImageElement>) => {
+    if (mode !== 'interact' || !viewportRef.current) return
+    const rect = viewportRef.current.getBoundingClientRect()
+    const x = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width))
+    const y = Math.min(1, Math.max(0, (e.clientY - rect.top) / rect.height))
+    onBrowserInteract({ action: 'click', x, y })
+  }
+
+  const handleCdpWheel = (e: React.WheelEvent<HTMLImageElement>) => {
+    if (mode !== 'interact') return
+    onBrowserInteract({
+      action: 'scroll',
+      delta_x: e.deltaX,
+      delta_y: e.deltaY
+    })
+  }
+
+  const openReviewDrawer = async () => {
+    setReviewOpen(true)
+    setMergeResult(null)
+    setDiffLoading(true)
+    try {
+      const diff = await onFetchDiff()
+      setDiffSummary(diff)
+    } catch {
+      setDiffSummary(null)
+    } finally {
+      setDiffLoading(false)
+    }
+  }
+
+  const handleMerge = async () => {
+    setMergeBusy(true)
+    try {
+      const res = await onMerge()
+      setMergeResult(res)
+    } finally {
+      setMergeBusy(false)
+    }
+  }
+
   return (
     <motion.div
       layoutId={`bot-card-${bot.id}`}
-      className="flex h-full w-full flex-col bg-zinc-950"
+      className="relative flex h-full w-full flex-col bg-zinc-950"
     >
       {/* Minimal Focus Top Bar */}
       <div className="flex h-12 shrink-0 items-center justify-between border-b border-white/10 px-4">
@@ -86,8 +154,8 @@ export const FocusView: React.FC<FocusViewProps> = ({
           <span className="truncate text-xs text-zinc-500">{bot.summary}</span>
         </div>
 
-        {/* Mode toggle: Interact vs Annotate */}
         <div className="flex items-center gap-2">
+          {/* Mode toggle: Interact vs Annotate */}
           <div className="flex items-center rounded-lg border border-white/10 bg-zinc-900 p-0.5 text-xs">
             <button
               type="button"
@@ -117,6 +185,15 @@ export const FocusView: React.FC<FocusViewProps> = ({
 
           <button
             type="button"
+            onClick={() => void openReviewDrawer()}
+            className="flex h-7 items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-2.5 text-xs font-medium text-indigo-200 hover:bg-indigo-500/20"
+          >
+            <GitMerge className="h-3.5 w-3.5" />
+            Review & Merge
+          </button>
+
+          <button
+            type="button"
             onClick={onStop}
             className="flex h-7 items-center gap-1 rounded-lg border border-white/10 px-2.5 text-xs text-zinc-300 hover:border-rose-500/40 hover:text-rose-300"
           >
@@ -128,7 +205,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
 
       {/* 75% Live Visual Viewport + 25% Minimal Timeline */}
       <div className="flex min-h-0 flex-1">
-        {/* Left 75%: Browser Viewport + Annotation Overlay */}
+        {/* Left 75%: CDP Live Viewport (or iframe fallback) + Annotation Overlay */}
         <div className="flex flex-[3] flex-col border-r border-white/10 bg-zinc-900/40">
           <form
             onSubmit={handleUrlSubmit}
@@ -141,9 +218,20 @@ export const FocusView: React.FC<FocusViewProps> = ({
               placeholder="http://localhost:5173"
               className="flex-1 bg-transparent text-xs text-zinc-200 placeholder:text-zinc-600 focus:outline-none"
             />
+            {bot.cdp_connected && (
+              <span className="rounded-md border border-indigo-500/30 bg-indigo-500/10 px-1.5 py-0.5 text-[10px] font-medium text-indigo-300">
+                CDP Live
+              </span>
+            )}
             <button
               type="button"
-              onClick={() => setReloadKey((k) => k + 1)}
+              onClick={() => {
+                if (bot.cdp_connected) {
+                  onBrowserInteract({ action: 'reload' })
+                } else {
+                  setReloadKey((k) => k + 1)
+                }
+              }}
               className="rounded-md p-1 text-zinc-400 hover:bg-white/5 hover:text-zinc-200"
               title="Reload viewport"
             >
@@ -151,8 +239,21 @@ export const FocusView: React.FC<FocusViewProps> = ({
             </button>
           </form>
 
-          <div className="relative flex-1 overflow-hidden bg-zinc-950">
-            {hasLiveUrl ? (
+          <div
+            ref={viewportRef}
+            className="relative flex-1 overflow-hidden bg-zinc-950"
+          >
+            {viewportFrame ? (
+              <img
+                src={viewportFrame}
+                alt={`${bot.name} CDP live stream`}
+                onClick={handleCdpClick}
+                onWheel={handleCdpWheel}
+                className={`h-full w-full object-contain select-none ${
+                  mode === 'interact' ? 'cursor-pointer' : ''
+                }`}
+              />
+            ) : hasLiveUrl ? (
               <iframe
                 key={`${bot.preview_url}-${reloadKey}`}
                 src={bot.preview_url}
@@ -163,11 +264,12 @@ export const FocusView: React.FC<FocusViewProps> = ({
               <div className="flex h-full flex-col items-center justify-center gap-2 text-zinc-500">
                 <Globe className="h-10 w-10 opacity-30" />
                 <p className="text-sm text-zinc-400">
-                  Enter a preview URL above to give this Bot eyes
+                  Enter a preview URL above to launch this Bot&apos;s isolated
+                  Chromium
                 </p>
                 <p className="text-xs text-zinc-600">
-                  Tip: Switch to Annotate mode and drag a box anywhere on the
-                  screen to guide fixes.
+                  Drag a box in Annotate mode to automatically capture the DOM
+                  selector, screenshot, and console errors.
                 </p>
               </div>
             )}
@@ -182,7 +284,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
           </div>
         </div>
 
-        {/* Right 25%: Minimal Step Timeline (raw terminal tucked away behind toggle) */}
+        {/* Right 25%: Minimal Step Timeline + Pending Approval Card */}
         <div className="flex flex-1 min-w-[290px] max-w-[380px] flex-col bg-zinc-950">
           <div className="flex h-10 items-center justify-between border-b border-white/5 px-3">
             <span className="text-xs font-medium text-zinc-400">
@@ -219,7 +321,9 @@ export const FocusView: React.FC<FocusViewProps> = ({
                           ? 'border-indigo-500/35 bg-indigo-500/10 text-indigo-100'
                           : step.kind === 'guard'
                             ? 'border-amber-500/40 bg-amber-500/10 text-amber-200'
-                            : 'border-white/5 bg-zinc-900/70 text-zinc-300'
+                            : step.kind === 'approval'
+                              ? 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200'
+                              : 'border-white/5 bg-zinc-900/70 text-zinc-300'
                     }`}
                   >
                     {step.text}
@@ -228,6 +332,33 @@ export const FocusView: React.FC<FocusViewProps> = ({
               </div>
             )}
           </div>
+
+          {/* Pending Approval banner */}
+          {bot.pending_approval && (
+            <div className="mx-3 mb-2 rounded-xl border border-amber-400/40 bg-amber-500/10 p-3">
+              <p className="text-xs font-medium text-amber-200">
+                {bot.pending_approval.prompt}
+              </p>
+              <div className="mt-2 flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onRespondApproval(true)}
+                  className="flex flex-1 items-center justify-center gap-1 rounded-lg bg-emerald-500 py-1.5 text-xs font-medium text-white hover:bg-emerald-400"
+                >
+                  <Check className="h-3.5 w-3.5" />
+                  Approve (y)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onRespondApproval(false)}
+                  className="flex flex-1 items-center justify-center gap-1 rounded-lg border border-white/10 bg-zinc-900 py-1.5 text-xs text-zinc-300 hover:text-rose-300"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Deny (n)
+                </button>
+              </div>
+            </div>
+          )}
 
           {/* Instant steer / interrupt input */}
           <form
@@ -252,6 +383,102 @@ export const FocusView: React.FC<FocusViewProps> = ({
           </form>
         </div>
       </div>
+
+      {/* Minimal Review & Merge Slide-Over Drawer */}
+      {reviewOpen && (
+        <div className="absolute inset-0 z-40 flex justify-end bg-black/60 backdrop-blur-xs">
+          <div className="flex h-full w-full max-w-xl flex-col border-l border-white/15 bg-zinc-950 shadow-2xl">
+            <div className="flex h-12 items-center justify-between border-b border-white/10 px-4">
+              <div className="flex items-center gap-2">
+                <GitMerge className="h-4 w-4 text-indigo-400" />
+                <span className="text-sm font-medium text-zinc-100">
+                  Review & Merge
+                </span>
+                {diffSummary?.branch && (
+                  <span className="rounded bg-white/5 px-1.5 py-0.5 font-mono text-[11px] text-zinc-400">
+                    {diffSummary.branch}
+                  </span>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setReviewOpen(false)}
+                className="rounded-lg p-1 text-zinc-400 hover:bg-white/5 hover:text-zinc-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto p-4">
+              {diffLoading ? (
+                <p className="text-xs text-zinc-400">Inspecting changes…</p>
+              ) : !diffSummary || !diffSummary.has_changes ? (
+                <p className="text-xs text-zinc-400">
+                  No file changes detected in this Bot&apos;s workspace yet.
+                </p>
+              ) : (
+                <div className="flex flex-col gap-4">
+                  <div className="flex flex-col gap-1.5">
+                    {diffSummary.files.map((f) => (
+                      <div
+                        key={f.path}
+                        className="flex items-center justify-between rounded-lg border border-white/10 bg-zinc-900/70 px-3 py-2 text-xs"
+                      >
+                        <span className="truncate font-mono text-zinc-200">
+                          {f.path}
+                        </span>
+                        <span className="ml-3 shrink-0 font-mono text-[11px]">
+                          <span className="text-emerald-400">
+                            +{f.additions}
+                          </span>{' '}
+                          <span className="text-rose-400">-{f.deletions}</span>
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+
+                  {diffSummary.unified_diff && (
+                    <pre className="max-h-96 overflow-auto rounded-xl border border-white/10 bg-zinc-900/80 p-3 font-mono text-[11px] leading-relaxed text-zinc-300">
+                      {diffSummary.unified_diff}
+                    </pre>
+                  )}
+                </div>
+              )}
+
+              {mergeResult && (
+                <div
+                  className={`mt-4 rounded-xl border p-3 text-xs ${
+                    mergeResult.merged
+                      ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-200'
+                      : 'border-amber-500/40 bg-amber-500/10 text-amber-200'
+                  }`}
+                >
+                  {mergeResult.message}
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 border-t border-white/10 p-4">
+              <button
+                type="button"
+                onClick={() => setReviewOpen(false)}
+                className="rounded-lg border border-white/10 px-3 py-1.5 text-xs text-zinc-300 hover:bg-white/5"
+              >
+                Close
+              </button>
+              <button
+                type="button"
+                disabled={mergeBusy || !diffSummary?.has_changes}
+                onClick={() => void handleMerge()}
+                className="flex items-center gap-1.5 rounded-lg bg-indigo-500 px-4 py-1.5 text-xs font-medium text-white hover:bg-indigo-400 disabled:opacity-40"
+              >
+                <GitMerge className="h-3.5 w-3.5" />
+                {mergeBusy ? 'Merging…' : 'Merge to Main'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </motion.div>
   )
 }

@@ -11,6 +11,7 @@ import {
   Moon,
   Plus,
   Search,
+  Settings,
   ShieldCheck,
   Square,
   Sun,
@@ -29,6 +30,7 @@ interface CommandPaletteProps {
   onFocusNewBot: () => void
   onOpenExtensions: () => void
   onOpenRoutines: () => void
+  onOpenSettings: () => void
   onToggleTheme: () => void
   onEnterHud: () => void
   onRespondApproval: (botId: string, approve: boolean) => void
@@ -57,6 +59,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onFocusNewBot,
   onOpenExtensions,
   onOpenRoutines,
+  onOpenSettings,
   onToggleTheme,
   onEnterHud,
   onRespondApproval,
@@ -183,6 +186,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         run: onOpenRoutines
       },
       {
+        id: 'open-settings',
+        group: 'Actions',
+        label: 'Open Settings',
+        hint: '⌘,',
+        icon: <Settings className="h-3.5 w-3.5 opacity-70" />,
+        run: onOpenSettings
+      },
+      {
         id: 'toggle-theme',
         group: 'Actions',
         label:
@@ -215,6 +226,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onFocusNewBot,
     onOpenExtensions,
     onOpenRoutines,
+    onOpenSettings,
     onToggleTheme,
     onEnterHud,
     onRespondApproval,

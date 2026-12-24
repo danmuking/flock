@@ -24,7 +24,6 @@ interface CommandBarProps {
 }
 
 const RUNTIMES: { id: AgentRuntime; label: string }[] = [
-  { id: 'simulated', label: 'Simulated' },
   { id: 'claude_code', label: 'Claude Code' },
   { id: 'codex', label: 'Codex' },
   { id: 'gemini_cli', label: 'Gemini CLI' },
@@ -50,7 +49,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
   const [showUrlField, setShowUrlField] = useState(false)
   const [showRepoField, setShowRepoField] = useState(false)
   const [showDepField, setShowDepField] = useState(false)
-  const [runtime, setRuntime] = useState<AgentRuntime>('simulated')
+  const [runtime, setRuntime] = useState<AgentRuntime>('claude_code')
   const [sandboxMode, setSandboxMode] = useState<SandboxMode>('strict')
   const voice = useVoiceInput((transcript) => setGoal(transcript))
 

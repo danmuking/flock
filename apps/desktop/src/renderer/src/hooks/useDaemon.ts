@@ -411,6 +411,33 @@ export function useDaemon() {
     if (!res.ok) throw new Error('Failed to delete skill')
   }, [])
 
+  const fetchDaemonSettings = useCallback(async () => {
+    const res = await fetch(`${DAEMON_HTTP_URL}/api/settings`)
+    if (!res.ok) throw new Error('Failed to load daemon settings')
+    return (await res.json()) as {
+      max_concurrency: number
+      chrome_available: boolean
+      version: string
+    }
+  }, [])
+
+  const updateDaemonSettings = useCallback(
+    async (patch: { max_concurrency?: number }) => {
+      const res = await fetch(`${DAEMON_HTTP_URL}/api/settings`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch)
+      })
+      if (!res.ok) throw new Error('Failed to update daemon settings')
+      return (await res.json()) as {
+        max_concurrency: number
+        chrome_available: boolean
+        version: string
+      }
+    },
+    []
+  )
+
   return {
     connected,
     bots,
@@ -450,6 +477,8 @@ export function useDaemon() {
     fetchSkills,
     createSkill,
     toggleSkill,
-    deleteSkill
+    deleteSkill,
+    fetchDaemonSettings,
+    updateDaemonSettings
   }
 }

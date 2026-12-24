@@ -24,16 +24,17 @@ import {
   extractMentionTrigger,
   MentionPopover
 } from './MentionPopover'
+import type { FlockSettings } from '../hooks/useSettings'
 
 interface NewBotStageProps {
   disabled: boolean
   bots: BotState[]
   skills: SkillConfig[]
+  settings: FlockSettings
   onDispatch: (req: CreateBotRequest) => void
 }
 
 const RUNTIMES: { id: AgentRuntime; label: string }[] = [
-  { id: 'simulated', label: 'Simulated' },
   { id: 'claude_code', label: 'Claude Code' },
   { id: 'codex', label: 'Codex' },
   { id: 'gemini_cli', label: 'Gemini CLI' },
@@ -54,6 +55,7 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
   disabled,
   bots,
   skills,
+  settings,
   onDispatch
 }) => {
   const nameInputRef = useRef<HTMLInputElement | null>(null)
@@ -63,20 +65,39 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
   const [goal, setGoal] = useState('')
   const [previewUrl, setPreviewUrl] = useState('')
   const [repoPath, setRepoPath] = useState(
-    () => window.localStorage.getItem(REPO_STORAGE_KEY) ?? ''
+    () =>
+      settings.defaultRepoPath ||
+      window.localStorage.getItem(REPO_STORAGE_KEY) ||
+      ''
   )
   const [dependsOnId, setDependsOnId] = useState('')
   const [showUrlField, setShowUrlField] = useState(false)
   const [showRepoField, setShowRepoField] = useState(false)
   const [showDepField, setShowDepField] = useState(false)
-  const [runtime, setRuntime] = useState<AgentRuntime>('simulated')
-  const [sandboxMode, setSandboxMode] = useState<SandboxMode>('strict')
+  const [runtime, setRuntime] = useState<AgentRuntime>(settings.defaultRuntime)
+  const [sandboxMode, setSandboxMode] = useState<SandboxMode>(
+    settings.defaultSandboxMode
+  )
   const [mentionTrigger, setMentionTrigger] = useState<{
     start: number
     query: string
   } | null>(null)
   const [mentionIdx, setMentionIdx] = useState(0)
   const voice = useVoiceInput((transcript) => setGoal(transcript))
+
+  useEffect(() => {
+    setRuntime(settings.defaultRuntime)
+  }, [settings.defaultRuntime])
+
+  useEffect(() => {
+    setSandboxMode(settings.defaultSandboxMode)
+  }, [settings.defaultSandboxMode])
+
+  useEffect(() => {
+    if (settings.defaultRepoPath) {
+      setRepoPath(settings.defaultRepoPath)
+    }
+  }, [settings.defaultRepoPath])
 
   useEffect(() => {
     nameInputRef.current?.focus()
@@ -162,7 +183,9 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
       sandbox_mode: sandboxMode,
       depends_on: dependsOnId ? [dependsOnId] : [],
       repo_path: repoPath.trim() || undefined,
-      preview_url: previewUrl.trim() || undefined
+      preview_url: previewUrl.trim() || undefined,
+      command: settings.customCommand.trim() || undefined,
+      enable_cdp: settings.enableCdpByDefault
     })
     setBotName('')
     setNameError(false)

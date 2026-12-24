@@ -1,8 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { useDaemon } from './hooks/useDaemon'
+import { useSettings } from './hooks/useSettings'
 import { BotSidebar } from './components/BotSidebar'
 import { BotStage } from './components/BotStage'
 import { NewBotStage } from './components/NewBotStage'
+import { SettingsPage } from './components/SettingsPage'
 import { CommandPalette } from './components/CommandPalette'
 import { ExtensionsDrawer } from './components/ExtensionsDrawer'
 import { HudPill } from './components/HudPill'
@@ -51,10 +53,15 @@ export const App: React.FC = () => {
     fetchSkills,
     createSkill,
     toggleSkill,
-    deleteSkill
+    deleteSkill,
+    fetchDaemonSettings,
+    updateDaemonSettings
   } = useDaemon()
 
+  const { settings, updateSettings, resetSettings } = useSettings()
+
   const [selectedBotId, setSelectedBotId] = useState<string | null>(null)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const [hudMode, setHudMode] = useState(false)
   const [routinesOpen, setRoutinesOpen] = useState(false)
   const [extensionsOpen, setExtensionsOpen] = useState(false)
@@ -88,10 +95,11 @@ export const App: React.FC = () => {
     if (!connected) return
     const repo =
       selectedBot?.repo_path ||
+      settings.defaultRepoPath ||
       window.localStorage.getItem('flock:last_repo_path') ||
       undefined
     void fetchSkills(repo).then(setSkills)
-  }, [connected, selectedBot?.repo_path, fetchSkills])
+  }, [connected, selectedBot?.repo_path, settings.defaultRepoPath, fetchSkills])
 
   // Auto-select newly dispatched Bot in the center AI stage
   useEffect(() => {
@@ -100,30 +108,37 @@ export const App: React.FC = () => {
       const newlyAdded = bots.find((b) => !prevIds.has(b.id))
       if (newlyAdded) {
         setSelectedBotId(newlyAdded.id)
+        setSettingsOpen(false)
         pendingAutoSelectRef.current = false
       }
     }
     prevBotIdsRef.current = new Set(bots.map((b) => b.id))
   }, [bots])
 
-  // Global shortcuts: ⌘K (Command Palette), ⌘N (New Bot Canvas)
+  // Global shortcuts: ⌘K (Command Palette), ⌘N (New Bot Canvas), ⌘, (Settings)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault()
         setPaletteOpen((v) => !v)
+      } else if ((e.metaKey || e.ctrlKey) && e.key === ',') {
+        e.preventDefault()
+        setSettingsOpen((v) => !v)
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'n') {
         e.preventDefault()
+        setSettingsOpen(false)
         setSelectedBotId(null)
         window.setTimeout(
           () => window.dispatchEvent(new Event('flock:focus-dispatch')),
           30
         )
+      } else if (e.key === 'Escape' && settingsOpen && !paletteOpen) {
+        setSettingsOpen(false)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [])
+  }, [settingsOpen, paletteOpen])
 
   const handleDispatch = (req: CreateBotRequest) => {
     pendingAutoSelectRef.current = true
@@ -170,10 +185,15 @@ export const App: React.FC = () => {
       <BotSidebar
         bots={bots}
         selectedBotId={selectedBot ? selectedBot.id : null}
+        settingsOpen={settingsOpen}
         connected={connected}
         theme={theme}
-        onSelectBot={(id) => setSelectedBotId(id)}
+        onSelectBot={(id) => {
+          setSettingsOpen(false)
+          setSelectedBotId(id)
+        }}
         onNewBot={() => {
+          setSettingsOpen(false)
           setSelectedBotId(null)
           window.setTimeout(
             () => window.dispatchEvent(new Event('flock:focus-dispatch')),
@@ -185,6 +205,7 @@ export const App: React.FC = () => {
         onOpenPalette={() => setPaletteOpen(true)}
         onOpenExtensions={() => setExtensionsOpen(true)}
         onOpenRoutines={() => setRoutinesOpen(true)}
+        onOpenSettings={() => setSettingsOpen((v) => !v)}
         onToggleTheme={() =>
           setTheme((t) => (t === 'light' ? 'dark' : 'light'))
         }
@@ -193,7 +214,21 @@ export const App: React.FC = () => {
 
       {/* CENTER STAGE (+ Collapsible Right Preview/Code Pane) */}
       <main className="relative flex min-w-0 flex-1 overflow-hidden">
-        {selectedBot ? (
+        {settingsOpen ? (
+          <SettingsPage
+            theme={theme}
+            connected={connected}
+            settings={settings}
+            onChangeTheme={setTheme}
+            onUpdateSettings={updateSettings}
+            onResetSettings={resetSettings}
+            onFetchDaemonSettings={fetchDaemonSettings}
+            onUpdateDaemonSettings={updateDaemonSettings}
+            onOpenExtensions={() => setExtensionsOpen(true)}
+            onOpenRoutines={() => setRoutinesOpen(true)}
+            onClose={() => setSettingsOpen(false)}
+          />
+        ) : selectedBot ? (
           <BotStage
             bot={selectedBot}
             bots={bots}
@@ -225,7 +260,15 @@ export const App: React.FC = () => {
             onFetchVisualTrace={() => fetchVisualTrace(selectedBot.id)}
             onMerge={() => mergeBot(selectedBot.id)}
             onCreatePr={() => createPr(selectedBot.id)}
-            onOpenInEditor={(editor) => openInEditor(selectedBot.id, editor)}
+            onOpenInEditor={(editor) =>
+              openInEditor(
+                selectedBot.id,
+                editor ??
+                  (settings.preferredEditor === 'auto'
+                    ? undefined
+                    : settings.preferredEditor)
+              )
+            }
             onVerifyBot={() => verifyBot(selectedBot.id, true)}
             onFetchFileTree={() => fetchFileTree(selectedBot.id)}
             onReadFile={(path) => readFile(selectedBot.id, path)}
@@ -239,6 +282,7 @@ export const App: React.FC = () => {
             disabled={!connected}
             bots={bots}
             skills={skills}
+            settings={settings}
             onDispatch={handleDispatch}
           />
         )}
@@ -274,8 +318,12 @@ export const App: React.FC = () => {
         bots={bots}
         focusedBot={selectedBot}
         theme={theme}
-        onSelectBot={(id) => setSelectedBotId(id)}
+        onSelectBot={(id) => {
+          setSettingsOpen(false)
+          setSelectedBotId(id)
+        }}
         onGoToWall={() => {
+          setSettingsOpen(false)
           setSelectedBotId(null)
           window.setTimeout(
             () => window.dispatchEvent(new Event('flock:focus-dispatch')),
@@ -283,6 +331,7 @@ export const App: React.FC = () => {
           )
         }}
         onFocusNewBot={() => {
+          setSettingsOpen(false)
           setSelectedBotId(null)
           window.setTimeout(
             () => window.dispatchEvent(new Event('flock:focus-dispatch')),
@@ -291,12 +340,20 @@ export const App: React.FC = () => {
         }}
         onOpenExtensions={() => setExtensionsOpen(true)}
         onOpenRoutines={() => setRoutinesOpen(true)}
+        onOpenSettings={() => setSettingsOpen(true)}
         onToggleTheme={() =>
           setTheme((t) => (t === 'light' ? 'dark' : 'light'))
         }
         onEnterHud={() => void toggleHud(true)}
         onRespondApproval={(id, approve) => respondApproval(id, approve)}
-        onOpenInEditor={(id) => void openInEditor(id)}
+        onOpenInEditor={(id) =>
+          void openInEditor(
+            id,
+            settings.preferredEditor === 'auto'
+              ? undefined
+              : settings.preferredEditor
+          )
+        }
         onVerifyBot={(id) => void verifyBot(id, true)}
         onCreatePr={(id) => void createPr(id)}
         onStopBot={(id) => stopBot(id)}

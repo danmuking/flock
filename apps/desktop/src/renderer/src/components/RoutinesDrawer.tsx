@@ -35,7 +35,7 @@ export const RoutinesDrawer: React.FC<RoutinesDrawerProps> = ({
   const [routines, setRoutines] = useState<Routine[]>([])
   const [name, setName] = useState('')
   const [goal, setGoal] = useState('')
-  const [runtime, setRuntime] = useState<AgentRuntime>('simulated')
+  const [runtime, setRuntime] = useState<AgentRuntime>('claude_code')
   const [intervalMinutes, setIntervalMinutes] = useState(60)
   const [busy, setBusy] = useState(false)
 
@@ -122,7 +122,6 @@ export const RoutinesDrawer: React.FC<RoutinesDrawerProps> = ({
               onChange={(e) => setRuntime(e.target.value as AgentRuntime)}
               className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:outline-none dark:border-white/10 dark:bg-slate-900 dark:text-slate-300"
             >
-              <option value="simulated">Simulated</option>
               <option value="claude_code">Claude Code</option>
               <option value="codex">Codex</option>
               <option value="gemini_cli">Gemini CLI</option>

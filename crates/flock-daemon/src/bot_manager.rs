@@ -1,6 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 
 use base64::Engine;
@@ -49,7 +50,7 @@ pub struct BotManager {
     events: broadcast::Sender<ServerEvent>,
     storage: Arc<Storage>,
     daemon_port: u16,
-    max_concurrency: usize,
+    max_concurrency: Arc<AtomicUsize>,
 }
 
 impl BotManager {
@@ -100,12 +101,18 @@ impl BotManager {
             events,
             storage,
             daemon_port,
-            max_concurrency: max_concurrency.max(1),
+            max_concurrency: Arc::new(AtomicUsize::new(max_concurrency.max(1))),
         }
     }
 
     pub fn max_concurrency(&self) -> usize {
-        self.max_concurrency
+        self.max_concurrency.load(Ordering::Relaxed)
+    }
+
+    pub async fn set_max_concurrency(&self, limit: usize) {
+        let clamped = limit.clamp(1, 16);
+        self.max_concurrency.store(clamped, Ordering::Relaxed);
+        self.schedule_queued_bots().await;
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<ServerEvent> {
@@ -191,12 +198,12 @@ impl BotManager {
                     true,
                     format!("Queued — waiting for {}", pending_deps.join(", ")),
                 )
-            } else if active_count >= self.max_concurrency {
+            } else if active_count >= self.max_concurrency() {
                 (
                     true,
                     format!(
                         "Queued — concurrency limit ({}) reached",
-                        self.max_concurrency
+                        self.max_concurrency()
                     ),
                 )
             } else {
@@ -414,10 +421,11 @@ impl BotManager {
     /// Scans all `Queued` Bots in FIFO order and starts any whose upstream dependencies are
     /// satisfied while respecting `max_concurrency`.
     pub async fn schedule_queued_bots(&self) {
+        let limit = self.max_concurrency();
         let to_start: Vec<(String, Option<String>)> = {
             let map = self.bots.read().await;
             let mut active_count = map.values().filter(|e| e.state.status.is_active()).count();
-            if active_count >= self.max_concurrency {
+            if active_count >= limit {
                 return;
             }
 
@@ -429,7 +437,7 @@ impl BotManager {
 
             let mut ready = Vec::new();
             for entry in queued {
-                if active_count >= self.max_concurrency {
+                if active_count >= limit {
                     break;
                 }
 

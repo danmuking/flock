@@ -10,6 +10,7 @@ import {
   Plus,
   Radio,
   Search,
+  Settings,
   Shield,
   Sun,
   Trash2,
@@ -20,6 +21,7 @@ import type { BotState, BotStatus } from '../types/protocol'
 interface BotSidebarProps {
   bots: BotState[]
   selectedBotId: string | null
+  settingsOpen: boolean
   connected: boolean
   theme: 'light' | 'dark'
   onSelectBot: (botId: string) => void
@@ -29,6 +31,7 @@ interface BotSidebarProps {
   onOpenPalette: () => void
   onOpenExtensions: () => void
   onOpenRoutines: () => void
+  onOpenSettings: () => void
   onToggleTheme: () => void
   onEnterHud: () => void
 }
@@ -65,6 +68,7 @@ function formatDuration(
 export const BotSidebar: React.FC<BotSidebarProps> = ({
   bots,
   selectedBotId,
+  settingsOpen,
   connected,
   theme,
   onSelectBot,
@@ -74,6 +78,7 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
   onOpenPalette,
   onOpenExtensions,
   onOpenRoutines,
+  onOpenSettings,
   onToggleTheme,
   onEnterHud
 }) => {
@@ -122,7 +127,7 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
           type="button"
           onClick={onNewBot}
           className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 text-xs font-medium transition-all ${
-            selectedBotId === null
+            selectedBotId === null && !settingsOpen
               ? 'border-blue-600 bg-blue-600 text-white shadow-xs dark:border-blue-500 dark:bg-blue-500 dark:text-white'
               : 'border-slate-200/90 bg-white text-slate-700 shadow-2xs hover:border-blue-300 hover:text-blue-700 dark:border-white/10 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-blue-500/40'
           }`}
@@ -133,7 +138,7 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
           </span>
           <kbd
             className={`rounded px-1 py-0.5 font-sans text-[10px] ${
-              selectedBotId === null
+              selectedBotId === null && !settingsOpen
                 ? 'bg-white/20 text-blue-50'
                 : 'bg-slate-100 text-slate-400 dark:bg-white/5'
             }`}
@@ -334,6 +339,19 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
           </span>
 
           <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className={`flex h-6 w-6 items-center justify-center rounded-md border transition-colors ${
+                settingsOpen
+                  ? 'border-blue-600 bg-blue-600 text-white dark:border-blue-500 dark:bg-blue-500'
+                  : 'border-slate-200/90 bg-white text-slate-500 hover:border-blue-300 hover:text-blue-700 dark:border-white/10 dark:bg-white/5 dark:text-slate-400 dark:hover:text-blue-300'
+              }`}
+              title="Settings (⌘,)"
+            >
+              <Settings className="h-3 w-3" />
+            </button>
+
             <button
               type="button"
               onClick={onToggleTheme}

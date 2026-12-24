@@ -301,9 +301,40 @@ pub fn build_router(state: AppState) -> Router {
             "/api/skills/{id}",
             patch(update_skill_handler).delete(delete_skill_handler),
         )
+        .route(
+            "/api/settings",
+            get(get_settings_handler).patch(update_settings_handler),
+        )
         .route("/ws", get(ws_handler))
         .layer(CorsLayer::permissive())
         .with_state(state)
+}
+
+#[derive(Deserialize)]
+struct UpdateSettingsBody {
+    max_concurrency: Option<usize>,
+}
+
+async fn get_settings_handler(State(manager): State<BotManager>) -> impl IntoResponse {
+    Json(serde_json::json!({
+        "max_concurrency": manager.max_concurrency(),
+        "chrome_available": cdp::find_chrome_binary().is_some(),
+        "version": env!("CARGO_PKG_VERSION"),
+    }))
+}
+
+async fn update_settings_handler(
+    State(manager): State<BotManager>,
+    Json(body): Json<UpdateSettingsBody>,
+) -> impl IntoResponse {
+    if let Some(limit) = body.max_concurrency {
+        manager.set_max_concurrency(limit).await;
+    }
+    Json(serde_json::json!({
+        "max_concurrency": manager.max_concurrency(),
+        "chrome_available": cdp::find_chrome_binary().is_some(),
+        "version": env!("CARGO_PKG_VERSION"),
+    }))
 }
 
 async fn health_handler(State(manager): State<BotManager>) -> impl IntoResponse {

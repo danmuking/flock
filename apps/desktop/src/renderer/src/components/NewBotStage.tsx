@@ -8,8 +8,7 @@ import {
   Link2,
   Mic,
   MicOff,
-  Shield,
-  Sparkles
+  Shield
 } from 'lucide-react'
 import type {
   AgentRuntime,
@@ -207,18 +206,14 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
     : null
 
   return (
-    <div className="flex h-full w-full flex-col items-center justify-center bg-white px-6 dark:bg-zinc-950">
+    <div className="flex h-full w-full flex-col items-center justify-center bg-white px-6 dark:bg-[#09090B]">
       <div className="flex w-full max-w-2xl flex-col items-center">
-        <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-2xl border border-blue-200/80 bg-blue-50 text-blue-600 shadow-2xs dark:border-blue-500/30 dark:bg-blue-500/15 dark:text-blue-400">
-          <Sparkles className="h-5 w-5" />
-        </div>
-
-        <h1 className="text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+        <h1 className="text-xl font-medium tracking-tight text-neutral-950 dark:text-neutral-100">
           What should your next Bot build?
         </h1>
-        <p className="mt-1.5 text-center text-xs text-slate-500 dark:text-slate-400">
-          Give your Bot a clear name, then type{' '}
-          <code className="rounded bg-blue-50 px-1 py-0.5 font-medium text-blue-700 dark:bg-blue-500/15 dark:text-blue-300">
+        <p className="mt-1.5 text-center text-xs text-neutral-500 dark:text-neutral-400">
+          Name your Bot, then type{' '}
+          <code className="rounded bg-black/[0.05] px-1 py-0.5 font-mono text-[11px] font-medium text-neutral-800 dark:bg-white/[0.08] dark:text-neutral-200">
             @
           </code>{' '}
           to attach Skills or reference other Bots.
@@ -227,7 +222,7 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
         {/* Central AI Prompt Composer */}
         <form
           onSubmit={handleSubmit}
-          className="relative mt-6 flex w-full flex-col rounded-2xl border border-slate-200 bg-white shadow-[0_8px_28px_rgba(37,99,235,0.06)] transition-colors focus-within:border-blue-500 dark:border-white/15 dark:bg-slate-900/90 dark:shadow-none dark:focus-within:border-blue-400/70"
+          className="relative mt-6 flex w-full flex-col rounded-2xl border border-black/[0.09] bg-white shadow-[0_2px_12px_-2px_rgba(0,0,0,0.05)] transition-colors focus-within:border-neutral-900/30 dark:border-white/[0.09] dark:bg-[#121216] dark:shadow-[0_12px_32px_-12px_rgba(0,0,0,0.7)] dark:focus-within:border-white/25"
         >
           <MentionPopover
             open={mentionTrigger !== null}
@@ -246,14 +241,14 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
             className={`flex items-center gap-2 border-b px-4 py-2.5 transition-colors ${
               nameError
                 ? 'border-rose-300 bg-rose-50/50 dark:border-rose-500/40 dark:bg-rose-500/10'
-                : 'border-slate-100 dark:border-white/5'
+                : 'border-black/[0.06] dark:border-white/[0.06]'
             }`}
           >
             <Bot
-              className={`h-4 w-4 shrink-0 ${
+              className={`h-3.5 w-3.5 shrink-0 ${
                 nameError
                   ? 'text-rose-500'
-                  : 'text-blue-600 dark:text-blue-400'
+                  : 'text-neutral-400 dark:text-neutral-500'
               }`}
             />
             <input
@@ -270,7 +265,7 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
                 }
               }}
               placeholder="Bot name * (e.g. checkout-ui, api-refactor, qa-runner)"
-              className="flex-1 bg-transparent text-xs font-medium text-slate-900 placeholder:font-normal placeholder:text-slate-400 focus:outline-none dark:text-slate-100 dark:placeholder:text-slate-500"
+              className="flex-1 bg-transparent text-xs font-medium text-neutral-950 placeholder:font-normal placeholder:text-neutral-400 focus:outline-none dark:text-neutral-100 dark:placeholder:text-neutral-500"
             />
             {nameError && (
               <span className="shrink-0 text-[11px] font-medium text-rose-600 dark:text-rose-400">
@@ -323,7 +318,7 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
 
           {/* Expandable optional fields */}
           {showRepoField && (
-            <div className="mx-3 mb-2 flex items-center gap-2 rounded-lg border border-slate-200 bg-[#F6F8FB] px-2.5 py-1.5 dark:border-white/10 dark:bg-slate-950/60">
+            <div className="mx-3 mb-2 flex items-center gap-2 rounded-lg border border-slate-200 bg-[#FAFAFA] px-2.5 py-1.5 dark:border-white/10 dark:bg-slate-950/60">
               <span className="text-[11px] font-medium text-slate-500">
                 Project Path
               </span>
@@ -337,7 +332,7 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
           )}
 
           {showUrlField && (
-            <div className="mx-3 mb-2 flex items-center gap-2 rounded-lg border border-slate-200 bg-[#F6F8FB] px-2.5 py-1.5 dark:border-white/10 dark:bg-slate-950/60">
+            <div className="mx-3 mb-2 flex items-center gap-2 rounded-lg border border-slate-200 bg-[#FAFAFA] px-2.5 py-1.5 dark:border-white/10 dark:bg-slate-950/60">
               <span className="text-[11px] font-medium text-slate-500">
                 Preview URL
               </span>
@@ -351,7 +346,7 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
           )}
 
           {showDepField && bots.length > 0 && (
-            <div className="mx-3 mb-2 flex items-center gap-2 rounded-lg border border-slate-200 bg-[#F6F8FB] px-2.5 py-1.5 dark:border-white/10 dark:bg-slate-950/60">
+            <div className="mx-3 mb-2 flex items-center gap-2 rounded-lg border border-slate-200 bg-[#FAFAFA] px-2.5 py-1.5 dark:border-white/10 dark:bg-slate-950/60">
               <span className="text-[11px] font-medium text-slate-500">
                 Run After Bot
               </span>
@@ -372,23 +367,27 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
 
           {/* Composer Bottom Toolbar */}
           <div className="flex items-center justify-between gap-2 border-t border-slate-100 px-3 py-2 dark:border-white/5">
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1">
               <button
                 type="button"
                 onClick={triggerAtSymbol}
-                className="flex h-7 items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2 text-[11px] font-medium text-slate-600 transition-colors hover:border-blue-300 hover:text-blue-700 dark:border-white/10 dark:bg-white/5 dark:text-slate-300"
+                className="flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
                 title="Insert @ mention (Skill or Bot)"
               >
-                <AtSign className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                <AtSign className="h-3.5 w-3.5" />
               </button>
 
               <select
                 value={runtime}
                 onChange={(e) => setRuntime(e.target.value as AgentRuntime)}
-                className="h-7 rounded-lg border border-slate-200/90 bg-[#F6F8FB] px-2 text-[11px] font-medium text-slate-700 focus:outline-none dark:border-white/10 dark:bg-slate-950 dark:text-slate-300"
+                className="h-7 rounded-md bg-transparent px-2 text-[11px] font-medium text-neutral-800 transition-colors hover:bg-black/[0.05] focus:outline-none dark:text-neutral-200 dark:hover:bg-white/[0.06]"
               >
                 {RUNTIMES.map((r) => (
-                  <option key={r.id} value={r.id}>
+                  <option
+                    key={r.id}
+                    value={r.id}
+                    className="bg-white text-neutral-900 dark:bg-[#121216] dark:text-neutral-100"
+                  >
                     {r.label}
                   </option>
                 ))}
@@ -397,10 +396,10 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
               <button
                 type="button"
                 onClick={() => void handlePickRepo()}
-                className={`flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition-colors ${
+                className={`flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors ${
                   repoPath || showRepoField
-                    ? 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-500/40 dark:bg-blue-500/15 dark:text-blue-200'
-                    : 'border-slate-200/90 text-slate-500 hover:border-blue-300 hover:text-blue-700 dark:border-white/10 dark:text-slate-400'
+                    ? 'bg-black/[0.06] text-neutral-950 dark:bg-white/[0.09] dark:text-neutral-100'
+                    : 'text-neutral-500 hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100'
                 }`}
                 title={repoPath ? `Project: ${repoPath}` : 'Choose project folder'}
               >
@@ -413,10 +412,10 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
               <button
                 type="button"
                 onClick={() => setShowUrlField((v) => !v)}
-                className={`flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition-colors ${
+                className={`flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors ${
                   showUrlField || previewUrl
-                    ? 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-500/40 dark:bg-blue-500/15 dark:text-blue-200'
-                    : 'border-slate-200/90 text-slate-500 hover:border-blue-300 hover:text-blue-700 dark:border-white/10 dark:text-slate-400'
+                    ? 'bg-black/[0.06] text-neutral-950 dark:bg-white/[0.09] dark:text-neutral-100'
+                    : 'text-neutral-500 hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100'
                 }`}
                 title="Attach live browser preview URL"
               >
@@ -428,10 +427,10 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
                 <button
                   type="button"
                   onClick={() => setShowDepField((v) => !v)}
-                  className={`flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition-colors ${
+                  className={`flex h-7 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors ${
                     dependsOnId || showDepField
-                      ? 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-500/40 dark:bg-blue-500/15 dark:text-blue-200'
-                      : 'border-slate-200/90 text-slate-500 hover:border-blue-300 hover:text-blue-700 dark:border-white/10 dark:text-slate-400'
+                      ? 'bg-black/[0.06] text-neutral-950 dark:bg-white/[0.09] dark:text-neutral-100'
+                      : 'text-neutral-500 hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100'
                   }`}
                   title="Chain after an existing Bot"
                 >
@@ -447,10 +446,10 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
                     m === 'strict' ? 'standard' : 'strict'
                   )
                 }
-                className={`flex h-7 w-7 items-center justify-center rounded-lg border transition-colors ${
+                className={`flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
                   sandboxMode === 'strict'
-                    ? 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-500/40 dark:bg-blue-500/15 dark:text-blue-200'
-                    : 'border-slate-200/90 text-slate-400 hover:text-slate-700 dark:border-white/10 dark:text-slate-500'
+                    ? 'bg-black/[0.06] text-neutral-900 dark:bg-white/[0.09] dark:text-neutral-100'
+                    : 'text-neutral-400 hover:bg-black/[0.05] hover:text-neutral-800 dark:text-neutral-500 dark:hover:bg-white/[0.06]'
                 }`}
                 title={
                   sandboxMode === 'strict'
@@ -467,10 +466,10 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
                 <button
                   type="button"
                   onClick={voice.toggle}
-                  className={`flex h-8 w-8 items-center justify-center rounded-xl border transition-colors ${
+                  className={`flex h-8 w-8 items-center justify-center rounded-lg transition-colors ${
                     voice.listening
-                      ? 'border-rose-300 bg-rose-50 text-rose-600 animate-pulse dark:border-rose-500/60 dark:bg-rose-500/20 dark:text-rose-300'
-                      : 'border-slate-200/90 text-slate-500 hover:border-blue-300 hover:text-blue-700 dark:border-white/10 dark:text-slate-400'
+                      ? 'bg-rose-500/15 text-rose-600 animate-pulse dark:text-rose-300'
+                      : 'text-neutral-500 hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100'
                   }`}
                   title={voice.listening ? 'Stop listening' : 'Voice dispatch'}
                 >
@@ -486,7 +485,7 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
                 type="submit"
                 disabled={!botName.trim() || !goal.trim() || disabled}
                 title={!botName.trim() ? 'Enter a Bot name first' : undefined}
-                className="flex h-8 items-center gap-1.5 rounded-xl bg-blue-600 px-3.5 text-xs font-medium text-white shadow-xs transition-colors hover:bg-blue-700 disabled:opacity-40 dark:bg-blue-500 dark:hover:bg-blue-400"
+                className="flex h-8 items-center gap-1.5 rounded-lg bg-neutral-950 px-3.5 text-xs font-medium text-white transition-colors hover:bg-neutral-800 disabled:opacity-35 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white"
               >
                 Dispatch
                 <ArrowUp className="h-3.5 w-3.5" />
@@ -496,7 +495,7 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
         </form>
 
         {/* Quick starter prompts */}
-        <div className="mt-4 flex flex-wrap justify-center gap-2">
+        <div className="mt-4 flex flex-wrap justify-center gap-1.5">
           {QUICK_STARTERS.map((starter) => (
             <button
               key={starter}
@@ -509,7 +508,7 @@ export const NewBotStage: React.FC<NewBotStageProps> = ({
                   inputRef.current?.focus()
                 }
               }}
-              className="rounded-full border border-slate-200/90 bg-[#F6F8FB] px-3 py-1 text-[11px] text-slate-600 transition-colors hover:border-blue-300 hover:bg-blue-50/60 hover:text-blue-700 dark:border-white/10 dark:bg-slate-900 dark:text-slate-400 dark:hover:border-blue-500/40 dark:hover:text-blue-300"
+              className="rounded-lg bg-black/[0.03] px-3 py-1 text-[11px] text-neutral-500 transition-colors hover:bg-black/[0.06] hover:text-neutral-900 dark:bg-white/[0.04] dark:text-neutral-400 dark:hover:bg-white/[0.08] dark:hover:text-neutral-100"
             >
               {starter}
             </button>

@@ -161,29 +161,26 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/35 p-4 backdrop-blur-[2px] dark:bg-black/65"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4 backdrop-blur-[2px] dark:bg-black/70"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex h-[600px] max-h-[84vh] w-full max-w-[820px] flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-2xl dark:border-white/12 dark:bg-[#0E1117]"
+        className="flex h-[600px] max-h-[84vh] w-full max-w-[820px] flex-col overflow-hidden rounded-2xl border border-black/[0.09] bg-white shadow-2xl dark:border-white/[0.09] dark:bg-[#0F0F12]"
       >
         {/* Top Header */}
-        <header className="flex h-12 shrink-0 items-center justify-between border-b border-slate-200/80 px-5 dark:border-white/8">
+        <header className="flex h-12 shrink-0 items-center justify-between border-b border-black/[0.06] px-5 dark:border-white/[0.06]">
           <div className="flex items-center gap-2">
-            <Settings className="h-4 w-4 text-blue-600 dark:text-blue-400" />
-            <h1 className="text-sm font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+            <Settings className="h-4 w-4 text-neutral-500 dark:text-neutral-400" />
+            <h1 className="text-sm font-medium tracking-tight text-neutral-950 dark:text-neutral-100">
               Settings
             </h1>
-            <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500 dark:bg-white/8 dark:text-slate-400">
-              Flock ADE
-            </span>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
             <button
               type="button"
               onClick={onResetSettings}
-              className="flex items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2.5 py-1 text-[11px] font-medium text-slate-600 transition-colors hover:border-blue-300 hover:text-blue-700 dark:border-white/10 dark:bg-white/5 dark:text-slate-400 dark:hover:text-blue-300"
+              className="flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
               title="Reset preferences to defaults"
             >
               <RotateCcw className="h-3 w-3" />
@@ -192,7 +189,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200/90 text-slate-500 transition-colors hover:border-blue-300 hover:text-blue-700 dark:border-white/10 dark:text-slate-400 dark:hover:text-blue-300"
+              className="flex h-7 w-7 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
               title="Close Settings (Esc)"
             >
               <X className="h-3.5 w-3.5" />
@@ -202,118 +199,112 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
         {/* Body: Left Category Nav + Right Settings Content */}
         <div className="flex min-h-0 flex-1 overflow-hidden">
-          <nav className="flex w-48 shrink-0 flex-col gap-1 border-r border-slate-200/80 bg-[#F6F8FB]/80 p-3 dark:border-white/8 dark:bg-[#0B0F17]/60">
-          {navItems.map((item) => {
-            const active = tab === item.id
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => setTab(item.id)}
-                className={`flex items-center gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium transition-colors ${
-                  active
-                    ? 'bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300'
-                    : 'text-slate-600 hover:bg-slate-200/50 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/5 dark:hover:text-slate-100'
-                }`}
-              >
-                <span
-                  className={
+          <nav className="flex w-48 shrink-0 flex-col gap-0.5 border-r border-black/[0.06] bg-[#FAFAFA] p-2.5 dark:border-white/[0.06] dark:bg-[#0B0B0E]">
+            {navItems.map((item) => {
+              const active = tab === item.id
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => setTab(item.id)}
+                  className={`flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition-colors ${
                     active
-                      ? 'text-blue-600 dark:text-blue-400'
-                      : 'text-slate-400 dark:text-slate-500'
-                  }
+                      ? 'bg-black/[0.06] text-neutral-950 dark:bg-white/[0.08] dark:text-neutral-50'
+                      : 'text-neutral-500 hover:bg-black/[0.035] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100'
+                  }`}
                 >
-                  {item.icon}
-                </span>
-                {item.label}
+                  <span className={active ? 'opacity-100' : 'opacity-60'}>
+                    {item.icon}
+                  </span>
+                  {item.label}
+                </button>
+              )
+            })}
+
+            <div className="mt-4 border-t border-black/[0.06] pt-3 dark:border-white/[0.06]">
+              <div className="px-2.5 pb-1.5 text-[10px] font-medium uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
+                Extensions
+              </div>
+              <button
+                type="button"
+                onClick={onOpenExtensions}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-neutral-500 hover:bg-black/[0.04] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100"
+              >
+                <Blocks className="h-3.5 w-3.5 opacity-70" />
+                MCP &amp; Skills
               </button>
-            )
-          })}
-
-          <div className="mt-4 border-t border-slate-200/80 pt-3 dark:border-white/8">
-            <div className="px-3 pb-1.5 text-[10px] font-medium uppercase tracking-wider text-slate-400 dark:text-slate-500">
-              Extensions
+              <button
+                type="button"
+                onClick={onOpenRoutines}
+                className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-neutral-500 hover:bg-black/[0.04] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100"
+              >
+                <Clock className="h-3.5 w-3.5 opacity-70" />
+                Scheduled Routines
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={onOpenExtensions}
-              className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-xs text-slate-600 hover:bg-slate-200/50 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/5 dark:hover:text-slate-100"
-            >
-              <Blocks className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
-              MCP &amp; Skills
-            </button>
-            <button
-              type="button"
-              onClick={onOpenRoutines}
-              className="flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-xs text-slate-600 hover:bg-slate-200/50 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-white/5 dark:hover:text-slate-100"
-            >
-              <Clock className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
-              Scheduled Routines
-            </button>
-          </div>
-        </nav>
+          </nav>
 
-        {/* Main Content Panel */}
-        <div className="flex-1 overflow-y-auto p-6">
-          <div className="mx-auto flex max-w-2xl flex-col gap-6">
-            {tab === 'general' && (
-              <>
-                <section className="flex flex-col gap-3">
-                  <div>
-                    <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-                      Appearance
-                    </h2>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Choose your workspace surface theme.
-                    </p>
-                  </div>
+          {/* Main Content Panel */}
+          <div className="flex-1 overflow-y-auto bg-white p-6 dark:bg-[#0F0F12]">
+            <div className="mx-auto flex max-w-2xl flex-col gap-6">
+              {tab === 'general' && (
+                <>
+                  <section className="flex flex-col gap-3">
+                    <div>
+                      <h2 className="text-sm font-medium text-neutral-950 dark:text-neutral-100">
+                        Appearance
+                      </h2>
+                      <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                        Choose between Geist Monochrome Light and Stealth Dark.
+                      </p>
+                    </div>
 
-                  <div className="grid grid-cols-2 gap-3">
-                    <button
-                      type="button"
-                      onClick={() => onChangeTheme('light')}
-                      className={`flex items-center gap-3 rounded-xl border p-3.5 text-left transition-all ${
-                        theme === 'light'
-                          ? 'border-blue-600 bg-blue-50/50 ring-1 ring-blue-600/20 dark:border-blue-500 dark:bg-blue-500/10'
-                          : 'border-slate-200/90 bg-white hover:border-blue-300 dark:border-white/10 dark:bg-slate-900/50'
-                      }`}
-                    >
-                      <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 bg-[#F6F8FB] text-blue-600">
-                        <Sun className="h-4 w-4" />
-                      </div>
-                      <div>
-                        <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                          Light (Cool Slate)
+                    <div className="grid grid-cols-2 gap-3">
+                      <button
+                        type="button"
+                        onClick={() => onChangeTheme('light')}
+                        className={`flex items-center gap-3 rounded-xl border p-3.5 text-left transition-all ${
+                          theme === 'light'
+                            ? 'border-neutral-950 bg-black/[0.025] dark:border-neutral-200 dark:bg-white/[0.05]'
+                            : 'border-black/[0.08] bg-white hover:border-black/20 dark:border-white/[0.08] dark:bg-[#121216] dark:hover:border-white/20'
+                        }`}
+                      >
+                        <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-black/[0.08] bg-[#FAFAFA] text-neutral-900">
+                          <Sun className="h-4 w-4" />
                         </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          Clean white canvas + cobalt accent
+                        <div>
+                          <div className="text-xs font-medium text-neutral-950 dark:text-neutral-100">
+                            Light · Geist
+                          </div>
+                          <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                            Pure monochrome white &amp; ink
+                          </div>
                         </div>
-                      </div>
-                    </button>
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={() => onChangeTheme('dark')}
-                      className={`flex items-center gap-3 rounded-xl border p-3.5 text-left transition-all ${
-                        theme === 'dark'
-                          ? 'border-blue-600 bg-blue-50/50 ring-1 ring-blue-600/20 dark:border-blue-500 dark:bg-blue-500/10'
-                          : 'border-slate-200/90 bg-white hover:border-blue-300 dark:border-white/10 dark:bg-slate-900/50'
-                      }`}
-                    >
-                      <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-700 bg-[#0E1117] text-blue-400">
-                        <Moon className="h-4 w-4" />
-                      </div>
-                      <div>
-                        <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
-                          Dark (Deep Slate)
+                      <button
+                        type="button"
+                        onClick={() => onChangeTheme('dark')}
+                        className={`flex items-center gap-3 rounded-xl border p-3.5 text-left transition-all ${
+                          theme === 'dark'
+                            ? 'border-neutral-950 bg-black/[0.025] dark:border-neutral-200 dark:bg-white/[0.05]'
+                            : 'border-black/[0.08] bg-white hover:border-black/20 dark:border-white/[0.08] dark:bg-[#121216] dark:hover:border-white/20'
+                        }`}
+                      >
+                        <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/10 bg-[#09090B] text-neutral-100">
+                          <Moon className="h-4 w-4" />
                         </div>
-                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                          Low-glare dark workspace
+                        <div>
+                          <div className="text-xs font-medium text-neutral-950 dark:text-neutral-100">
+                            Dark · Stealth
+                          </div>
+                          <div className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                            Deep studio obsidian &amp; crisp white
+                          </div>
                         </div>
-                      </div>
-                    </button>
-                  </div>
-                </section>
+                      </button>
+                    </div>
+                  </section>
 
                 <section className="flex flex-col gap-3 border-t border-slate-200/80 pt-5 dark:border-white/8">
                   <div>
@@ -326,10 +317,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     </p>
                   </div>
 
-                  <div className="flex flex-col gap-3 rounded-xl border border-slate-200/90 bg-[#F6F8FB]/60 p-4 dark:border-white/10 dark:bg-slate-900/40">
+                  <div className="flex flex-col gap-3 rounded-xl border border-slate-200/90 bg-[#FAFAFA] p-4 dark:border-white/10 dark:bg-slate-900/40">
                     <label className="flex flex-col gap-1.5">
                       <span className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
-                        <FolderGit2 className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                        <FolderGit2 className="h-3.5 w-3.5 text-neutral-800 dark:text-neutral-200 dark:text-neutral-300" />
                         Default Git Repository Path
                       </span>
                       <input
@@ -338,7 +329,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                           onUpdateSettings({ defaultRepoPath: e.target.value })
                         }
                         placeholder="/path/to/your/git/repo (defaults to daemon cwd)"
-                        className="rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-white/10 dark:bg-slate-950 dark:text-slate-100"
+                        className="rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-neutral-900/35 dark:focus:border-white/30 focus:outline-none dark:border-white/10 dark:bg-slate-950 dark:text-slate-100"
                       />
                     </label>
                   </div>
@@ -371,8 +362,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                           }
                           className={`flex flex-col gap-0.5 rounded-xl border p-3 text-left transition-all ${
                             active
-                              ? 'border-blue-600 bg-blue-50/50 ring-1 ring-blue-600/20 dark:border-blue-500 dark:bg-blue-500/10'
-                              : 'border-slate-200/90 bg-white hover:border-blue-300 dark:border-white/10 dark:bg-slate-900/50'
+                              ? 'border-neutral-950 dark:border-neutral-200 bg-black/[0.03]  dark:border-neutral-200 dark:bg-white/[0.06]'
+                              : 'border-slate-200/90 bg-white hover:border-black/20 dark:border-white/20 dark:border-white/10 dark:bg-slate-900/50'
                           }`}
                         >
                           <div className="flex items-center justify-between">
@@ -380,7 +371,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                               {rt.label}
                             </span>
                             {active && (
-                              <Check className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                              <Check className="h-3.5 w-3.5 text-neutral-800 dark:text-neutral-200 dark:text-neutral-300" />
                             )}
                           </div>
                           <span className="text-[11px] text-slate-500 dark:text-slate-400">
@@ -403,10 +394,10 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     </p>
                   </div>
 
-                  <div className="flex flex-col gap-3 rounded-xl border border-slate-200/90 bg-[#F6F8FB]/60 p-4 dark:border-white/10 dark:bg-slate-900/40">
+                  <div className="flex flex-col gap-3 rounded-xl border border-slate-200/90 bg-[#FAFAFA] p-4 dark:border-white/10 dark:bg-slate-900/40">
                     <div className="flex items-center justify-between gap-4">
                       <div className="flex items-start gap-2.5">
-                        <Shield className="mt-0.5 h-4 w-4 text-blue-600 dark:text-blue-400" />
+                        <Shield className="mt-0.5 h-4 w-4 text-neutral-800 dark:text-neutral-200 dark:text-neutral-300" />
                         <div>
                           <div className="text-xs font-medium text-slate-900 dark:text-slate-100">
                             Strict OS Sandbox by Default
@@ -429,12 +420,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                         }
                         className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
                           settings.defaultSandboxMode === 'strict'
-                            ? 'bg-blue-600'
+                            ? 'bg-neutral-950 dark:bg-neutral-100'
                             : 'bg-slate-300 dark:bg-slate-700'
                         }`}
                       >
                         <span
-                          className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
+                          className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white shadow-xs transition-transform dark:bg-neutral-950 ${
                             settings.defaultSandboxMode === 'strict'
                               ? 'translate-x-4'
                               : 'translate-x-0'
@@ -445,7 +436,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
                     <div className="flex items-center justify-between gap-4 border-t border-slate-200/70 pt-3 dark:border-white/8">
                       <div className="flex items-start gap-2.5">
-                        <Globe className="mt-0.5 h-4 w-4 text-blue-600 dark:text-blue-400" />
+                        <Globe className="mt-0.5 h-4 w-4 text-neutral-800 dark:text-neutral-200 dark:text-neutral-300" />
                         <div>
                           <div className="text-xs font-medium text-slate-900 dark:text-slate-100">
                             Enable Headless Browser Preview (CDP)
@@ -465,12 +456,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                         }
                         className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
                           settings.enableCdpByDefault
-                            ? 'bg-blue-600'
+                            ? 'bg-neutral-950 dark:bg-neutral-100'
                             : 'bg-slate-300 dark:bg-slate-700'
                         }`}
                       >
                         <span
-                          className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white shadow-xs transition-transform ${
+                          className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white shadow-xs transition-transform dark:bg-neutral-950 ${
                             settings.enableCdpByDefault
                               ? 'translate-x-4'
                               : 'translate-x-0'
@@ -481,7 +472,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
 
                     <label className="flex flex-col gap-1.5 border-t border-slate-200/70 pt-3 dark:border-white/8">
                       <span className="flex items-center gap-1.5 text-xs font-medium text-slate-700 dark:text-slate-300">
-                        <Terminal className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+                        <Terminal className="h-3.5 w-3.5 text-neutral-800 dark:text-neutral-200 dark:text-neutral-300" />
                         Custom CLI Command Override (optional)
                       </span>
                       <input
@@ -490,7 +481,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                           onUpdateSettings({ customCommand: e.target.value })
                         }
                         placeholder="Leave empty to use default binary (e.g. claude, codex, gemini)"
-                        className="rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-white/10 dark:bg-slate-950 dark:text-slate-100"
+                        className="rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-neutral-900/35 dark:focus:border-white/30 focus:outline-none dark:border-white/10 dark:bg-slate-950 dark:text-slate-100"
                       />
                     </label>
                   </div>
@@ -511,7 +502,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     </p>
                   </div>
 
-                  <div className="flex items-center justify-between rounded-xl border border-slate-200/90 bg-[#F6F8FB]/60 p-4 dark:border-white/10 dark:bg-slate-900/40">
+                  <div className="flex items-center justify-between rounded-xl border border-slate-200/90 bg-[#FAFAFA] p-4 dark:border-white/10 dark:bg-slate-900/40">
                     <div>
                       <div className="text-xs font-semibold text-slate-900 dark:text-slate-100">
                         Max Concurrent Bots
@@ -534,7 +525,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                             (daemonInfo?.max_concurrency ?? 4) - 1
                           )
                         }
-                        className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-sm font-medium text-slate-700 hover:border-blue-300 hover:text-blue-700 disabled:opacity-40 dark:border-white/10 dark:bg-slate-950 dark:text-slate-200"
+                        className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-sm font-medium text-slate-700 hover:border-black/20 dark:border-white/20 hover:text-neutral-900 dark:text-neutral-100 disabled:opacity-40 dark:border-white/10 dark:bg-slate-950 dark:text-slate-200"
                       >
                         -
                       </button>
@@ -553,7 +544,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                             (daemonInfo?.max_concurrency ?? 4) + 1
                           )
                         }
-                        className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-sm font-medium text-slate-700 hover:border-blue-300 hover:text-blue-700 disabled:opacity-40 dark:border-white/10 dark:bg-slate-950 dark:text-slate-200"
+                        className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-sm font-medium text-slate-700 hover:border-black/20 dark:border-white/20 hover:text-neutral-900 dark:text-neutral-100 disabled:opacity-40 dark:border-white/10 dark:bg-slate-950 dark:text-slate-200"
                       >
                         +
                       </button>
@@ -572,7 +563,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     </p>
                   </div>
 
-                  <div className="flex flex-col gap-2.5 rounded-xl border border-slate-200/90 bg-[#F6F8FB]/60 p-4 dark:border-white/10 dark:bg-slate-900/40">
+                  <div className="flex flex-col gap-2.5 rounded-xl border border-slate-200/90 bg-[#FAFAFA] p-4 dark:border-white/10 dark:bg-slate-900/40">
                     <div className="flex items-center justify-between text-xs">
                       <span className="flex items-center gap-2 font-medium text-slate-700 dark:text-slate-300">
                         <Radio
@@ -635,7 +626,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                           <button
                             type="button"
                             onClick={() => copyText(ep.key, ep.value)}
-                            className="flex h-6 w-6 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-500 hover:border-blue-300 hover:text-blue-700 dark:border-white/10 dark:bg-slate-950 dark:text-slate-400"
+                            className="flex h-6 w-6 items-center justify-center rounded-md border border-slate-200 bg-white text-slate-500 hover:border-black/20 dark:border-white/20 hover:text-neutral-900 dark:text-neutral-100 dark:border-white/10 dark:bg-slate-950 dark:text-slate-400"
                             title="Copy URL"
                           >
                             {copiedKey === ep.key ? (
@@ -662,7 +653,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     </p>
                   </div>
 
-                  <div className="flex flex-col gap-3 rounded-xl border border-slate-200/90 bg-[#F6F8FB]/60 p-4 dark:border-white/10 dark:bg-slate-900/40">
+                  <div className="flex flex-col gap-3 rounded-xl border border-slate-200/90 bg-[#FAFAFA] p-4 dark:border-white/10 dark:bg-slate-900/40">
                     <label className="flex flex-col gap-1.5">
                       <span className="text-xs font-medium text-slate-700 dark:text-slate-300">
                         Remote Server URL (optional)
@@ -671,7 +662,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                         value={draftServerUrl}
                         onChange={(e) => setDraftServerUrl(e.target.value)}
                         placeholder={`Auto (${serverUrl})`}
-                        className="rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-white/10 dark:bg-slate-950 dark:text-slate-100"
+                        className="rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-neutral-900/35 dark:focus:border-white/30 focus:outline-none dark:border-white/10 dark:bg-slate-950 dark:text-slate-100"
                       />
                     </label>
 
@@ -684,7 +675,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                         value={draftToken}
                         onChange={(e) => setDraftToken(e.target.value)}
                         placeholder="Leave empty if server has no token"
-                        className="rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-white/10 dark:bg-slate-950 dark:text-slate-100"
+                        className="rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-neutral-900/35 dark:focus:border-white/30 focus:outline-none dark:border-white/10 dark:bg-slate-950 dark:text-slate-100"
                       />
                     </label>
 
@@ -701,7 +692,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                           setConnSaved(true)
                           window.setTimeout(() => setConnSaved(false), 2000)
                         }}
-                        className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white shadow-xs transition-colors hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-400"
+                        className="rounded-lg bg-neutral-950 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-neutral-800 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white"
                       >
                         Save &amp; Reconnect
                       </button>
@@ -736,7 +727,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                       <span className="text-slate-700 dark:text-slate-300">
                         {sc.action}
                       </span>
-                      <kbd className="rounded-md border border-slate-200 bg-[#F6F8FB] px-2 py-0.5 font-mono text-[11px] font-medium text-slate-600 dark:border-white/10 dark:bg-slate-950 dark:text-slate-300">
+                      <kbd className="rounded-md border border-slate-200 bg-[#FAFAFA] px-2 py-0.5 font-mono text-[11px] font-medium text-slate-600 dark:border-white/10 dark:bg-slate-950 dark:text-slate-300">
                         {sc.keys}
                       </kbd>
                     </div>

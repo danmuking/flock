@@ -42,7 +42,7 @@
 
 ## 3. 产品与代码约定
 
-- **视觉风格**：统一使用 **Cool Slate (`#F6F8FB`) + Pure White (`#FFFFFF`) + Cobalt Blue (`#2563EB`)** 浅色默认主题（同步兼容深色模式），保持三栏 ADE 布局（左侧多 Bot 列表、中间核心 AI 交互区、右侧可折叠代码/预览检视区）。
+- **视觉风格**：统一使用 **Geist Monochrome Light（`#FFFFFF` 画布 + `#FAFAFA` 侧栏 + `#0A0A0A` 纯黑主按钮）+ Stealth Dark（`#09090B` 画布 + `#0F0F12` 侧栏 + `#F4F4F5` 纯白主按钮）** 极简无边框体系，次要操作使用幽灵按钮，仅保留 6px 语义状态点与 Diff `+/-` 色彩，保持三栏 ADE 布局与 Cursor 风格居中设置弹窗。
 - **Bot 命名**：强制用户显式命名 Bot，禁止自动生成随机十六进制 ID 名称。
 - **内置代码工作区**：已内置文件树与 CodeMirror 6 编辑器，不再引入外部 IDE 启动逻辑。
 - **纯净交付**：不提交 `node_modules/`、`target/`、`apps/desktop/out/`、`apps/desktop/dist-web/` 等构建产物。

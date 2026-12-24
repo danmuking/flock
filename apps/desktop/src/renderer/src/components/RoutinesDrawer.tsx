@@ -79,11 +79,11 @@ export const RoutinesDrawer: React.FC<RoutinesDrawerProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex h-full w-full max-w-md flex-col border-l border-zinc-200 bg-white shadow-2xl dark:border-white/15 dark:bg-zinc-950"
+        className="flex h-full w-full max-w-md flex-col border-l border-zinc-200 bg-white shadow-2xl dark:border-white/15 dark:bg-[#09090B]"
       >
         <div className="flex h-12 items-center justify-between border-b border-slate-200/80 px-4 dark:border-white/10">
           <div className="flex items-center gap-2">
-            <Clock className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+            <Clock className="h-4 w-4 text-neutral-800 dark:text-neutral-200 dark:text-neutral-300" />
             <span className="text-sm font-medium text-slate-900 dark:text-slate-100">
               Scheduled Routines
             </span>
@@ -100,20 +100,20 @@ export const RoutinesDrawer: React.FC<RoutinesDrawerProps> = ({
         {/* New Routine Form */}
         <form
           onSubmit={(e) => void handleCreate(e)}
-          className="flex flex-col gap-2.5 border-b border-slate-200/80 bg-[#F6F8FB]/70 p-4 dark:border-white/10 dark:bg-slate-900/40"
+          className="flex flex-col gap-2.5 border-b border-slate-200/80 bg-[#FAFAFA] p-4 dark:border-white/10 dark:bg-slate-900/40"
         >
           <input
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Routine / Bot name * (e.g. Nightly-QA)"
-            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-white/10 dark:bg-slate-900 dark:text-slate-100"
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-neutral-900/35 dark:focus:border-white/30 focus:outline-none dark:border-white/10 dark:bg-slate-900 dark:text-slate-100"
           />
           <textarea
             rows={2}
             value={goal}
             onChange={(e) => setGoal(e.target.value)}
             placeholder="What should the Bot run automatically on schedule?"
-            className="resize-none rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-white/10 dark:bg-slate-900 dark:text-slate-100"
+            className="resize-none rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-neutral-900/35 dark:focus:border-white/30 focus:outline-none dark:border-white/10 dark:bg-slate-900 dark:text-slate-100"
           />
 
           <div className="flex items-center gap-2">
@@ -148,7 +148,7 @@ export const RoutinesDrawer: React.FC<RoutinesDrawerProps> = ({
             <button
               type="submit"
               disabled={!name.trim() || !goal.trim() || busy}
-              className="flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white shadow-2xs hover:bg-blue-700 disabled:opacity-40 dark:bg-blue-500"
+              className="flex items-center gap-1 rounded-lg bg-neutral-950 dark:bg-neutral-100 dark:text-neutral-950 px-3 py-1.5 text-xs font-medium text-white shadow-2xs hover:bg-neutral-800 dark:hover:bg-white disabled:opacity-40"
             >
               <Plus className="h-3.5 w-3.5" />
               Add

@@ -253,7 +253,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-zinc-200/90 bg-white shadow-2xl dark:border-white/15 dark:bg-zinc-950"
+        className="flex w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-zinc-200/90 bg-white shadow-2xl dark:border-white/15 dark:bg-[#09090B]"
       >
         <div className="flex items-center gap-2.5 border-b border-zinc-200/80 px-3.5 py-2.5 dark:border-white/10">
           <Search className="h-4 w-4 text-zinc-400" />
@@ -313,14 +313,14 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     onClick={() => execute(item)}
                     className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition-colors ${
                       active
-                        ? 'bg-blue-50 text-blue-900 dark:bg-blue-500/20 dark:text-blue-100'
+                        ? 'bg-black/[0.045] text-blue-900 dark:bg-white/[0.1] dark:text-blue-100'
                         : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/5'
                     }`}
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
                       <span
                         className={`shrink-0 ${
-                          active ? 'text-blue-600 dark:text-blue-300' : ''
+                          active ? 'text-neutral-800 dark:text-neutral-200 dark:text-neutral-200' : ''
                         }`}
                       >
                         {item.icon}
@@ -331,8 +331,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                       <span
                         className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${
                           active
-                            ? 'bg-blue-100/80 text-blue-700 dark:bg-blue-500/25 dark:text-blue-200'
-                            : 'border border-slate-200/80 bg-[#F6F8FB] text-slate-500 dark:border-white/10 dark:bg-white/5 dark:text-slate-400'
+                            ? 'bg-black/[0.06]/80 text-neutral-900 dark:text-neutral-100 dark:bg-neutral-100/25 dark:text-neutral-200'
+                            : 'border border-slate-200/80 bg-[#FAFAFA] text-slate-500 dark:border-white/10 dark:bg-white/5 dark:text-slate-400'
                         }`}
                       >
                         {item.hint}

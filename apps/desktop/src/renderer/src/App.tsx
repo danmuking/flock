@@ -198,7 +198,7 @@ export const App: React.FC = () => {
     undefined
 
   return (
-    <div className="flex h-full w-full overflow-hidden bg-white text-zinc-900 dark:bg-zinc-950 dark:text-zinc-100">
+    <div className="flex h-full w-full overflow-hidden bg-white text-zinc-900 dark:bg-[#09090B] dark:text-zinc-100">
       {/* LEFT SIDEBAR: Persistent Multi-Bot Roster */}
       <BotSidebar
         bots={bots}

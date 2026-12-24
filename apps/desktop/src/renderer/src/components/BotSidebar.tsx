@@ -37,13 +37,13 @@ interface BotSidebarProps {
 }
 
 const STATUS_DOT: Record<BotStatus, { dot: string; label: string }> = {
-  queued: { dot: 'bg-slate-400 animate-pulse', label: 'Queued' },
-  idle: { dot: 'bg-slate-300 dark:bg-slate-600', label: 'Idle' },
+  queued: { dot: 'bg-neutral-400 animate-pulse', label: 'Queued' },
+  idle: { dot: 'bg-neutral-300 dark:bg-neutral-600', label: 'Idle' },
   thinking: { dot: 'bg-emerald-500 animate-pulse', label: 'Thinking' },
   coding: { dot: 'bg-emerald-500 animate-pulse', label: 'Coding' },
-  inspecting_ui: { dot: 'bg-blue-500 animate-pulse', label: 'Inspecting UI' },
+  inspecting_ui: { dot: 'bg-emerald-500 animate-pulse', label: 'Inspecting UI' },
   needs_input: { dot: 'bg-amber-500 animate-ping', label: 'Needs Approval' },
-  done: { dot: 'bg-blue-600 dark:bg-blue-400', label: 'Ready' },
+  done: { dot: 'bg-neutral-900 dark:bg-neutral-200', label: 'Ready' },
   error: { dot: 'bg-rose-500', label: 'Error' }
 }
 
@@ -97,15 +97,15 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
   }, [bots])
 
   return (
-    <aside className="flex h-full w-68 shrink-0 flex-col border-r border-slate-200/80 bg-[#F6F8FB] dark:border-white/8 dark:bg-[#0E1117]">
+    <aside className="flex h-full w-64 shrink-0 flex-col border-r border-black/[0.06] bg-[#FAFAFA] dark:border-white/[0.06] dark:bg-[#0F0F12]">
       {/* Sidebar Header */}
-      <div className="titlebar-drag flex h-12 shrink-0 items-center justify-between border-b border-slate-200/70 px-3.5 dark:border-white/8">
+      <div className="titlebar-drag flex h-12 shrink-0 items-center justify-between px-3.5">
         <div className="flex items-center gap-2">
-          <span className="h-2 w-2 rounded-full bg-blue-600 dark:bg-blue-500" />
-          <span className="text-[13px] font-semibold tracking-tight text-slate-900 dark:text-slate-100">
+          <span className="h-1.5 w-1.5 rounded-full bg-neutral-900 dark:bg-neutral-100" />
+          <span className="text-[13px] font-semibold tracking-tight text-neutral-950 dark:text-neutral-100">
             Flock
           </span>
-          <span className="rounded-md bg-slate-200/70 px-1.5 py-0.5 text-[10px] font-medium text-slate-600 dark:bg-white/8 dark:text-slate-400">
+          <span className="text-[11px] font-mono text-neutral-400 dark:text-neutral-500">
             {bots.length}
           </span>
         </div>
@@ -113,7 +113,7 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
         <button
           type="button"
           onClick={onOpenPalette}
-          className="titlebar-no-drag flex items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2 py-1 text-[11px] font-medium text-slate-500 transition-colors hover:border-blue-300 hover:text-blue-700 dark:border-white/10 dark:bg-white/5 dark:text-slate-400 dark:hover:text-blue-300"
+          className="titlebar-no-drag flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
           title="Command Palette (⌘K)"
         >
           <Search className="h-3 w-3" />
@@ -121,15 +121,15 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
         </button>
       </div>
 
-      {/* Primary "+ New Bot" CTA */}
-      <div className="p-2.5">
+      {/* Quiet "+ New Bot" CTA */}
+      <div className="px-2.5 pb-2">
         <button
           type="button"
           onClick={onNewBot}
-          className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 text-xs font-medium transition-all ${
+          className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
             selectedBotId === null && !settingsOpen
-              ? 'border-blue-600 bg-blue-600 text-white shadow-xs dark:border-blue-500 dark:bg-blue-500 dark:text-white'
-              : 'border-slate-200/90 bg-white text-slate-700 shadow-2xs hover:border-blue-300 hover:text-blue-700 dark:border-white/10 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-blue-500/40'
+              ? 'bg-neutral-950 text-white dark:bg-neutral-100 dark:text-neutral-950'
+              : 'text-neutral-600 hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100'
           }`}
         >
           <span className="flex items-center gap-2">
@@ -137,10 +137,10 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
             New Bot
           </span>
           <kbd
-            className={`rounded px-1 py-0.5 font-sans text-[10px] ${
+            className={`font-sans text-[10px] ${
               selectedBotId === null && !settingsOpen
-                ? 'bg-white/20 text-blue-50'
-                : 'bg-slate-100 text-slate-400 dark:bg-white/5'
+                ? 'text-white/60 dark:text-neutral-950/60'
+                : 'text-neutral-400 dark:text-neutral-500'
             }`}
           >
             ⌘N
@@ -152,14 +152,14 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
       <div className="flex-1 overflow-y-auto px-2 pb-3">
         {bots.length === 0 ? (
           <div className="px-3 py-10 text-center">
-            <Bot className="mx-auto mb-2 h-5 w-5 text-slate-300 dark:text-slate-700" />
-            <p className="text-xs text-slate-400 dark:text-slate-500">
+            <Bot className="mx-auto mb-2 h-4 w-4 text-neutral-300 dark:text-neutral-700" />
+            <p className="text-xs text-neutral-400 dark:text-neutral-500">
               No active Bots yet.
             </p>
           </div>
         ) : (
-          <div className="flex flex-col gap-1">
-            <div className="px-2 pb-1 pt-1 text-[10px] font-medium uppercase tracking-wider text-slate-400 dark:text-slate-500">
+          <div className="flex flex-col gap-0.5">
+            <div className="px-2.5 pb-1 pt-1 text-[10px] font-medium uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
               Bots
             </div>
             {bots.map((bot) => {
@@ -181,10 +181,10 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
                 <div
                   key={bot.id}
                   onClick={() => onSelectBot(bot.id)}
-                  className={`group relative flex cursor-pointer flex-col gap-1 rounded-xl border px-2.5 py-2 transition-all ${
+                  className={`group relative flex cursor-pointer flex-col gap-0.5 rounded-lg px-2.5 py-2 transition-colors ${
                     selected
-                      ? 'border-blue-200/90 bg-blue-50/70 shadow-2xs dark:border-blue-500/35 dark:bg-blue-500/12'
-                      : 'border-transparent hover:bg-slate-200/45 dark:hover:bg-white/5'
+                      ? 'bg-black/[0.055] dark:bg-white/[0.075]'
+                      : 'hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
                   }`}
                 >
                   <div className="flex items-center justify-between gap-1.5">
@@ -194,23 +194,23 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
                         title={status.label}
                       />
                       <span
-                        className={`truncate text-xs font-medium ${
+                        className={`truncate text-xs ${
                           selected
-                            ? 'text-blue-950 dark:text-blue-100'
-                            : 'text-slate-700 dark:text-slate-300'
+                            ? 'font-medium text-neutral-950 dark:text-neutral-50'
+                            : 'text-neutral-700 dark:text-neutral-300'
                         }`}
                       >
                         {bot.name}
                       </span>
                       {bot.sandbox_mode === 'strict' && (
                         <span title="Strict OS sandbox">
-                          <Shield className="h-3 w-3 shrink-0 text-slate-400" />
+                          <Shield className="h-3 w-3 shrink-0 text-neutral-400 dark:text-neutral-500" />
                         </span>
                       )}
                       {bot.rate_limited && (
                         <span
                           title="API Rate Limited (429)"
-                          className="inline-flex items-center gap-0.5 rounded bg-amber-100/90 px-1 text-[9px] font-semibold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300"
+                          className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1 text-[9px] font-medium text-amber-700 dark:text-amber-300"
                         >
                           <AlertTriangle className="h-2.5 w-2.5" />
                           429
@@ -224,25 +224,25 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
                         e.stopPropagation()
                         onRemoveBot(bot.id)
                       }}
-                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-slate-400 opacity-0 transition-opacity hover:bg-white hover:text-rose-500 group-hover:opacity-100 dark:hover:bg-white/10 dark:hover:text-rose-400"
+                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-neutral-400 opacity-0 transition-opacity hover:bg-black/[0.06] hover:text-rose-500 group-hover:opacity-100 dark:hover:bg-white/[0.08] dark:hover:text-rose-400"
                       title="Dismiss Bot"
                     >
                       <Trash2 className="h-3 w-3" />
                     </button>
                   </div>
 
-                  <p className="line-clamp-1 pl-3.5 text-[11px] text-slate-500 dark:text-slate-400">
+                  <p className="line-clamp-1 pl-3.5 text-[11px] text-neutral-500 dark:text-neutral-400">
                     {bot.goal}
                   </p>
 
                   {/* Compact telemetry & runtime row */}
-                  <div className="flex items-center justify-between gap-2 pl-3.5 text-[10px] text-slate-400 dark:text-slate-500">
+                  <div className="flex items-center justify-between gap-2 pl-3.5 text-[10px] text-neutral-400 dark:text-neutral-500">
                     <div className="flex min-w-0 items-center gap-1.5">
                       <span className="truncate uppercase tracking-wide">
                         {bot.runtime.replace('_', ' ')}
                       </span>
                       {bot.depends_on.length > 0 && (
-                        <span className="truncate rounded bg-blue-100/70 px-1 text-[9px] font-medium text-blue-700 dark:bg-blue-500/15 dark:text-blue-300">
+                        <span className="truncate rounded bg-black/[0.05] px-1 text-[9px] font-medium text-neutral-600 dark:bg-white/[0.08] dark:text-neutral-300">
                           After{' '}
                           {bots.find((b) => b.id === bot.depends_on[0])?.name ??
                             bot.depends_on[0].slice(0, 6)}
@@ -277,7 +277,7 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
                         <button
                           type="button"
                           onClick={() => onRespondApproval(bot.id, true)}
-                          className="flex h-5 items-center rounded bg-blue-600 px-1.5 text-[10px] font-medium text-white hover:bg-blue-700"
+                          className="flex h-5 items-center rounded bg-neutral-950 px-1.5 text-[10px] font-medium text-white hover:bg-neutral-800 dark:bg-neutral-100 dark:text-neutral-950"
                           title="Allow"
                         >
                           <Check className="h-2.5 w-2.5" />
@@ -300,32 +300,32 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
         )}
       </div>
 
-      {/* Sidebar Footer: MCP & Skills, Routines, Theme, HUD, Daemon status */}
-      <div className="flex shrink-0 flex-col gap-2 border-t border-slate-200/70 p-2.5 dark:border-white/8">
-        <div className="grid grid-cols-2 gap-1.5">
+      {/* Sidebar Footer: Ghost MCP & Skills, Routines, Settings, Theme, HUD */}
+      <div className="flex shrink-0 flex-col gap-1.5 border-t border-black/[0.06] p-2.5 dark:border-white/[0.06]">
+        <div className="grid grid-cols-2 gap-1">
           <button
             type="button"
             onClick={onOpenExtensions}
-            className="flex items-center justify-center gap-1.5 rounded-lg border border-slate-200/90 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-700 transition-colors hover:border-blue-300 hover:text-blue-700 dark:border-white/10 dark:bg-white/5 dark:text-slate-300 dark:hover:border-blue-500/40 dark:hover:text-blue-300"
+            className="flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-medium text-neutral-600 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
             title="Configure MCP Servers & Skills"
           >
-            <Blocks className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+            <Blocks className="h-3.5 w-3.5 opacity-70" />
             MCP &amp; Skills
           </button>
 
           <button
             type="button"
             onClick={onOpenRoutines}
-            className="flex items-center justify-center gap-1.5 rounded-lg border border-slate-200/90 bg-white px-2 py-1.5 text-[11px] font-medium text-slate-700 transition-colors hover:border-blue-300 hover:text-blue-700 dark:border-white/10 dark:bg-white/5 dark:text-slate-300 dark:hover:border-blue-500/40 dark:hover:text-blue-300"
+            className="flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-medium text-neutral-600 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
             title="Scheduled Bot Routines"
           >
-            <Clock className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+            <Clock className="h-3.5 w-3.5 opacity-70" />
             Routines
           </button>
         </div>
 
-        <div className="flex items-center justify-between gap-1.5 px-0.5">
-          <span className="flex min-w-0 items-center gap-1.5 text-[10px] text-slate-500 dark:text-slate-400">
+        <div className="flex items-center justify-between gap-1.5 px-1 pt-0.5">
+          <span className="flex min-w-0 items-center gap-1.5 text-[10px] text-neutral-500 dark:text-neutral-400">
             <Radio
               className={`h-3 w-3 shrink-0 ${
                 connected
@@ -334,45 +334,45 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
               }`}
             />
             <span className="truncate">
-              {connected ? 'Core Connected' : 'Daemon Offline'}
+              {connected ? 'Connected' : 'Offline'}
             </span>
           </span>
 
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-0.5">
             <button
               type="button"
               onClick={onOpenSettings}
-              className={`flex h-6 w-6 items-center justify-center rounded-md border transition-colors ${
+              className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors ${
                 settingsOpen
-                  ? 'border-blue-600 bg-blue-600 text-white dark:border-blue-500 dark:bg-blue-500'
-                  : 'border-slate-200/90 bg-white text-slate-500 hover:border-blue-300 hover:text-blue-700 dark:border-white/10 dark:bg-white/5 dark:text-slate-400 dark:hover:text-blue-300'
+                  ? 'bg-neutral-950 text-white dark:bg-neutral-100 dark:text-neutral-950'
+                  : 'text-neutral-500 hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100'
               }`}
               title="Settings (⌘,)"
             >
-              <Settings className="h-3 w-3" />
+              <Settings className="h-3.5 w-3.5" />
             </button>
 
             <button
               type="button"
               onClick={onToggleTheme}
-              className="flex h-6 w-6 items-center justify-center rounded-md border border-slate-200/90 bg-white text-slate-500 hover:border-blue-300 hover:text-blue-700 dark:border-white/10 dark:bg-white/5 dark:text-slate-400 dark:hover:text-blue-300"
+              className="flex h-6 w-6 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
               title={
                 theme === 'light'
-                  ? 'Switch to dark mode'
-                  : 'Switch to light mode'
+                  ? 'Switch to Stealth Dark'
+                  : 'Switch to Geist Light'
               }
             >
               {theme === 'light' ? (
-                <Moon className="h-3 w-3" />
+                <Moon className="h-3.5 w-3.5" />
               ) : (
-                <Sun className="h-3 w-3" />
+                <Sun className="h-3.5 w-3.5" />
               )}
             </button>
 
             <button
               type="button"
               onClick={onEnterHud}
-              className="flex h-6 items-center gap-1 rounded-md border border-slate-200/90 bg-white px-1.5 text-[10px] font-medium text-slate-600 hover:border-blue-300 hover:text-blue-700 dark:border-white/10 dark:bg-white/5 dark:text-slate-400 dark:hover:text-blue-300"
+              className="flex h-6 items-center gap-1 rounded-md px-1.5 text-[10px] font-medium text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
               title="Floating HUD Pill mode"
             >
               <Minimize2 className="h-2.5 w-2.5" />

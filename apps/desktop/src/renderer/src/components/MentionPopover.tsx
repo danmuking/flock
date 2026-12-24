@@ -135,14 +135,14 @@ export const MentionPopover: React.FC<MentionPopoverProps> = ({
 
   const iconFor = (cat: MentionOption['category'], id: string) => {
     if (cat === 'Skills')
-      return <Sparkles className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+      return <Sparkles className="h-3.5 w-3.5 text-neutral-800 dark:text-neutral-200 dark:text-neutral-300" />
     if (cat === 'Bots')
-      return <Bot className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+      return <Bot className="h-3.5 w-3.5 text-neutral-800 dark:text-neutral-200 dark:text-neutral-300" />
     if (cat === 'Files')
       return <FileCode2 className="h-3.5 w-3.5 text-slate-500" />
     if (id === 'ctx-errors')
       return <AlertCircle className="h-3.5 w-3.5 text-rose-500" />
-    return <GitCompare className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400" />
+    return <GitCompare className="h-3.5 w-3.5 text-neutral-800 dark:text-neutral-200 dark:text-neutral-300" />
   }
 
   return (
@@ -172,7 +172,7 @@ export const MentionPopover: React.FC<MentionPopoverProps> = ({
                 onMouseEnter={() => onHover(idx)}
                 className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left text-xs transition-colors ${
                   active
-                    ? 'bg-blue-50 text-blue-900 dark:bg-blue-500/20 dark:text-blue-100'
+                    ? 'bg-black/[0.045] text-blue-900 dark:bg-white/[0.1] dark:text-blue-100'
                     : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/5'
                 }`}
               >
@@ -187,7 +187,7 @@ export const MentionPopover: React.FC<MentionPopoverProps> = ({
                 {opt.detail && (
                   <span
                     className={`max-w-[160px] shrink-0 truncate text-[10px] ${
-                      active ? 'text-blue-600/80 dark:text-blue-300/80' : 'text-slate-400'
+                      active ? 'text-neutral-800 dark:text-neutral-200/80 dark:text-neutral-200/80' : 'text-slate-400'
                     }`}
                   >
                     {opt.detail}

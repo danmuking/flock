@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { LayoutGroup } from 'framer-motion'
-import { Clock, Minimize2, Moon, Radio, Sun } from 'lucide-react'
+import { Clock, Minimize2, Moon, Radio, Search, Sun } from 'lucide-react'
 import { useDaemon } from './hooks/useDaemon'
 import { BotWall } from './components/BotWall'
 import { FocusView } from './components/FocusView'
 import { CommandBar } from './components/CommandBar'
+import { CommandPalette } from './components/CommandPalette'
 import { HudPill } from './components/HudPill'
 import { RoutinesDrawer } from './components/RoutinesDrawer'
 
@@ -29,6 +30,9 @@ export const App: React.FC = () => {
     removeBot,
     fetchDiff,
     mergeBot,
+    createPr,
+    openInEditor,
+    verifyBot,
     fetchFileTree,
     readFile,
     writeFile,
@@ -45,6 +49,7 @@ export const App: React.FC = () => {
   const [focusedBotId, setFocusedBotId] = useState<string | null>(null)
   const [hudMode, setHudMode] = useState(false)
   const [routinesOpen, setRoutinesOpen] = useState(false)
+  const [paletteOpen, setPaletteOpen] = useState(false)
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     const saved = window.localStorage.getItem(THEME_STORAGE_KEY)
     return saved === 'dark' ? 'dark' : 'light'
@@ -59,6 +64,17 @@ export const App: React.FC = () => {
     }
     window.localStorage.setItem(THEME_STORAGE_KEY, theme)
   }, [theme])
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setPaletteOpen((v) => !v)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
 
   const focusedBot = useMemo(
     () => bots.find((b) => b.id === focusedBotId) ?? null,
@@ -111,6 +127,16 @@ export const App: React.FC = () => {
               />
               {connected ? 'Rust Core Connected' : 'Daemon Offline'}
             </div>
+
+            <button
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              className="flex items-center gap-1.5 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px] font-medium text-zinc-600 hover:bg-zinc-100 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300 dark:hover:bg-white/10"
+              title="Command Palette (⌘K)"
+            >
+              <Search className="h-3 w-3" />
+              <kbd className="font-sans text-[10px] text-zinc-400">⌘K</kbd>
+            </button>
 
             <button
               type="button"
@@ -185,6 +211,9 @@ export const App: React.FC = () => {
               onFetchDiff={() => fetchDiff(focusedBot.id)}
               onFetchVisualTrace={() => fetchVisualTrace(focusedBot.id)}
               onMerge={() => mergeBot(focusedBot.id)}
+              onCreatePr={() => createPr(focusedBot.id)}
+              onOpenInEditor={(editor) => openInEditor(focusedBot.id, editor)}
+              onVerifyBot={() => verifyBot(focusedBot.id, true)}
               onFetchFileTree={() => fetchFileTree(focusedBot.id)}
               onReadFile={(path) => readFile(focusedBot.id, path)}
               onWriteFile={(path, content) =>
@@ -220,6 +249,33 @@ export const App: React.FC = () => {
           onToggleRoutine={toggleRoutine}
           onRunRoutineNow={runRoutineNow}
           onDeleteRoutine={deleteRoutine}
+        />
+
+        <CommandPalette
+          open={paletteOpen}
+          onClose={() => setPaletteOpen(false)}
+          bots={bots}
+          focusedBot={focusedBot}
+          theme={theme}
+          onSelectBot={(id) => setFocusedBotId(id)}
+          onGoToWall={() => setFocusedBotId(null)}
+          onFocusNewBot={() => {
+            setFocusedBotId(null)
+            window.setTimeout(
+              () => window.dispatchEvent(new Event('flock:focus-dispatch')),
+              40
+            )
+          }}
+          onOpenRoutines={() => setRoutinesOpen(true)}
+          onToggleTheme={() =>
+            setTheme((t) => (t === 'light' ? 'dark' : 'light'))
+          }
+          onEnterHud={() => void toggleHud(true)}
+          onRespondApproval={(id, approve) => respondApproval(id, approve)}
+          onOpenInEditor={(id) => void openInEditor(id)}
+          onVerifyBot={(id) => void verifyBot(id, true)}
+          onCreatePr={(id) => void createPr(id)}
+          onStopBot={(id) => stopBot(id)}
         />
       </div>
     </LayoutGroup>

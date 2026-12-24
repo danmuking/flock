@@ -299,6 +299,45 @@ export function useDaemon() {
     if (!res.ok) throw new Error('Failed to delete routine')
   }, [])
 
+  const createPr = useCallback(
+    async (
+      botId: string,
+      opts?: { title?: string; body?: string; draft?: boolean }
+    ) => {
+      const res = await fetch(`${DAEMON_HTTP_URL}/api/bots/${botId}/pr`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(opts ?? {})
+      })
+      if (!res.ok) throw new Error('Failed to create Pull Request')
+      return (await res.json()) as import('../types/protocol').PrResult
+    },
+    []
+  )
+
+  const openInEditor = useCallback(async (botId: string, editor?: string) => {
+    const res = await fetch(
+      `${DAEMON_HTTP_URL}/api/bots/${botId}/open-editor`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ editor: editor ?? 'auto' })
+      }
+    )
+    if (!res.ok) throw new Error('Failed to open external editor')
+    return (await res.json()) as import('../types/protocol').OpenEditorResult
+  }, [])
+
+  const verifyBot = useCallback(async (botId: string, autoFix = true) => {
+    const res = await fetch(`${DAEMON_HTTP_URL}/api/bots/${botId}/verify`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ auto_fix: autoFix })
+    })
+    if (!res.ok) throw new Error('Failed to run verify hooks')
+    return (await res.json()) as import('../types/protocol').HookRunResult
+  }, [])
+
   return {
     connected,
     bots,
@@ -316,6 +355,9 @@ export function useDaemon() {
     removeBot,
     fetchDiff,
     mergeBot,
+    createPr,
+    openInEditor,
+    verifyBot,
     fetchFileTree,
     readFile,
     writeFile,

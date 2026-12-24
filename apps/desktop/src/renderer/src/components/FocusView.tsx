@@ -6,9 +6,11 @@ import {
   Code2,
   Columns2,
   Crosshair,
+  ExternalLink,
   Eye,
   Film,
   GitMerge,
+  GitPullRequest,
   Globe,
   Mic,
   MicOff,
@@ -17,6 +19,7 @@ import {
   Play,
   RefreshCw,
   Send,
+  ShieldCheck,
   Square,
   Terminal,
   X
@@ -28,8 +31,11 @@ import type {
   DiffCommentRequest,
   FileContentResponse,
   FileTreeNode,
+  HookRunResult,
   MergeResult,
   NormalizedRect,
+  OpenEditorResult,
+  PrResult,
   VisualTraceFrame
 } from '../types/protocol'
 import { useVoiceInput } from '../hooks/useVoiceInput'
@@ -57,6 +63,9 @@ interface FocusViewProps {
   onFetchDiff: () => Promise<BotDiffSummary>
   onFetchVisualTrace: () => Promise<VisualTraceFrame[]>
   onMerge: () => Promise<MergeResult>
+  onCreatePr: () => Promise<PrResult>
+  onOpenInEditor: (editor?: string) => Promise<OpenEditorResult>
+  onVerifyBot: () => Promise<HookRunResult>
   onFetchFileTree: () => Promise<FileTreeNode[]>
   onReadFile: (path: string) => Promise<FileContentResponse>
   onWriteFile: (path: string, content: string) => Promise<void>
@@ -82,6 +91,9 @@ export const FocusView: React.FC<FocusViewProps> = ({
   onFetchDiff,
   onFetchVisualTrace,
   onMerge,
+  onCreatePr,
+  onOpenInEditor,
+  onVerifyBot,
   onFetchFileTree,
   onReadFile,
   onWriteFile,
@@ -108,6 +120,18 @@ export const FocusView: React.FC<FocusViewProps> = ({
   const [diffLoading, setDiffLoading] = useState(false)
   const [mergeBusy, setMergeBusy] = useState(false)
   const [mergeResult, setMergeResult] = useState<MergeResult | null>(null)
+  const [prBusy, setPrBusy] = useState(false)
+  const [prResult, setPrResult] = useState<PrResult | null>(null)
+  const [verifyBusy, setVerifyBusy] = useState(false)
+  const [verifyResult, setVerifyResult] = useState<HookRunResult | null>(null)
+  const [actionToast, setActionToast] = useState<string | null>(null)
+
+  const flashToast = (msg: string) => {
+    setActionToast(msg)
+    window.setTimeout(() => {
+      setActionToast((cur) => (cur === msg ? null : cur))
+    }, 3500)
+  }
 
   useEffect(() => {
     if (!tracePlaying || traceFrames.length <= 1) return
@@ -183,6 +207,8 @@ export const FocusView: React.FC<FocusViewProps> = ({
   const openReviewDrawer = async () => {
     setReviewOpen(true)
     setMergeResult(null)
+    setPrResult(null)
+    setVerifyResult(null)
     setTracePlaying(false)
     setTraceIdx(0)
     setDiffLoading(true)
@@ -214,6 +240,44 @@ export const FocusView: React.FC<FocusViewProps> = ({
     }
   }
 
+  const handleCreatePr = async () => {
+    setPrBusy(true)
+    try {
+      const res = await onCreatePr()
+      setPrResult(res)
+    } finally {
+      setPrBusy(false)
+    }
+  }
+
+  const handleOpenEditor = async () => {
+    try {
+      const res = await onOpenInEditor('auto')
+      flashToast(res.message)
+    } catch {
+      flashToast('Failed to open external editor')
+    }
+  }
+
+  const handleVerify = async () => {
+    setVerifyBusy(true)
+    try {
+      const res = await onVerifyBot()
+      setVerifyResult(res)
+      if (!res.ran) {
+        flashToast(res.output || 'No .flock.json verify hooks configured')
+      } else if (res.passed) {
+        flashToast('Verify hooks passed!')
+      } else {
+        flashToast('Verify failed — errors sent to Bot to self-heal')
+      }
+    } catch {
+      flashToast('Failed to run verify hooks')
+    } finally {
+      setVerifyBusy(false)
+    }
+  }
+
   const showPreview = surface === 'preview' || surface === 'split'
   const showCode = surface === 'code' || surface === 'split'
 
@@ -222,6 +286,12 @@ export const FocusView: React.FC<FocusViewProps> = ({
       layoutId={`bot-card-${bot.id}`}
       className="relative flex h-full w-full flex-col bg-zinc-50 dark:bg-zinc-950"
     >
+      {actionToast && (
+        <div className="pointer-events-none absolute right-4 top-14 z-50 rounded-xl border border-zinc-200 bg-white/95 px-3 py-1.5 text-xs font-medium text-zinc-800 shadow-lg backdrop-blur-md dark:border-white/15 dark:bg-zinc-900/95 dark:text-zinc-100">
+          {actionToast}
+        </div>
+      )}
+
       {/* Minimal Focus Top Bar */}
       <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-zinc-200 bg-white px-4 dark:border-white/10 dark:bg-zinc-950">
         <div className="flex min-w-0 flex-1 items-center gap-3">
@@ -315,6 +385,27 @@ export const FocusView: React.FC<FocusViewProps> = ({
               </button>
             </div>
           )}
+
+          <button
+            type="button"
+            onClick={() => void handleOpenEditor()}
+            className="flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-zinc-200 bg-white px-2 text-xs font-medium text-zinc-700 hover:bg-zinc-100 dark:border-white/10 dark:bg-transparent dark:text-zinc-300 dark:hover:bg-white/5"
+            title="Open Bot worktree in Cursor / VS Code / Zed"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            IDE
+          </button>
+
+          <button
+            type="button"
+            disabled={verifyBusy}
+            onClick={() => void handleVerify()}
+            className="flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-emerald-200 bg-emerald-50 px-2 text-xs font-medium text-emerald-700 hover:bg-emerald-100 disabled:opacity-50 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-300 dark:hover:bg-emerald-500/20"
+            title="Run .flock.json verify hooks (auto-heals Bot on failure)"
+          >
+            <ShieldCheck className="h-3.5 w-3.5" />
+            {verifyBusy ? 'Verifying…' : 'Verify'}
+          </button>
 
           <button
             type="button"
@@ -701,6 +792,52 @@ export const FocusView: React.FC<FocusViewProps> = ({
                 </div>
               )}
 
+              {verifyResult && (
+                <div
+                  className={`mt-4 rounded-xl border p-3 text-xs ${
+                    verifyResult.passed
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-200'
+                      : 'border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-200'
+                  }`}
+                >
+                  <div className="font-medium">
+                    {!verifyResult.ran
+                      ? 'Verify Hooks'
+                      : verifyResult.passed
+                        ? `Verify passed (${verifyResult.commands.join(', ')})`
+                        : `Verify failed — sent to Bot to self-heal`}
+                  </div>
+                  {verifyResult.output && (
+                    <pre className="mt-1.5 max-h-36 overflow-auto whitespace-pre-wrap font-mono text-[11px] opacity-90">
+                      {verifyResult.output}
+                    </pre>
+                  )}
+                </div>
+              )}
+
+              {prResult && (
+                <div
+                  className={`mt-4 rounded-xl border p-3 text-xs ${
+                    prResult.created
+                      ? 'border-violet-300 bg-violet-50 text-violet-900 dark:border-violet-500/40 dark:bg-violet-500/10 dark:text-violet-200'
+                      : 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200'
+                  }`}
+                >
+                  <div>{prResult.message}</div>
+                  {prResult.url && (
+                    <a
+                      href={prResult.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="mt-1 inline-flex items-center gap-1 font-medium underline"
+                    >
+                      <ExternalLink className="h-3 w-3" />
+                      Open Pull Request
+                    </a>
+                  )}
+                </div>
+              )}
+
               {mergeResult && (
                 <div
                   className={`mt-4 rounded-xl border p-3 text-xs ${
@@ -714,7 +851,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
               )}
             </div>
 
-            <div className="flex items-center justify-end gap-2 border-t border-zinc-200 p-4 dark:border-white/10">
+            <div className="flex items-center justify-between gap-2 border-t border-zinc-200 p-4 dark:border-white/10">
               <button
                 type="button"
                 onClick={() => {
@@ -725,15 +862,26 @@ export const FocusView: React.FC<FocusViewProps> = ({
               >
                 Close
               </button>
-              <button
-                type="button"
-                disabled={mergeBusy || !diffSummary?.has_changes}
-                onClick={() => void handleMerge()}
-                className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-40"
-              >
-                <GitMerge className="h-3.5 w-3.5" />
-                {mergeBusy ? 'Merging…' : 'Merge to Main'}
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={prBusy || !diffSummary?.has_changes}
+                  onClick={() => void handleCreatePr()}
+                  className="flex items-center gap-1.5 rounded-lg border border-violet-200 bg-violet-50 px-3 py-1.5 text-xs font-medium text-violet-700 hover:bg-violet-100 disabled:opacity-40 dark:border-violet-500/40 dark:bg-violet-500/15 dark:text-violet-200 dark:hover:bg-violet-500/25"
+                >
+                  <GitPullRequest className="h-3.5 w-3.5" />
+                  {prBusy ? 'Creating PR…' : 'Create PR'}
+                </button>
+                <button
+                  type="button"
+                  disabled={mergeBusy || !diffSummary?.has_changes}
+                  onClick={() => void handleMerge()}
+                  className="flex items-center gap-1.5 rounded-lg bg-indigo-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-indigo-500 disabled:opacity-40"
+                >
+                  <GitMerge className="h-3.5 w-3.5" />
+                  {mergeBusy ? 'Merging…' : 'Merge to Main'}
+                </button>
+              </div>
             </div>
           </div>
         </div>

@@ -6,10 +6,11 @@ pub struct ParsedCliSignal {
     pub summary: String,
     pub approval: Option<PendingApproval>,
     pub notable_step: bool,
+    pub rate_limited: bool,
 }
 
-/// Parses raw (ANSI-stripped) PTY output chunks from Claude Code, Codex, or Shell
-/// into clean Bot status transitions, one-line summaries, and interactive approval prompts.
+/// Parses raw (ANSI-stripped) PTY output chunks from Claude Code, Codex, Gemini CLI, OpenCode,
+/// Aider, or Shell into clean Bot status transitions, summaries, rate-limit alerts, and approvals.
 pub fn parse_cli_output(runtime: &AgentRuntime, clean_chunk: &str) -> Option<ParsedCliSignal> {
     let lines: Vec<&str> = clean_chunk
         .lines()
@@ -21,6 +22,15 @@ pub fn parse_cli_output(runtime: &AgentRuntime, clean_chunk: &str) -> Option<Par
         return None;
     }
 
+    let is_agent_cli = matches!(
+        runtime,
+        AgentRuntime::ClaudeCode
+            | AgentRuntime::Codex
+            | AgentRuntime::GeminiCli
+            | AgentRuntime::OpenCode
+            | AgentRuntime::Aider
+    );
+
     // 1. Highest priority: detect interactive permission / confirmation prompts
     for line in lines.iter().rev() {
         let lower = line.to_lowercase();
@@ -30,8 +40,7 @@ pub fn parse_cli_output(runtime: &AgentRuntime, clean_chunk: &str) -> Option<Par
             || lower.contains("run this command?")
             || lower.contains("[y/n]")
             || lower.contains("(y/n)")
-            || (matches!(runtime, AgentRuntime::ClaudeCode | AgentRuntime::Codex)
-                && (lower.contains("yes / no") || lower.contains("allow once")));
+            || (is_agent_cli && (lower.contains("yes / no") || lower.contains("allow once")));
 
         if is_approval {
             return Some(ParsedCliSignal {
@@ -43,11 +52,32 @@ pub fn parse_cli_output(runtime: &AgentRuntime, clean_chunk: &str) -> Option<Par
                     deny_input: "n".into(),
                 }),
                 notable_step: true,
+                rate_limited: false,
             });
         }
     }
 
-    // 2. Classify status from the most recent meaningful line
+    // 2. Detect API rate limit / quota exhaustion warnings
+    for line in lines.iter().rev() {
+        let lower = line.to_lowercase();
+        let is_rate_limited = lower.contains("rate limit")
+            || lower.contains("rate_limit")
+            || lower.contains("429")
+            || lower.contains("too many requests")
+            || lower.contains("quota exceeded")
+            || lower.contains("overloaded_error");
+        if is_rate_limited {
+            return Some(ParsedCliSignal {
+                status: BotStatus::NeedsInput,
+                summary: format!("Rate limited: {}", truncate(line, 62)),
+                approval: None,
+                notable_step: true,
+                rate_limited: true,
+            });
+        }
+    }
+
+    // 3. Classify status from the most recent meaningful line
     let latest = *lines.last()?;
     let lower = latest.to_lowercase();
 
@@ -77,7 +107,12 @@ pub fn parse_cli_output(runtime: &AgentRuntime, clean_chunk: &str) -> Option<Par
     {
         (BotStatus::Thinking, false)
     } else {
-        (BotStatus::Coding, lower.contains("editing ") || lower.contains("writing ") || lower.contains("creating "))
+        (
+            BotStatus::Coding,
+            lower.contains("editing ")
+                || lower.contains("writing ")
+                || lower.contains("creating "),
+        )
     };
 
     Some(ParsedCliSignal {
@@ -85,6 +120,7 @@ pub fn parse_cli_output(runtime: &AgentRuntime, clean_chunk: &str) -> Option<Par
         summary: truncate(latest, 76),
         approval: None,
         notable_step: notable,
+        rate_limited: false,
     })
 }
 
@@ -119,6 +155,7 @@ mod tests {
         assert_eq!(signal.status, BotStatus::NeedsInput);
         assert!(signal.approval.is_some());
         assert!(signal.notable_step);
+        assert!(!signal.rate_limited);
     }
 
     #[test]
@@ -127,6 +164,15 @@ mod tests {
         let signal = parse_cli_output(&AgentRuntime::Codex, out).unwrap();
         assert_eq!(signal.status, BotStatus::InspectingUi);
         assert!(signal.approval.is_none());
+    }
+
+    #[test]
+    fn detects_rate_limit_signal() {
+        let out = "HTTP 429 Too Many Requests: API rate limit exceeded, retrying in 30s\n";
+        let signal = parse_cli_output(&AgentRuntime::GeminiCli, out).unwrap();
+        assert_eq!(signal.status, BotStatus::NeedsInput);
+        assert!(signal.rate_limited);
+        assert!(signal.notable_step);
     }
 
     #[test]

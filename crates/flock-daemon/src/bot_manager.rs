@@ -13,16 +13,19 @@ use uuid::Uuid;
 use crate::cdp::{CdpSession, FrameCallback};
 use crate::cli_parser::parse_cli_output;
 use crate::guard::{evaluate_command, GuardDecision};
+use crate::hooks::{load_flock_config, run_setup_hooks, run_verify_hooks};
 use crate::protocol::{
     AgentRuntime, BotDiffSummary, BotOverlayHighlight, BotState, BotStatus, BotTimelineStep,
-    BrowserAction, CreateBotRequest, DiffCommentRequest, MergeResult, NormalizedRect, SandboxMode,
-    ServerEvent, VisualAnnotation, VisualTraceFrame,
+    BrowserAction, CreateBotRequest, CreatePrRequest, DiffCommentRequest, HookRunResult,
+    MergeResult, NormalizedRect, OpenEditorResult, PrResult, SandboxMode, ServerEvent,
+    VisualAnnotation, VisualTraceFrame,
 };
 use crate::sandbox::build_sandboxed_command;
 use crate::storage::Storage;
 use crate::vision::format_annotation_prompt;
 use crate::workspace::{
-    cleanup_workspace, get_diff_summary, merge_worktree_to_main, provision_workspace,
+    cleanup_workspace, create_pull_request, get_diff_summary, merge_worktree_to_main,
+    open_in_external_editor, provision_workspace,
 };
 
 struct PtyHandle {
@@ -37,6 +40,7 @@ struct LiveBotEntry {
     pty: Option<PtyHandle>,
     cdp: Option<Arc<CdpSession>>,
     trace: VecDeque<VisualTraceFrame>,
+    verify_attempts: u8,
 }
 
 #[derive(Clone)]
@@ -83,6 +87,7 @@ impl BotManager {
                             pty: None,
                             cdp: None,
                             trace: VecDeque::with_capacity(12),
+                            verify_attempts: 0,
                         },
                     );
                 }
@@ -226,6 +231,10 @@ impl BotManager {
             cdp_connected: false,
             cdp_port: None,
             pending_approval: None,
+            rate_limited: false,
+            diff_files: 0,
+            diff_additions: 0,
+            diff_deletions: 0,
             steps: vec![initial_step.clone()],
             annotations: vec![],
             bot_highlights: vec![],
@@ -244,6 +253,7 @@ impl BotManager {
                     pty: None,
                     cdp: None,
                     trace: VecDeque::with_capacity(12),
+                    verify_attempts: 0,
                 },
             );
         }
@@ -310,6 +320,7 @@ impl BotManager {
             (
                 entry.state.runtime.clone(),
                 entry.state.sandbox_mode,
+                PathBuf::from(&entry.state.repo_path),
                 PathBuf::from(&entry.state.workdir),
                 entry.custom_command.clone(),
                 entry.state.goal.clone(),
@@ -318,7 +329,27 @@ impl BotManager {
             )
         };
 
-        let (runtime, sandbox_mode, workdir, custom_cmd, goal, preview_url, enable_cdp) = info;
+        let (runtime, sandbox_mode, repo_path, workdir, custom_cmd, goal, preview_url, enable_cdp) =
+            info;
+
+        // Run optional `.flock.json` worktree setup hooks (e.g. copy `.env`, install deps)
+        let rp = repo_path.clone();
+        let wd = workdir.clone();
+        if let Ok(setup_res) = tokio::task::spawn_blocking(move || run_setup_hooks(&rp, &wd)).await
+        {
+            if setup_res.ran {
+                let msg = if setup_res.passed {
+                    format!("Setup hooks passed ({})", setup_res.commands.join(", "))
+                } else {
+                    format!(
+                        "Setup hook failed ({}): {}",
+                        setup_res.commands.join(", "),
+                        truncate(&setup_res.output, 120)
+                    )
+                };
+                self.push_step(bot_id, "system", msg, None, None).await;
+            }
+        }
 
         let effective_prompt = match handoff_context {
             Some(ctx) => format!("{ctx}\n\n[YOUR TASK]\n{goal}"),
@@ -327,7 +358,12 @@ impl BotManager {
 
         let pty_writer = match runtime {
             AgentRuntime::Simulated => None,
-            AgentRuntime::ClaudeCode | AgentRuntime::Codex | AgentRuntime::Shell => {
+            AgentRuntime::ClaudeCode
+            | AgentRuntime::Codex
+            | AgentRuntime::GeminiCli
+            | AgentRuntime::OpenCode
+            | AgentRuntime::Aider
+            | AgentRuntime::Shell => {
                 let cmd_line = resolve_runtime_command(&runtime, custom_cmd.as_deref());
                 match self.spawn_pty_process(bot_id, &runtime, sandbox_mode, &workdir, &cmd_line) {
                     Ok(handle) => {
@@ -432,7 +468,7 @@ impl BotManager {
 
         for (bot_id, handoff) in to_start {
             info!("Scheduler waking queued Bot {bot_id}");
-            self.start_bot_execution(&bot_id, handoff).await;
+            Box::pin(self.start_bot_execution(&bot_id, handoff)).await;
         }
     }
 
@@ -552,6 +588,8 @@ impl BotManager {
             entry.state.steps.push(step.clone());
             entry.state.status = BotStatus::Thinking;
             entry.state.pending_approval = None;
+            entry.state.rate_limited = false;
+            entry.verify_attempts = 0;
             entry.state.summary = format!("Processing: {}", truncate(&text, 60));
             entry.state.updated_at = step.timestamp;
             let snapshot = entry.state.clone();
@@ -860,12 +898,29 @@ impl BotManager {
             )
         };
 
-        Ok(get_diff_summary(
-            bot_id,
-            &repo_path,
-            &workdir,
-            branch.as_deref(),
-        ))
+        let summary = get_diff_summary(bot_id, &repo_path, &workdir, branch.as_deref());
+        self.apply_diff_stats(bot_id, &summary).await;
+        Ok(summary)
+    }
+
+    async fn apply_diff_stats(&self, bot_id: &str, diff: &BotDiffSummary) {
+        let additions: usize = diff.files.iter().map(|f| f.additions).sum();
+        let deletions: usize = diff.files.iter().map(|f| f.deletions).sum();
+        let files = diff.files.len();
+        let mut map = self.bots.write().await;
+        if let Some(entry) = map.get_mut(bot_id) {
+            if entry.state.diff_files != files
+                || entry.state.diff_additions != additions
+                || entry.state.diff_deletions != deletions
+            {
+                entry.state.diff_files = files;
+                entry.state.diff_additions = additions;
+                entry.state.diff_deletions = deletions;
+                let _ = self.events.send(ServerEvent::BotUpdated {
+                    bot: entry.state.clone(),
+                });
+            }
+        }
     }
 
     /// Formats an inline code review comment on a specific diff line and dispatches it to the Bot.
@@ -964,6 +1019,136 @@ impl BotManager {
             Some(result.message.clone()),
         )
         .await;
+
+        Ok(result)
+    }
+
+    /// Commits pending edits, pushes the Bot's branch, and opens a GitHub Pull Request via `gh`.
+    pub async fn create_pr(&self, bot_id: &str, req: CreatePrRequest) -> Result<PrResult, String> {
+        let (name, goal, repo_path, workdir, branch) = {
+            let map = self.bots.read().await;
+            let entry = map
+                .get(bot_id)
+                .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+            (
+                entry.state.name.clone(),
+                entry.state.goal.clone(),
+                PathBuf::from(&entry.state.repo_path),
+                PathBuf::from(&entry.state.workdir),
+                entry.state.branch.clone(),
+            )
+        };
+
+        let bot_id_owned = bot_id.to_string();
+        let result = tokio::task::spawn_blocking(move || {
+            create_pull_request(
+                &bot_id_owned,
+                &name,
+                &goal,
+                &repo_path,
+                &workdir,
+                branch.as_deref(),
+                req.title.as_deref(),
+                req.body.as_deref(),
+                req.draft,
+            )
+        })
+        .await
+        .map_err(|e| format!("PR task failed: {e}"))?;
+
+        self.push_step(
+            bot_id,
+            "system",
+            result.message.clone(),
+            None,
+            Some(result.message.clone()),
+        )
+        .await;
+
+        Ok(result)
+    }
+
+    /// Launches an external editor (Cursor, VS Code, Zed, or OS default) on the Bot's worktree.
+    pub async fn open_in_editor(
+        &self,
+        bot_id: &str,
+        editor: Option<String>,
+    ) -> Result<OpenEditorResult, String> {
+        let workdir = self.get_workdir(bot_id).await?;
+        let res = open_in_external_editor(&workdir, editor.as_deref());
+        Ok(res)
+    }
+
+    /// Runs `.flock.json` verify hooks in the Bot's worktree and optionally feeds failures back
+    /// to the Bot for automatic self-healing.
+    pub async fn verify_bot(&self, bot_id: &str, auto_fix: bool) -> Result<HookRunResult, String> {
+        let (repo_path, workdir) = {
+            let map = self.bots.read().await;
+            let entry = map
+                .get(bot_id)
+                .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+            (
+                PathBuf::from(&entry.state.repo_path),
+                PathBuf::from(&entry.state.workdir),
+            )
+        };
+
+        let result = tokio::task::spawn_blocking(move || run_verify_hooks(&repo_path, &workdir))
+            .await
+            .map_err(|e| format!("Verify hook task failed: {e}"))?;
+
+        if !result.ran {
+            return Ok(result);
+        }
+
+        if result.passed {
+            self.push_step(
+                bot_id,
+                "system",
+                format!("Verify hooks passed ({})", result.commands.join(", ")),
+                Some(BotStatus::Done),
+                Some("Verification passed — ready for review".into()),
+            )
+            .await;
+        } else {
+            let err_summary = truncate(&result.output, 160);
+            self.push_step(
+                bot_id,
+                "system",
+                format!(
+                    "Verify hooks failed ({}): {err_summary}",
+                    result.commands.join(", ")
+                ),
+                Some(if auto_fix {
+                    BotStatus::Coding
+                } else {
+                    BotStatus::Error
+                }),
+                Some(if auto_fix {
+                    "Verify failed — feeding errors back to Bot to self-heal…".into()
+                } else {
+                    format!("Verify failed: {err_summary}")
+                }),
+            )
+            .await;
+
+            if auto_fix {
+                let writer = self.ensure_pty_writer(bot_id).await?;
+                let fix_prompt = format!(
+                    "[VERIFY HOOK FAILED — PLEASE FIX]\nCommands: {}\n\nOutput:\n{}\n\nPlease fix these errors and ensure all verify checks pass.",
+                    result.commands.join(" && "),
+                    result.output
+                );
+                if let Some(writer) = writer {
+                    if let Ok(mut guard) = writer.lock() {
+                        let _ = writeln!(guard, "{fix_prompt}");
+                        let _ = guard.flush();
+                    }
+                } else {
+                    self.spawn_simulated_turn(bot_id.to_string(), "Fix verify hook errors".into());
+                }
+            }
+        }
 
         Ok(result)
     }
@@ -1244,6 +1429,8 @@ impl BotManager {
 
     async fn apply_cli_signal(&self, bot_id: &str, signal: crate::cli_parser::ParsedCliSignal) {
         let should_schedule = !signal.status.is_active();
+        let reached_done = signal.status == BotStatus::Done;
+        let mut maybe_auto_verify: Option<PathBuf> = None;
         {
             let mut map = self.bots.write().await;
             if let Some(entry) = map.get_mut(bot_id) {
@@ -1251,7 +1438,16 @@ impl BotManager {
                 entry.state.status = signal.status;
                 entry.state.summary = signal.summary.clone();
                 entry.state.pending_approval = signal.approval;
+                entry.state.rate_limited = signal.rate_limited;
                 entry.state.updated_at = now;
+
+                if reached_done && entry.verify_attempts < 2 {
+                    let rp = PathBuf::from(&entry.state.repo_path);
+                    if load_flock_config(&rp).map(|c| c.auto_verify && !c.verify.is_empty()).unwrap_or(false) {
+                        entry.verify_attempts += 1;
+                        maybe_auto_verify = Some(rp);
+                    }
+                }
 
                 if signal.notable_step {
                     let step = BotTimelineStep {
@@ -1269,6 +1465,16 @@ impl BotManager {
                 let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
             }
         }
+        if reached_done {
+            let mgr = self.clone();
+            let id_c = bot_id.to_string();
+            tokio::spawn(async move {
+                let _ = mgr.get_diff(&id_c).await;
+                if maybe_auto_verify.is_some() {
+                    let _ = mgr.verify_bot(&id_c, true).await;
+                }
+            });
+        }
         if should_schedule {
             self.schedule_queued_bots().await;
         }
@@ -1283,6 +1489,7 @@ impl BotManager {
         summary: Option<String>,
     ) {
         let should_schedule = status.map(|s| !s.is_active()).unwrap_or(false);
+        let reached_done = status == Some(BotStatus::Done);
         {
             let mut map = self.bots.write().await;
             if let Some(entry) = map.get_mut(bot_id) {
@@ -1296,6 +1503,9 @@ impl BotManager {
                 entry.state.steps.push(step.clone());
                 if let Some(st) = status {
                     entry.state.status = st;
+                    if st != BotStatus::NeedsInput {
+                        entry.state.rate_limited = false;
+                    }
                 }
                 if let Some(sum) = summary {
                     entry.state.summary = sum;
@@ -1306,6 +1516,13 @@ impl BotManager {
                 let _ = self.storage.insert_step(bot_id, &step);
                 let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
             }
+        }
+        if reached_done {
+            let mgr = self.clone();
+            let id_c = bot_id.to_string();
+            tokio::spawn(async move {
+                let _ = mgr.get_diff(&id_c).await;
+            });
         }
         if should_schedule {
             self.schedule_queued_bots().await;
@@ -1393,6 +1610,9 @@ fn resolve_runtime_command(runtime: &AgentRuntime, custom: Option<&str>) -> Stri
     match runtime {
         AgentRuntime::ClaudeCode => "claude".to_string(),
         AgentRuntime::Codex => "codex".to_string(),
+        AgentRuntime::GeminiCli => "gemini".to_string(),
+        AgentRuntime::OpenCode => "opencode".to_string(),
+        AgentRuntime::Aider => "aider".to_string(),
         AgentRuntime::Shell => std::env::var("SHELL").unwrap_or_else(|_| "bash".into()),
         AgentRuntime::Simulated => String::new(),
     }

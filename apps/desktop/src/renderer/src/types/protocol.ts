@@ -8,7 +8,14 @@ export type BotStatus =
   | 'done'
   | 'error'
 
-export type AgentRuntime = 'claude_code' | 'codex' | 'shell' | 'simulated'
+export type AgentRuntime =
+  | 'claude_code'
+  | 'codex'
+  | 'gemini_cli'
+  | 'open_code'
+  | 'aider'
+  | 'shell'
+  | 'simulated'
 export type SandboxMode = 'standard' | 'strict'
 
 export interface NormalizedRect {
@@ -66,6 +73,28 @@ export interface MergeResult {
   message: string
 }
 
+export interface PrResult {
+  bot_id: string
+  created: boolean
+  url?: string | null
+  branch?: string | null
+  message: string
+}
+
+export interface OpenEditorResult {
+  launched: boolean
+  editor: string
+  path: string
+  message: string
+}
+
+export interface HookRunResult {
+  ran: boolean
+  passed: boolean
+  commands: string[]
+  output: string
+}
+
 export interface BotOverlayHighlight {
   id: string
   rect: NormalizedRect
@@ -113,6 +142,10 @@ export interface BotState {
   cdp_connected: boolean
   cdp_port?: number | null
   pending_approval?: PendingApproval | null
+  rate_limited?: boolean
+  diff_files?: number
+  diff_additions?: number
+  diff_deletions?: number
   steps: BotTimelineStep[]
   annotations: VisualAnnotation[]
   bot_highlights?: BotOverlayHighlight[]

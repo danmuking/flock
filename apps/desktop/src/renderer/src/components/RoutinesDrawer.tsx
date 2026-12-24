@@ -125,6 +125,9 @@ export const RoutinesDrawer: React.FC<RoutinesDrawerProps> = ({
               <option value="simulated">Simulated</option>
               <option value="claude_code">Claude Code</option>
               <option value="codex">Codex</option>
+              <option value="gemini_cli">Gemini CLI</option>
+              <option value="open_code">OpenCode</option>
+              <option value="aider">Aider</option>
               <option value="shell">Shell</option>
             </select>
 

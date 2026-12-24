@@ -27,6 +27,9 @@ const RUNTIMES: { id: AgentRuntime; label: string }[] = [
   { id: 'simulated', label: 'Simulated' },
   { id: 'claude_code', label: 'Claude Code' },
   { id: 'codex', label: 'Codex' },
+  { id: 'gemini_cli', label: 'Gemini CLI' },
+  { id: 'open_code', label: 'OpenCode' },
+  { id: 'aider', label: 'Aider' },
   { id: 'shell', label: 'Shell' }
 ]
 
@@ -53,13 +56,18 @@ export const CommandBar: React.FC<CommandBarProps> = ({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'n') {
         e.preventDefault()
         inputRef.current?.focus()
       }
     }
+    const onFocusDispatch = () => inputRef.current?.focus()
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    window.addEventListener('flock:focus-dispatch', onFocusDispatch)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('flock:focus-dispatch', onFocusDispatch)
+    }
   }, [])
 
   const updateRepoPath = (next: string) => {
@@ -113,7 +121,7 @@ export const CommandBar: React.FC<CommandBarProps> = ({
             ref={inputRef}
             value={goal}
             onChange={(e) => setGoal(e.target.value)}
-            placeholder="Dispatch a new Bot… (⌘K)"
+            placeholder="Dispatch a new Bot… (⌘N, or ⌘K for Palette)"
             className="flex-1 bg-transparent py-1.5 text-sm text-zinc-900 placeholder:text-zinc-400 focus:outline-none dark:text-zinc-100 dark:placeholder:text-zinc-500"
           />
 

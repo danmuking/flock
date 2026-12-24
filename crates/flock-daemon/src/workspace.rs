@@ -319,6 +319,208 @@ pub fn merge_worktree_to_main(
     }
 }
 
+/// Commits any pending worktree edits, pushes the Bot's branch to `origin`, and opens a GitHub
+/// Pull Request via `gh pr create`.
+#[allow(clippy::too_many_arguments)]
+pub fn create_pull_request(
+    bot_id: &str,
+    bot_name: &str,
+    goal: &str,
+    repo_path: &Path,
+    workdir: &Path,
+    branch: Option<&str>,
+    title: Option<&str>,
+    body: Option<&str>,
+    draft: bool,
+) -> crate::protocol::PrResult {
+    let Some(bot_branch) = branch else {
+        return crate::protocol::PrResult {
+            bot_id: bot_id.to_string(),
+            created: false,
+            url: None,
+            branch: None,
+            message: "Bot is not running on an isolated git worktree branch.".into(),
+        };
+    };
+
+    // 1. Auto-stage & commit any dirty changes in the worktree
+    let status_out = Command::new("git")
+        .arg("-C")
+        .arg(workdir)
+        .args(["status", "--porcelain"])
+        .output();
+
+    let has_dirty = status_out
+        .ok()
+        .map(|o| !String::from_utf8_lossy(&o.stdout).trim().is_empty())
+        .unwrap_or(false);
+
+    if has_dirty {
+        let _ = Command::new("git")
+            .arg("-C")
+            .arg(workdir)
+            .args(["add", "-A"])
+            .output();
+        let commit_msg = format!("flock({bot_name}): {goal}");
+        let commit = Command::new("git")
+            .arg("-C")
+            .arg(workdir)
+            .args(["commit", "-m", &commit_msg])
+            .output();
+        if let Ok(out) = commit {
+            if !out.status.success() {
+                let err = String::from_utf8_lossy(&out.stderr);
+                return crate::protocol::PrResult {
+                    bot_id: bot_id.to_string(),
+                    created: false,
+                    url: None,
+                    branch: Some(bot_branch.to_string()),
+                    message: format!("Failed to commit worktree changes: {err}").trim().into(),
+                };
+            }
+        }
+    }
+
+    // 2. Push branch to origin
+    let push = Command::new("git")
+        .arg("-C")
+        .arg(workdir)
+        .args(["push", "-u", "origin", bot_branch])
+        .output();
+
+    match push {
+        Ok(out) if !out.status.success() => {
+            let err = String::from_utf8_lossy(&out.stderr);
+            return crate::protocol::PrResult {
+                bot_id: bot_id.to_string(),
+                created: false,
+                url: None,
+                branch: Some(bot_branch.to_string()),
+                message: format!("Failed to push `{bot_branch}` to origin: {err}").trim().into(),
+            };
+        }
+        Err(err) => {
+            return crate::protocol::PrResult {
+                bot_id: bot_id.to_string(),
+                created: false,
+                url: None,
+                branch: Some(bot_branch.to_string()),
+                message: format!("Git push error: {err}"),
+            };
+        }
+        _ => {}
+    }
+
+    // 3. Build PR title & body from Bot goal + diff stats
+    let diff = get_diff_summary(bot_id, repo_path, workdir, Some(bot_branch));
+    let pr_title = title
+        .filter(|t| !t.trim().is_empty())
+        .map(String::from)
+        .unwrap_or_else(|| format!("[Flock] {bot_name}: {}", goal.chars().take(68).collect::<String>()));
+
+    let pr_body = body
+        .filter(|b| !b.trim().is_empty())
+        .map(String::from)
+        .unwrap_or_else(|| {
+            let file_lines = if diff.files.is_empty() {
+                "- (see branch commits)".to_string()
+            } else {
+                diff.files
+                    .iter()
+                    .take(25)
+                    .map(|f| format!("- `{}` (+{} / -{})", f.path, f.additions, f.deletions))
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            };
+            format!(
+                "## Goal\n{goal}\n\n## Changed Files\n{file_lines}\n\n---\n*Opened automatically by Flock Bot `{bot_name}` on branch `{bot_branch}`.*"
+            )
+        });
+
+    let mut gh_cmd = Command::new("gh");
+    gh_cmd
+        .current_dir(workdir)
+        .args(["pr", "create", "--title", &pr_title, "--body", &pr_body]);
+    if draft {
+        gh_cmd.arg("--draft");
+    }
+
+    match gh_cmd.output() {
+        Ok(out) if out.status.success() => {
+            let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            let url = stdout
+                .lines()
+                .rev()
+                .find(|l| l.starts_with("http://") || l.starts_with("https://"))
+                .map(String::from);
+            crate::protocol::PrResult {
+                bot_id: bot_id.to_string(),
+                created: true,
+                url: url.clone(),
+                branch: Some(bot_branch.to_string()),
+                message: url
+                    .as_deref()
+                    .map(|u| format!("Pull Request created: {u}"))
+                    .unwrap_or_else(|| format!("Pull Request created for `{bot_branch}`.")),
+            }
+        }
+        Ok(out) => {
+            let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+            let stdout = String::from_utf8_lossy(&out.stdout).trim().to_string();
+            crate::protocol::PrResult {
+                bot_id: bot_id.to_string(),
+                created: false,
+                url: None,
+                branch: Some(bot_branch.to_string()),
+                message: format!("`gh pr create` failed: {err} {stdout}").trim().into(),
+            }
+        }
+        Err(err) => crate::protocol::PrResult {
+            bot_id: bot_id.to_string(),
+            created: false,
+            url: None,
+            branch: Some(bot_branch.to_string()),
+            message: format!("Could not invoke `gh` CLI (is GitHub CLI installed?): {err}"),
+        },
+    }
+}
+
+/// Opens a Bot's isolated worktree directory in an external editor (Cursor, VS Code, Zed, or OS default).
+pub fn open_in_external_editor(
+    workdir: &Path,
+    preferred: Option<&str>,
+) -> crate::protocol::OpenEditorResult {
+    let candidates: Vec<&str> = match preferred.map(str::trim).filter(|s| !s.is_empty() && *s != "auto") {
+        Some(explicit) => vec![explicit],
+        None => {
+            if cfg!(target_os = "macos") {
+                vec!["cursor", "code", "zed", "open"]
+            } else {
+                vec!["cursor", "code", "zed", "xdg-open"]
+            }
+        }
+    };
+
+    let path_str = workdir.to_string_lossy().to_string();
+    for bin in candidates {
+        if let Ok(_child) = Command::new(bin).arg(workdir).spawn() {
+            return crate::protocol::OpenEditorResult {
+                launched: true,
+                editor: bin.to_string(),
+                path: path_str,
+                message: format!("Opened workspace in `{bin}`."),
+            };
+        }
+    }
+
+    crate::protocol::OpenEditorResult {
+        launched: false,
+        editor: preferred.unwrap_or("auto").to_string(),
+        path: path_str,
+        message: "No supported external editor (`cursor`, `code`, `zed`) found on PATH.".into(),
+    }
+}
+
 fn is_git_repo(path: &Path) -> bool {
     Command::new("git")
         .arg("-C")

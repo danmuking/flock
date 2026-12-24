@@ -53,6 +53,9 @@ impl BotStatus {
 pub enum AgentRuntime {
     ClaudeCode,
     Codex,
+    GeminiCli,
+    OpenCode,
+    Aider,
     Shell,
     /// Built-in lightweight simulator so the UI & annotation loop can be tested without external CLIs.
     Simulated,
@@ -69,6 +72,9 @@ impl AgentRuntime {
         match self {
             Self::ClaudeCode => "claude_code",
             Self::Codex => "codex",
+            Self::GeminiCli => "gemini_cli",
+            Self::OpenCode => "open_code",
+            Self::Aider => "aider",
             Self::Shell => "shell",
             Self::Simulated => "simulated",
         }
@@ -78,6 +84,9 @@ impl AgentRuntime {
         match s {
             "claude_code" => Self::ClaudeCode,
             "codex" => Self::Codex,
+            "gemini_cli" => Self::GeminiCli,
+            "open_code" => Self::OpenCode,
+            "aider" => Self::Aider,
             "shell" => Self::Shell,
             _ => Self::Simulated,
         }
@@ -188,6 +197,56 @@ pub struct MergeResult {
     pub message: String,
 }
 
+/// Result of pushing a Bot's branch and opening a GitHub Pull Request via `gh`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PrResult {
+    pub bot_id: String,
+    pub created: bool,
+    pub url: Option<String>,
+    pub branch: Option<String>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct CreatePrRequest {
+    pub title: Option<String>,
+    pub body: Option<String>,
+    #[serde(default)]
+    pub draft: bool,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct OpenEditorRequest {
+    pub editor: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OpenEditorResult {
+    pub launched: bool,
+    pub editor: String,
+    pub path: String,
+    pub message: String,
+}
+
+/// Result of running `.flock.json` setup or verify lifecycle hooks.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HookRunResult {
+    pub ran: bool,
+    pub passed: bool,
+    pub commands: Vec<String>,
+    pub output: String,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct VerifyBotRequest {
+    #[serde(default = "default_true")]
+    pub auto_fix: bool,
+}
+
+fn default_true() -> bool {
+    true
+}
+
 /// Core Bot state synchronized to the Electron/Web UI.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BotState {
@@ -216,6 +275,16 @@ pub struct BotState {
     pub cdp_port: Option<u16>,
     /// Optional pending approval prompt (e.g. Claude Code asking [y/n]).
     pub pending_approval: Option<PendingApproval>,
+    /// Telemetry: true when the backing CLI reported a 429 / rate limit.
+    #[serde(default)]
+    pub rate_limited: bool,
+    /// Telemetry: latest diff stats for the Bot Wall card.
+    #[serde(default)]
+    pub diff_files: usize,
+    #[serde(default)]
+    pub diff_additions: usize,
+    #[serde(default)]
+    pub diff_deletions: usize,
     pub steps: Vec<BotTimelineStep>,
     pub annotations: Vec<VisualAnnotation>,
     #[serde(default)]

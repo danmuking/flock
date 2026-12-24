@@ -1,8 +1,10 @@
-import React from 'react'
+import React, { useEffect, useState } from 'react'
 import { motion } from 'framer-motion'
 import {
+  AlertTriangle,
   Bot,
   Check,
+  Clock,
   Eye,
   Globe,
   Shield,
@@ -66,6 +68,19 @@ const STATUS_META: Record<
   }
 }
 
+function formatDuration(createdAt: string, updatedAt: string, active: boolean, nowMs: number): string {
+  const start = Date.parse(createdAt)
+  if (Number.isNaN(start)) return ''
+  const end = active ? nowMs : Date.parse(updatedAt) || nowMs
+  const secs = Math.max(0, Math.floor((end - start) / 1000))
+  if (secs < 60) return `${secs}s`
+  const mins = Math.floor(secs / 60)
+  const rem = secs % 60
+  if (mins < 60) return `${mins}m ${rem}s`
+  const hrs = Math.floor(mins / 60)
+  return `${hrs}h ${mins % 60}m`
+}
+
 export const BotWall: React.FC<BotWallProps> = ({
   bots,
   viewportFrames,
@@ -73,6 +88,20 @@ export const BotWall: React.FC<BotWallProps> = ({
   onRemove,
   onRespondApproval
 }) => {
+  const [nowMs, setNowMs] = useState(() => Date.now())
+
+  useEffect(() => {
+    const hasActive = bots.some(
+      (b) =>
+        b.status === 'thinking' ||
+        b.status === 'coding' ||
+        b.status === 'inspecting_ui'
+    )
+    if (!hasActive) return
+    const t = window.setInterval(() => setNowMs(Date.now()), 1000)
+    return () => window.clearInterval(t)
+  }, [bots])
+
   if (bots.length === 0) {
     return (
       <div className="flex h-full flex-col items-center justify-center px-6 text-center">
@@ -101,6 +130,17 @@ export const BotWall: React.FC<BotWallProps> = ({
             bot.preview_url &&
             bot.preview_url !== 'about:blank' &&
             /^https?:\/\//i.test(bot.preview_url)
+          const isActive =
+            bot.status === 'thinking' ||
+            bot.status === 'coding' ||
+            bot.status === 'inspecting_ui'
+          const elapsed = formatDuration(
+            bot.created_at,
+            bot.updated_at,
+            isActive,
+            nowMs
+          )
+          const hasDiffStats = (bot.diff_files ?? 0) > 0
 
           return (
             <motion.div
@@ -139,6 +179,12 @@ export const BotWall: React.FC<BotWallProps> = ({
                   {bot.cdp_connected && (
                     <span className="ml-1 rounded bg-indigo-50 px-1 text-[9px] font-semibold text-indigo-600 dark:bg-indigo-500/20 dark:text-indigo-300">
                       CDP
+                    </span>
+                  )}
+                  {bot.rate_limited && (
+                    <span className="ml-1 inline-flex items-center gap-0.5 rounded bg-amber-100 px-1 text-[9px] font-semibold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                      <AlertTriangle className="h-2.5 w-2.5" />
+                      429
                     </span>
                   )}
                 </div>
@@ -235,14 +281,35 @@ export const BotWall: React.FC<BotWallProps> = ({
                     </div>
                   </div>
                 ) : (
-                  <div className="mt-1 flex items-center justify-between text-[11px] text-zinc-500">
+                  <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-zinc-500">
                     <span className="truncate">{bot.goal}</span>
-                    {bot.annotations.length > 0 && (
-                      <span className="ml-2 flex shrink-0 items-center gap-1 font-medium text-indigo-600 dark:text-indigo-400">
-                        <Eye className="h-3 w-3" />
-                        {bot.annotations.length}
-                      </span>
-                    )}
+                    <div className="flex shrink-0 items-center gap-2">
+                      {hasDiffStats && (
+                        <span
+                          className="font-mono text-[10px]"
+                          title={`${bot.diff_files} changed file(s)`}
+                        >
+                          <span className="text-emerald-600 dark:text-emerald-400">
+                            +{bot.diff_additions ?? 0}
+                          </span>{' '}
+                          <span className="text-rose-600 dark:text-rose-400">
+                            -{bot.diff_deletions ?? 0}
+                          </span>
+                        </span>
+                      )}
+                      {elapsed && (
+                        <span className="inline-flex items-center gap-0.5 font-mono text-[10px] text-zinc-400 dark:text-zinc-500">
+                          <Clock className="h-2.5 w-2.5" />
+                          {elapsed}
+                        </span>
+                      )}
+                      {bot.annotations.length > 0 && (
+                        <span className="flex items-center gap-1 font-medium text-indigo-600 dark:text-indigo-400">
+                          <Eye className="h-3 w-3" />
+                          {bot.annotations.length}
+                        </span>
+                      )}
+                    </div>
                   </div>
                 )}
               </div>

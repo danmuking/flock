@@ -61,8 +61,10 @@ function createWindow(): void {
     minWidth: 360,
     minHeight: 68,
     show: false,
-    backgroundColor: '#fafafa',
+    backgroundColor: '#ffffff',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
+    trafficLightPosition:
+      process.platform === 'darwin' ? { x: 14, y: 12 } : undefined,
     vibrancy: process.platform === 'darwin' ? 'under-window' : undefined,
     visualEffectState: 'active',
     webPreferences: {

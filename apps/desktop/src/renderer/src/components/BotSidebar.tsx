@@ -9,7 +9,6 @@ import {
   Moon,
   Plus,
   Radio,
-  Search,
   Settings,
   Shield,
   Sun,
@@ -28,7 +27,6 @@ interface BotSidebarProps {
   onNewBot: () => void
   onRemoveBot: (botId: string) => void
   onRespondApproval: (botId: string, approve: boolean) => void
-  onOpenPalette: () => void
   onOpenExtensions: () => void
   onOpenRoutines: () => void
   onOpenSettings: () => void
@@ -75,7 +73,6 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
   onNewBot,
   onRemoveBot,
   onRespondApproval,
-  onOpenPalette,
   onOpenExtensions,
   onOpenRoutines,
   onOpenSettings,
@@ -98,31 +95,8 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
 
   return (
     <aside className="flex h-full w-64 shrink-0 flex-col border-r border-black/[0.06] bg-[#FAFAFA] dark:border-white/[0.06] dark:bg-[#0F0F12]">
-      {/* Sidebar Header */}
-      <div className="titlebar-drag flex h-12 shrink-0 items-center justify-between px-3.5">
-        <div className="flex items-center gap-2">
-          <span className="h-1.5 w-1.5 rounded-full bg-neutral-900 dark:bg-neutral-100" />
-          <span className="text-[13px] font-semibold tracking-tight text-neutral-950 dark:text-neutral-100">
-            Flock
-          </span>
-          <span className="text-[11px] font-mono text-neutral-400 dark:text-neutral-500">
-            {bots.length}
-          </span>
-        </div>
-
-        <button
-          type="button"
-          onClick={onOpenPalette}
-          className="titlebar-no-drag flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
-          title="Command Palette (⌘K)"
-        >
-          <Search className="h-3 w-3" />
-          <kbd className="font-sans text-[10px]">⌘K</kbd>
-        </button>
-      </div>
-
       {/* Quiet "+ New Bot" CTA */}
-      <div className="px-2.5 pb-2">
+      <div className="p-2.5 pb-2">
         <button
           type="button"
           onClick={onNewBot}

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
+import { Minimize2, Moon, Search, Settings, Sun } from 'lucide-react'
 import { useDaemon } from './hooks/useDaemon'
 import { useSettings } from './hooks/useSettings'
 import { BotSidebar } from './components/BotSidebar'
@@ -209,41 +210,116 @@ export const App: React.FC = () => {
     window.localStorage.getItem('flock:last_repo_path') ||
     undefined
 
-  return (
-    <div className="flex h-full w-full overflow-hidden bg-white text-zinc-900 dark:bg-[#09090B] dark:text-zinc-100">
-      {/* LEFT SIDEBAR: Persistent Multi-Bot Roster */}
-      <BotSidebar
-        bots={bots}
-        selectedBotId={selectedBot ? selectedBot.id : null}
-        settingsOpen={settingsOpen}
-        connected={connected}
-        theme={theme}
-        onSelectBot={(id) => {
-          setSettingsOpen(false)
-          setSelectedBotId(id)
-        }}
-        onNewBot={() => {
-          setSettingsOpen(false)
-          setSelectedBotId(null)
-          window.setTimeout(
-            () => window.dispatchEvent(new Event('flock:focus-dispatch')),
-            30
-          )
-        }}
-        onRemoveBot={handleRemoveBot}
-        onRespondApproval={(id, approve) => respondApproval(id, approve)}
-        onOpenPalette={() => setPaletteOpen(true)}
-        onOpenExtensions={() => setExtensionsOpen(true)}
-        onOpenRoutines={() => setRoutinesOpen(true)}
-        onOpenSettings={() => setSettingsOpen((v) => !v)}
-        onToggleTheme={() =>
-          setTheme((t) => (t === 'light' ? 'dark' : 'light'))
-        }
-        onEnterHud={() => void toggleHud(true)}
-      />
+  const isMacDesktop = window.flockNative?.platform === 'darwin'
 
-      {/* CENTER STAGE (+ Collapsible Right Preview/Code Pane) */}
-      <main className="relative flex min-w-0 flex-1 overflow-hidden">
+  return (
+    <div className="flex h-full w-full flex-col overflow-hidden bg-white text-neutral-900 dark:bg-[#09090B] dark:text-neutral-100">
+      {/* UNIFIED FULL-WIDTH TOP TITLEBAR (Draggable across full window width) */}
+      <header
+        className={`titlebar-drag flex h-[38px] shrink-0 items-center justify-between border-b border-black/[0.06] bg-[#FAFAFA] pr-3 dark:border-white/[0.06] dark:bg-[#0F0F12] ${
+          isMacDesktop ? 'pl-[78px]' : 'pl-3.5'
+        }`}
+      >
+        <div className="flex items-center gap-2">
+          <span className="h-1.5 w-1.5 rounded-full bg-neutral-900 dark:bg-neutral-100" />
+          <span className="text-xs font-semibold tracking-tight text-neutral-950 dark:text-neutral-100">
+            Flock
+          </span>
+          <span className="font-mono text-[10px] text-neutral-400 dark:text-neutral-500">
+            {bots.length}
+          </span>
+        </div>
+
+        <div className="pointer-events-none truncate px-4 text-[11px] font-medium text-neutral-400 dark:text-neutral-500">
+          {selectedBot ? selectedBot.name : 'New Bot'}
+        </div>
+
+        <div className="titlebar-no-drag flex items-center gap-1">
+          <button
+            type="button"
+            onClick={() => setPaletteOpen(true)}
+            className="flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+            title="Command Palette (⌘K)"
+          >
+            <Search className="h-3 w-3" />
+            <kbd className="font-sans text-[10px]">⌘K</kbd>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+            className="flex h-6 w-6 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+            title={
+              theme === 'light'
+                ? 'Switch to Stealth Dark'
+                : 'Switch to Geist Light'
+            }
+          >
+            {theme === 'light' ? (
+              <Moon className="h-3.5 w-3.5" />
+            ) : (
+              <Sun className="h-3.5 w-3.5" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setSettingsOpen((v) => !v)}
+            className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors ${
+              settingsOpen
+                ? 'bg-neutral-950 text-white dark:bg-neutral-100 dark:text-neutral-950'
+                : 'text-neutral-500 hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100'
+            }`}
+            title="Settings (⌘,)"
+          >
+            <Settings className="h-3.5 w-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void toggleHud(true)}
+            className="flex h-6 items-center gap-1 rounded-md px-1.5 text-[10px] font-medium text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+            title="Floating HUD Pill mode"
+          >
+            <Minimize2 className="h-2.5 w-2.5" />
+            HUD
+          </button>
+        </div>
+      </header>
+
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/* LEFT SIDEBAR: Persistent Multi-Bot Roster */}
+        <BotSidebar
+          bots={bots}
+          selectedBotId={selectedBot ? selectedBot.id : null}
+          settingsOpen={settingsOpen}
+          connected={connected}
+          theme={theme}
+          onSelectBot={(id) => {
+            setSettingsOpen(false)
+            setSelectedBotId(id)
+          }}
+          onNewBot={() => {
+            setSettingsOpen(false)
+            setSelectedBotId(null)
+            window.setTimeout(
+              () => window.dispatchEvent(new Event('flock:focus-dispatch')),
+              30
+            )
+          }}
+          onRemoveBot={handleRemoveBot}
+          onRespondApproval={(id, approve) => respondApproval(id, approve)}
+          onOpenExtensions={() => setExtensionsOpen(true)}
+          onOpenRoutines={() => setRoutinesOpen(true)}
+          onOpenSettings={() => setSettingsOpen((v) => !v)}
+          onToggleTheme={() =>
+            setTheme((t) => (t === 'light' ? 'dark' : 'light'))
+          }
+          onEnterHud={() => void toggleHud(true)}
+        />
+
+        {/* CENTER STAGE (+ Collapsible Right Preview/Code Pane) */}
+        <main className="relative flex min-w-0 flex-1 overflow-hidden">
         {selectedBot ? (
           <BotStage
             bot={selectedBot}
@@ -297,6 +373,7 @@ export const App: React.FC = () => {
           />
         )}
       </main>
+      </div>
 
       <SettingsPage
         open={settingsOpen}

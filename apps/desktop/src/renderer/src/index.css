@@ -11,15 +11,16 @@
     margin: 0;
     padding: 0;
   }
+}
 
-  /* macOS draggable titlebar region */
-  .titlebar-drag {
-    -webkit-app-region: drag;
-  }
+/* Electron draggable titlebar region (must live outside @layer base) */
+.titlebar-drag {
+  -webkit-app-region: drag;
+  user-select: none;
+}
 
-  .titlebar-no-drag {
-    -webkit-app-region: no-drag;
-  }
+.titlebar-no-drag {
+  -webkit-app-region: no-drag;
 }
 
 /* Subtle custom scrollbars for light & dark themes */

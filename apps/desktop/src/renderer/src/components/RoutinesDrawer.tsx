@@ -81,17 +81,17 @@ export const RoutinesDrawer: React.FC<RoutinesDrawerProps> = ({
         onClick={(e) => e.stopPropagation()}
         className="flex h-full w-full max-w-md flex-col border-l border-zinc-200 bg-white shadow-2xl dark:border-white/15 dark:bg-zinc-950"
       >
-        <div className="flex h-12 items-center justify-between border-b border-zinc-200/80 px-4 dark:border-white/10">
+        <div className="flex h-12 items-center justify-between border-b border-slate-200/80 px-4 dark:border-white/10">
           <div className="flex items-center gap-2">
-            <Clock className="h-4 w-4 text-zinc-600 dark:text-zinc-400" />
-            <span className="text-sm font-medium text-zinc-900 dark:text-zinc-100">
+            <Clock className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+            <span className="text-sm font-medium text-slate-900 dark:text-slate-100">
               Scheduled Routines
             </span>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-white/5 dark:hover:text-zinc-100"
+            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-800 dark:hover:bg-white/5 dark:hover:text-slate-100"
           >
             <X className="h-4 w-4" />
           </button>
@@ -100,27 +100,27 @@ export const RoutinesDrawer: React.FC<RoutinesDrawerProps> = ({
         {/* New Routine Form */}
         <form
           onSubmit={(e) => void handleCreate(e)}
-          className="flex flex-col gap-2.5 border-b border-zinc-200/80 bg-[#F8F8F9]/70 p-4 dark:border-white/10 dark:bg-zinc-900/40"
+          className="flex flex-col gap-2.5 border-b border-slate-200/80 bg-[#F6F8FB]/70 p-4 dark:border-white/10 dark:bg-slate-900/40"
         >
           <input
             value={name}
             onChange={(e) => setName(e.target.value)}
             placeholder="Routine name (optional, e.g. Nightly QA)"
-            className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-400 focus:outline-none dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100"
+            className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-white/10 dark:bg-slate-900 dark:text-slate-100"
           />
           <textarea
             rows={2}
             value={goal}
             onChange={(e) => setGoal(e.target.value)}
             placeholder="What should the Bot run automatically on schedule?"
-            className="resize-none rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-400 focus:outline-none dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100"
+            className="resize-none rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-white/10 dark:bg-slate-900 dark:text-slate-100"
           />
 
           <div className="flex items-center gap-2">
             <select
               value={runtime}
               onChange={(e) => setRuntime(e.target.value as AgentRuntime)}
-              className="rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs text-zinc-700 focus:outline-none dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-300"
+              className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:outline-none dark:border-white/10 dark:bg-slate-900 dark:text-slate-300"
             >
               <option value="simulated">Simulated</option>
               <option value="claude_code">Claude Code</option>
@@ -134,7 +134,7 @@ export const RoutinesDrawer: React.FC<RoutinesDrawerProps> = ({
             <select
               value={intervalMinutes}
               onChange={(e) => setIntervalMinutes(Number(e.target.value))}
-              className="flex-1 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-xs text-zinc-700 focus:outline-none dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-300"
+              className="flex-1 rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 focus:outline-none dark:border-white/10 dark:bg-slate-900 dark:text-slate-300"
             >
               {INTERVAL_PRESETS.map((p) => (
                 <option key={p.minutes} value={p.minutes}>
@@ -146,7 +146,7 @@ export const RoutinesDrawer: React.FC<RoutinesDrawerProps> = ({
             <button
               type="submit"
               disabled={!goal.trim() || busy}
-              className="flex items-center gap-1 rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-950"
+              className="flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-medium text-white shadow-2xs hover:bg-blue-700 disabled:opacity-40 dark:bg-blue-500"
             >
               <Plus className="h-3.5 w-3.5" />
               Add

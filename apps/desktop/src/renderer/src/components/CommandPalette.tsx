@@ -313,20 +313,26 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                     onClick={() => execute(item)}
                     className={`flex w-full items-center justify-between gap-2 rounded-xl px-2.5 py-2 text-left text-xs transition-colors ${
                       active
-                        ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-950'
-                        : 'text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-white/5'
+                        ? 'bg-blue-50 text-blue-900 dark:bg-blue-500/20 dark:text-blue-100'
+                        : 'text-slate-700 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-white/5'
                     }`}
                   >
                     <div className="flex min-w-0 items-center gap-2.5">
-                      <span className="shrink-0">{item.icon}</span>
+                      <span
+                        className={`shrink-0 ${
+                          active ? 'text-blue-600 dark:text-blue-300' : ''
+                        }`}
+                      >
+                        {item.icon}
+                      </span>
                       <span className="truncate font-medium">{item.label}</span>
                     </div>
                     {item.hint && (
                       <span
                         className={`shrink-0 rounded px-1.5 py-0.5 text-[10px] ${
                           active
-                            ? 'bg-white/15 text-zinc-200 dark:bg-black/10 dark:text-zinc-600'
-                            : 'border border-zinc-200/80 bg-zinc-50 text-zinc-500 dark:border-white/10 dark:bg-white/5 dark:text-zinc-400'
+                            ? 'bg-blue-100/80 text-blue-700 dark:bg-blue-500/25 dark:text-blue-200'
+                            : 'border border-slate-200/80 bg-[#F6F8FB] text-slate-500 dark:border-white/10 dark:bg-white/5 dark:text-slate-400'
                         }`}
                       >
                         {item.hint}

@@ -123,31 +123,31 @@ export const ExtensionsDrawer: React.FC<ExtensionsDrawerProps> = ({
         className="flex h-full w-full max-w-lg flex-col border-l border-zinc-200 bg-white shadow-2xl dark:border-white/15 dark:bg-zinc-950"
       >
         {/* Header */}
-        <div className="flex h-12 shrink-0 items-center justify-between border-b border-zinc-200/80 px-4 dark:border-white/10">
+        <div className="flex h-12 shrink-0 items-center justify-between border-b border-slate-200/80 px-4 dark:border-white/10">
           <div className="flex items-center gap-2">
-            <Blocks className="h-4 w-4 text-zinc-600 dark:text-zinc-400" />
-            <span className="text-sm font-medium text-zinc-900 dark:text-zinc-100">
+            <Blocks className="h-4 w-4 text-blue-600 dark:text-blue-400" />
+            <span className="text-sm font-medium text-slate-900 dark:text-slate-100">
               MCP &amp; Skills
             </span>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-white/5 dark:hover:text-zinc-100"
+            className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-800 dark:hover:bg-white/5 dark:hover:text-slate-100"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
 
         {/* Tab Bar */}
-        <div className="flex gap-1 border-b border-zinc-200/80 bg-[#F8F8F9] px-4 py-2 dark:border-white/10 dark:bg-zinc-900/40">
+        <div className="flex gap-1 border-b border-slate-200/80 bg-[#F6F8FB] px-4 py-2 dark:border-white/10 dark:bg-slate-900/40">
           <button
             type="button"
             onClick={() => setTab('mcp')}
             className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
               tab === 'mcp'
-                ? 'bg-white text-zinc-950 shadow-2xs dark:bg-white/12 dark:text-white'
-                : 'text-zinc-500 hover:text-zinc-800 dark:text-zinc-400'
+                ? 'bg-white text-blue-700 shadow-2xs dark:bg-blue-500/20 dark:text-blue-200'
+                : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
             }`}
           >
             <Plug className="h-3.5 w-3.5" />
@@ -158,8 +158,8 @@ export const ExtensionsDrawer: React.FC<ExtensionsDrawerProps> = ({
             onClick={() => setTab('skills')}
             className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
               tab === 'skills'
-                ? 'bg-white text-zinc-950 shadow-2xs dark:bg-white/12 dark:text-white'
-                : 'text-zinc-500 hover:text-zinc-800 dark:text-zinc-400'
+                ? 'bg-white text-blue-700 shadow-2xs dark:bg-blue-500/20 dark:text-blue-200'
+                : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
             }`}
           >
             <Sparkles className="h-3.5 w-3.5" />
@@ -172,21 +172,21 @@ export const ExtensionsDrawer: React.FC<ExtensionsDrawerProps> = ({
             {/* Add MCP Server Form */}
             <form
               onSubmit={(e) => void handleAddMcp(e)}
-              className="flex flex-col gap-2 border-b border-zinc-200/80 bg-[#F8F8F9]/70 p-4 dark:border-white/10 dark:bg-zinc-900/30"
+              className="flex flex-col gap-2 border-b border-slate-200/80 bg-[#F6F8FB]/70 p-4 dark:border-white/10 dark:bg-slate-900/30"
             >
               <div className="flex items-center gap-2">
                 <input
                   value={mcpName}
                   onChange={(e) => setMcpName(e.target.value)}
                   placeholder="Server name (e.g. filesystem, postgres, github)"
-                  className="flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-400 focus:outline-none dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100"
+                  className="flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-white/10 dark:bg-slate-900 dark:text-slate-100"
                 />
                 <select
                   value={mcpTransport}
                   onChange={(e) =>
                     setMcpTransport(e.target.value as 'stdio' | 'http')
                   }
-                  className="rounded-lg border border-zinc-200 bg-white px-2 py-1.5 text-xs text-zinc-700 focus:outline-none dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-300"
+                  className="rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-700 focus:outline-none dark:border-white/10 dark:bg-slate-900 dark:text-slate-300"
                 >
                   <option value="stdio">stdio</option>
                   <option value="http">HTTP</option>
@@ -199,13 +199,13 @@ export const ExtensionsDrawer: React.FC<ExtensionsDrawerProps> = ({
                     value={mcpCommand}
                     onChange={(e) => setMcpCommand(e.target.value)}
                     placeholder="Command (e.g. npx)"
-                    className="w-28 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-xs text-zinc-900 focus:border-zinc-400 focus:outline-none dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100"
+                    className="w-28 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:border-blue-500 focus:outline-none dark:border-white/10 dark:bg-slate-900 dark:text-slate-100"
                   />
                   <input
                     value={mcpArgs}
                     onChange={(e) => setMcpArgs(e.target.value)}
                     placeholder="Args (e.g. -y @modelcontextprotocol/server-github)"
-                    className="flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-400 focus:outline-none dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100"
+                    className="flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-white/10 dark:bg-slate-900 dark:text-slate-100"
                   />
                 </div>
               ) : (
@@ -213,19 +213,19 @@ export const ExtensionsDrawer: React.FC<ExtensionsDrawerProps> = ({
                   value={mcpUrl}
                   onChange={(e) => setMcpUrl(e.target.value)}
                   placeholder="https://mcp.example.com/mcp"
-                  className="rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-400 focus:outline-none dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100"
+                  className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-white/10 dark:bg-slate-900 dark:text-slate-100"
                 />
               )}
 
               <div className="flex items-center justify-between pt-0.5">
-                <span className="text-[10px] text-zinc-500">
+                <span className="text-[10px] text-slate-500">
                   Auto-synced to each Bot&apos;s{' '}
                   <code>.flock/mcp.json</code> on launch
                 </span>
                 <button
                   type="submit"
                   disabled={!mcpName.trim() || busy}
-                  className="flex items-center gap-1 rounded-lg bg-zinc-900 px-3 py-1 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-950"
+                  className="flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1 text-xs font-medium text-white shadow-2xs hover:bg-blue-700 disabled:opacity-40 dark:bg-blue-500"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   Add MCP
@@ -239,23 +239,23 @@ export const ExtensionsDrawer: React.FC<ExtensionsDrawerProps> = ({
                 {servers.map((srv) => (
                   <div
                     key={srv.id}
-                    className="flex flex-col gap-1.5 rounded-xl border border-zinc-200/80 bg-white p-3 shadow-2xs dark:border-white/10 dark:bg-zinc-900/70"
+                    className="flex flex-col gap-1.5 rounded-xl border border-slate-200/80 bg-white p-3 shadow-2xs dark:border-white/10 dark:bg-slate-900/70"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
                         <span
                           className={`h-1.5 w-1.5 rounded-full ${
-                            srv.enabled ? 'bg-emerald-500' : 'bg-zinc-300'
+                            srv.enabled ? 'bg-emerald-500' : 'bg-slate-300'
                           }`}
                         />
-                        <span className="text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                        <span className="text-xs font-semibold text-slate-900 dark:text-slate-100">
                           {srv.name}
                         </span>
-                        <span className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[10px] text-zinc-500 dark:bg-white/5 dark:text-zinc-400">
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[10px] text-slate-500 dark:bg-white/5 dark:text-slate-400">
                           {srv.transport}
                         </span>
                         {srv.builtin && (
-                          <span className="rounded bg-zinc-900 px-1.5 py-0.5 text-[10px] font-medium text-white dark:bg-zinc-100 dark:text-zinc-950">
+                          <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[10px] font-medium text-blue-700 dark:bg-blue-500/20 dark:text-blue-200">
                             Built-in
                           </span>
                         )}
@@ -271,8 +271,8 @@ export const ExtensionsDrawer: React.FC<ExtensionsDrawerProps> = ({
                             }}
                             className={`rounded-md border px-2 py-0.5 text-[10px] font-medium ${
                               srv.enabled
-                                ? 'border-zinc-900/15 bg-zinc-100 text-zinc-900 dark:border-white/20 dark:bg-white/10 dark:text-zinc-100'
-                                : 'border-zinc-200 bg-white text-zinc-400 dark:border-white/10 dark:bg-transparent'
+                                ? 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-500/40 dark:bg-blue-500/15 dark:text-blue-200'
+                                : 'border-slate-200 bg-white text-slate-400 dark:border-white/10 dark:bg-transparent'
                             }`}
                           >
                             {srv.enabled ? 'Enabled' : 'Disabled'}
@@ -283,7 +283,7 @@ export const ExtensionsDrawer: React.FC<ExtensionsDrawerProps> = ({
                               await onDeleteMcpServer(srv.id)
                               await loadAll()
                             }}
-                            className="rounded p-1 text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
+                            className="rounded p-1 text-slate-400 hover:text-rose-500"
                             title="Delete MCP server"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -292,7 +292,7 @@ export const ExtensionsDrawer: React.FC<ExtensionsDrawerProps> = ({
                       )}
                     </div>
 
-                    <code className="truncate rounded bg-zinc-50 px-2 py-1 font-mono text-[11px] text-zinc-600 dark:bg-black/30 dark:text-zinc-400">
+                    <code className="truncate rounded bg-[#F6F8FB] px-2 py-1 font-mono text-[11px] text-slate-600 dark:bg-black/30 dark:text-slate-400">
                       {srv.transport === 'http'
                         ? srv.url
                         : `${srv.command ?? ''} ${srv.args.join(' ')}`.trim()}
@@ -307,20 +307,20 @@ export const ExtensionsDrawer: React.FC<ExtensionsDrawerProps> = ({
             {/* Add Skill Form */}
             <form
               onSubmit={(e) => void handleAddSkill(e)}
-              className="flex flex-col gap-2 border-b border-zinc-200/80 bg-[#F8F8F9]/70 p-4 dark:border-white/10 dark:bg-zinc-900/30"
+              className="flex flex-col gap-2 border-b border-slate-200/80 bg-[#F6F8FB]/70 p-4 dark:border-white/10 dark:bg-slate-900/30"
             >
               <div className="flex items-center gap-2">
                 <input
                   value={skillName}
                   onChange={(e) => setSkillName(e.target.value)}
                   placeholder="Skill slug (e.g. perf-audit)"
-                  className="w-40 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 font-mono text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-400 focus:outline-none dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100"
+                  className="w-40 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 font-mono text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-white/10 dark:bg-slate-900 dark:text-slate-100"
                 />
                 <input
                   value={skillDesc}
                   onChange={(e) => setSkillDesc(e.target.value)}
                   placeholder="Short description"
-                  className="flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-400 focus:outline-none dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100"
+                  className="flex-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-white/10 dark:bg-slate-900 dark:text-slate-100"
                 />
               </div>
 
@@ -329,17 +329,17 @@ export const ExtensionsDrawer: React.FC<ExtensionsDrawerProps> = ({
                 value={skillInstructions}
                 onChange={(e) => setSkillInstructions(e.target.value)}
                 placeholder="Markdown instructions injected when you type @skill:<name>…"
-                className="resize-none rounded-lg border border-zinc-200 bg-white px-2.5 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-400 focus:outline-none dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100"
+                className="resize-none rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-900 placeholder:text-slate-400 focus:border-blue-500 focus:outline-none dark:border-white/10 dark:bg-slate-900 dark:text-slate-100"
               />
 
               <div className="flex items-center justify-between pt-0.5">
-                <span className="text-[10px] text-zinc-500">
+                <span className="text-[10px] text-slate-500">
                   Also auto-discovers <code>.flock/skills/*/SKILL.md</code>
                 </span>
                 <button
                   type="submit"
                   disabled={!skillName.trim() || !skillInstructions.trim() || busy}
-                  className="flex items-center gap-1 rounded-lg bg-zinc-900 px-3 py-1 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-40 dark:bg-zinc-100 dark:text-zinc-950"
+                  className="flex items-center gap-1 rounded-lg bg-blue-600 px-3 py-1 text-xs font-medium text-white shadow-2xs hover:bg-blue-700 disabled:opacity-40 dark:bg-blue-500"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   Add Skill
@@ -353,14 +353,14 @@ export const ExtensionsDrawer: React.FC<ExtensionsDrawerProps> = ({
                 {skills.map((sk) => (
                   <div
                     key={sk.id}
-                    className="flex flex-col gap-1.5 rounded-xl border border-zinc-200/80 bg-white p-3 shadow-2xs dark:border-white/10 dark:bg-zinc-900/70"
+                    className="flex flex-col gap-1.5 rounded-xl border border-slate-200/80 bg-white p-3 shadow-2xs dark:border-white/10 dark:bg-slate-900/70"
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2">
-                        <code className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-zinc-900 dark:bg-white/10 dark:text-zinc-100">
+                        <code className="rounded bg-blue-50 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-blue-700 dark:bg-blue-500/20 dark:text-blue-200">
                           @skill:{sk.name}
                         </code>
-                        <span className="rounded bg-zinc-50 px-1.5 py-0.5 text-[10px] text-zinc-500 dark:bg-white/5 dark:text-zinc-400">
+                        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500 dark:bg-white/5 dark:text-slate-400">
                           {sk.source}
                         </span>
                       </div>
@@ -375,8 +375,8 @@ export const ExtensionsDrawer: React.FC<ExtensionsDrawerProps> = ({
                             }}
                             className={`rounded-md border px-2 py-0.5 text-[10px] font-medium ${
                               sk.enabled
-                                ? 'border-zinc-900/15 bg-zinc-100 text-zinc-900 dark:border-white/20 dark:bg-white/10 dark:text-zinc-100'
-                                : 'border-zinc-200 bg-white text-zinc-400 dark:border-white/10 dark:bg-transparent'
+                                ? 'border-blue-200 bg-blue-50 text-blue-700 dark:border-blue-500/40 dark:bg-blue-500/15 dark:text-blue-200'
+                                : 'border-slate-200 bg-white text-slate-400 dark:border-white/10 dark:bg-transparent'
                             }`}
                           >
                             {sk.enabled ? 'Enabled' : 'Disabled'}
@@ -387,7 +387,7 @@ export const ExtensionsDrawer: React.FC<ExtensionsDrawerProps> = ({
                               await onDeleteSkill(sk.id)
                               await loadAll()
                             }}
-                            className="rounded p-1 text-zinc-400 hover:text-zinc-900 dark:hover:text-zinc-100"
+                            className="rounded p-1 text-slate-400 hover:text-rose-500"
                             title="Delete skill"
                           >
                             <Trash2 className="h-3.5 w-3.5" />
@@ -396,10 +396,10 @@ export const ExtensionsDrawer: React.FC<ExtensionsDrawerProps> = ({
                       )}
                     </div>
 
-                    <p className="text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                    <p className="text-xs font-medium text-slate-700 dark:text-slate-300">
                       {sk.description}
                     </p>
-                    <p className="line-clamp-2 text-[11px] text-zinc-500 dark:text-zinc-400">
+                    <p className="line-clamp-2 text-[11px] text-slate-500 dark:text-slate-400">
                       {sk.instructions}
                     </p>
                   </div>

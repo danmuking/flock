@@ -317,7 +317,56 @@ pub struct CreateBotRequest {
     pub enable_cdp: Option<bool>,
 }
 
-/// Scheduled recurring automation rule that dispatches a Bot automatically on an interval.
+/// Schedule trigger mode for an automated Routine (Orca-compatible).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ScheduleKind {
+    #[default]
+    Interval,
+    Hourly,
+    Daily,
+    Weekdays,
+    Weekly,
+    Once,
+    Cron,
+}
+
+impl ScheduleKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ScheduleKind::Interval => "interval",
+            ScheduleKind::Hourly => "hourly",
+            ScheduleKind::Daily => "daily",
+            ScheduleKind::Weekdays => "weekdays",
+            ScheduleKind::Weekly => "weekly",
+            ScheduleKind::Once => "once",
+            ScheduleKind::Cron => "cron",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Self {
+        match s {
+            "hourly" => ScheduleKind::Hourly,
+            "daily" => ScheduleKind::Daily,
+            "weekdays" => ScheduleKind::Weekdays,
+            "weekly" => ScheduleKind::Weekly,
+            "once" => ScheduleKind::Once,
+            "cron" => ScheduleKind::Cron,
+            _ => ScheduleKind::Interval,
+        }
+    }
+}
+
+fn default_interval_minutes() -> u64 {
+    60
+}
+
+fn default_precheck_timeout() -> u64 {
+    60
+}
+
+/// Scheduled automation rule that dispatches a Bot automatically on a schedule,
+/// with optional shell precheck and persistent run history.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Routine {
     pub id: String,
@@ -327,11 +376,42 @@ pub struct Routine {
     pub sandbox_mode: SandboxMode,
     pub repo_path: String,
     pub preview_url: Option<String>,
+    #[serde(default)]
+    pub schedule_kind: ScheduleKind,
+    #[serde(default)]
+    pub cron_expr: Option<String>,
+    #[serde(default = "default_interval_minutes")]
     pub interval_minutes: u64,
+    #[serde(default)]
+    pub run_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub timezone_offset_minutes: i32,
+    #[serde(default)]
+    pub precheck_cmd: Option<String>,
+    #[serde(default = "default_precheck_timeout")]
+    pub precheck_timeout_secs: u64,
     pub enabled: bool,
     pub last_run_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    pub last_run_status: Option<String>,
     pub next_run_at: DateTime<Utc>,
     pub created_at: DateTime<Utc>,
+}
+
+/// Execution history record for a Routine run.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RoutineRun {
+    pub id: String,
+    pub routine_id: String,
+    /// "scheduled" | "manual"
+    pub trigger_source: String,
+    /// "dispatched" | "skipped_precheck" | "failed"
+    pub status: String,
+    pub bot_id: Option<String>,
+    pub precheck_output: Option<String>,
+    pub error_message: Option<String>,
+    pub started_at: DateTime<Utc>,
+    pub finished_at: DateTime<Utc>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -342,7 +422,33 @@ pub struct CreateRoutineRequest {
     pub sandbox_mode: Option<SandboxMode>,
     pub repo_path: Option<String>,
     pub preview_url: Option<String>,
+    pub schedule_kind: Option<ScheduleKind>,
+    pub cron_expr: Option<String>,
+    #[serde(default = "default_interval_minutes")]
     pub interval_minutes: u64,
+    pub run_at: Option<DateTime<Utc>>,
+    pub timezone_offset_minutes: Option<i32>,
+    pub precheck_cmd: Option<String>,
+    pub precheck_timeout_secs: Option<u64>,
+    pub enabled: Option<bool>,
+}
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct UpdateRoutineRequest {
+    pub name: Option<String>,
+    pub goal: Option<String>,
+    pub runtime: Option<AgentRuntime>,
+    pub sandbox_mode: Option<SandboxMode>,
+    pub repo_path: Option<String>,
+    pub preview_url: Option<String>,
+    pub schedule_kind: Option<ScheduleKind>,
+    pub cron_expr: Option<String>,
+    pub interval_minutes: Option<u64>,
+    pub run_at: Option<DateTime<Utc>>,
+    pub timezone_offset_minutes: Option<i32>,
+    pub precheck_cmd: Option<String>,
+    pub precheck_timeout_secs: Option<u64>,
+    pub enabled: Option<bool>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

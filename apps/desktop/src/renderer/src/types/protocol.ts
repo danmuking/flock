@@ -180,6 +180,15 @@ export interface CreateBotRequest {
   enable_cdp?: boolean
 }
 
+export type ScheduleKind =
+  | 'interval'
+  | 'hourly'
+  | 'daily'
+  | 'weekdays'
+  | 'weekly'
+  | 'once'
+  | 'cron'
+
 export interface Routine {
   id: string
   name: string
@@ -188,11 +197,30 @@ export interface Routine {
   sandbox_mode: SandboxMode
   repo_path: string
   preview_url?: string | null
+  schedule_kind: ScheduleKind
+  cron_expr?: string | null
   interval_minutes: number
+  run_at?: string | null
+  timezone_offset_minutes: number
+  precheck_cmd?: string | null
+  precheck_timeout_secs: number
   enabled: boolean
   last_run_at?: string | null
+  last_run_status?: 'dispatched' | 'skipped_precheck' | 'failed' | string | null
   next_run_at: string
   created_at: string
+}
+
+export interface RoutineRun {
+  id: string
+  routine_id: string
+  trigger_source: 'scheduled' | 'manual' | string
+  status: 'dispatched' | 'skipped_precheck' | 'failed' | string
+  bot_id?: string | null
+  precheck_output?: string | null
+  error_message?: string | null
+  started_at: string
+  finished_at: string
 }
 
 export interface CreateRoutineRequest {
@@ -202,7 +230,31 @@ export interface CreateRoutineRequest {
   sandbox_mode?: SandboxMode
   repo_path?: string
   preview_url?: string
-  interval_minutes: number
+  schedule_kind?: ScheduleKind
+  cron_expr?: string
+  interval_minutes?: number
+  run_at?: string
+  timezone_offset_minutes?: number
+  precheck_cmd?: string
+  precheck_timeout_secs?: number
+  enabled?: boolean
+}
+
+export interface UpdateRoutineRequest {
+  name?: string
+  goal?: string
+  runtime?: AgentRuntime
+  sandbox_mode?: SandboxMode
+  repo_path?: string
+  preview_url?: string
+  schedule_kind?: ScheduleKind
+  cron_expr?: string
+  interval_minutes?: number
+  run_at?: string
+  timezone_offset_minutes?: number
+  precheck_cmd?: string
+  precheck_timeout_secs?: number
+  enabled?: boolean
 }
 
 export interface DiffCommentRequest {

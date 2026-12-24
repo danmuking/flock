@@ -403,23 +403,34 @@ export function useDaemon() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(req)
       })
-      if (!res.ok) throw new Error('Failed to create routine')
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string }
+        throw new Error(err.error || 'Failed to create automation')
+      }
+      return (await res.json()) as import('../types/protocol').Routine
+    },
+    [apiFetch]
+  )
+
+  const updateRoutine = useCallback(
+    async (id: string, req: import('../types/protocol').UpdateRoutineRequest) => {
+      const res = await apiFetch(`/api/routines/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(req)
+      })
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string }
+        throw new Error(err.error || 'Failed to update automation')
+      }
       return (await res.json()) as import('../types/protocol').Routine
     },
     [apiFetch]
   )
 
   const toggleRoutine = useCallback(
-    async (id: string, enabled: boolean) => {
-      const res = await apiFetch(`/api/routines/${id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabled })
-      })
-      if (!res.ok) throw new Error('Failed to update routine')
-      return (await res.json()) as import('../types/protocol').Routine
-    },
-    [apiFetch]
+    async (id: string, enabled: boolean) => updateRoutine(id, { enabled }),
+    [updateRoutine]
   )
 
   const runRoutineNow = useCallback(
@@ -427,7 +438,25 @@ export function useDaemon() {
       const res = await apiFetch(`/api/routines/${id}/run`, {
         method: 'POST'
       })
-      if (!res.ok) throw new Error('Failed to run routine')
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string }
+        throw new Error(err.error || 'Failed to run automation')
+      }
+      const data = (await res.json()) as {
+        ok: boolean
+        bot_id?: string | null
+        run?: import('../types/protocol').RoutineRun
+      }
+      return data
+    },
+    [apiFetch]
+  )
+
+  const fetchRoutineRuns = useCallback(
+    async (id: string) => {
+      const res = await apiFetch(`/api/routines/${id}/runs`)
+      if (!res.ok) return []
+      return (await res.json()) as import('../types/protocol').RoutineRun[]
     },
     [apiFetch]
   )
@@ -437,7 +466,7 @@ export function useDaemon() {
       const res = await apiFetch(`/api/routines/${id}`, {
         method: 'DELETE'
       })
-      if (!res.ok) throw new Error('Failed to delete routine')
+      if (!res.ok) throw new Error('Failed to delete automation')
     },
     [apiFetch]
   )
@@ -640,8 +669,10 @@ export function useDaemon() {
     sendDiffComment,
     fetchRoutines,
     createRoutine,
+    updateRoutine,
     toggleRoutine,
     runRoutineNow,
+    fetchRoutineRuns,
     deleteRoutine,
     fetchMcpServers,
     createMcpServer,

@@ -293,10 +293,10 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
             type="button"
             onClick={onOpenRoutines}
             className="flex items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-medium text-neutral-600 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
-            title="Scheduled Bot Routines"
+            title="Scheduled Automations"
           >
             <Clock className="h-3.5 w-3.5 opacity-70" />
-            Routines
+            Automations
           </button>
         </div>
 

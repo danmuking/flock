@@ -50,8 +50,10 @@ export const App: React.FC = () => {
     clearHighlights,
     fetchRoutines,
     createRoutine,
+    updateRoutine,
     toggleRoutine,
     runRoutineNow,
+    fetchRoutineRuns,
     deleteRoutine,
     fetchMcpServers,
     createMcpServer,
@@ -169,7 +171,9 @@ export const App: React.FC = () => {
         setSettingsOpen(false)
         setNewBotModalOpen(true)
       } else if (e.key === 'Escape' && !paletteOpen) {
-        if (settingsOpen) {
+        if (routinesOpen) {
+          setRoutinesOpen(false)
+        } else if (settingsOpen) {
           setSettingsOpen(false)
         } else if (newBotModalOpen) {
           setNewBotModalOpen(false)
@@ -178,7 +182,7 @@ export const App: React.FC = () => {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [settingsOpen, newBotModalOpen, paletteOpen])
+  }, [routinesOpen, settingsOpen, newBotModalOpen, paletteOpen])
 
   const handleDispatch = (req: CreateBotRequest) => {
     pendingAutoSelectRef.current = true
@@ -502,11 +506,20 @@ export const App: React.FC = () => {
 
       <RoutinesDrawer
         open={routinesOpen}
+        runtimes={runtimes}
+        settings={settings}
         onClose={() => setRoutinesOpen(false)}
+        onSelectBot={(id) => {
+          setSettingsOpen(false)
+          setNewBotModalOpen(false)
+          setSelectedBotId(id)
+        }}
         onFetchRoutines={fetchRoutines}
         onCreateRoutine={createRoutine}
+        onUpdateRoutine={updateRoutine}
         onToggleRoutine={toggleRoutine}
         onRunRoutineNow={runRoutineNow}
+        onFetchRoutineRuns={fetchRoutineRuns}
         onDeleteRoutine={deleteRoutine}
       />
 

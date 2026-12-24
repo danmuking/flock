@@ -6,8 +6,8 @@ use rusqlite::{params, Connection};
 use tracing::info;
 
 use crate::protocol::{
-    AgentRuntime, BotState, BotStatus, BotTimelineStep, NormalizedRect, Routine, SandboxMode,
-    VisualAnnotation,
+    AgentRuntime, BotState, BotStatus, BotTimelineStep, NormalizedRect, Routine, RoutineRun,
+    SandboxMode, ScheduleKind, VisualAnnotation,
 };
 
 /// Embedded SQLite store ensuring all Bots, timelines, orchestration relationships,
@@ -126,11 +126,31 @@ impl Storage {
                 sandbox_mode TEXT NOT NULL,
                 repo_path TEXT NOT NULL,
                 preview_url TEXT,
+                schedule_kind TEXT NOT NULL DEFAULT 'interval',
+                cron_expr TEXT,
                 interval_minutes INTEGER NOT NULL,
+                run_at TEXT,
+                timezone_offset_minutes INTEGER NOT NULL DEFAULT 0,
+                precheck_cmd TEXT,
+                precheck_timeout_secs INTEGER NOT NULL DEFAULT 60,
                 enabled INTEGER NOT NULL DEFAULT 1,
                 last_run_at TEXT,
+                last_run_status TEXT,
                 next_run_at TEXT NOT NULL,
                 created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS routine_runs (
+                id TEXT PRIMARY KEY,
+                routine_id TEXT NOT NULL,
+                trigger_source TEXT NOT NULL,
+                status TEXT NOT NULL,
+                bot_id TEXT,
+                precheck_output TEXT,
+                error_message TEXT,
+                started_at TEXT NOT NULL,
+                finished_at TEXT NOT NULL,
+                FOREIGN KEY (routine_id) REFERENCES routines(id) ON DELETE CASCADE
             );
 
             CREATE TABLE IF NOT EXISTS mcp_servers (
@@ -157,6 +177,24 @@ impl Storage {
             ",
         )
         .map_err(|e| format!("Failed to create routines/extensions tables: {e}"))?;
+
+        // Smooth idempotent migrations for routines created before Orca-style scheduling
+        let _ = conn.execute(
+            "ALTER TABLE routines ADD COLUMN schedule_kind TEXT NOT NULL DEFAULT 'interval'",
+            [],
+        );
+        let _ = conn.execute("ALTER TABLE routines ADD COLUMN cron_expr TEXT", []);
+        let _ = conn.execute("ALTER TABLE routines ADD COLUMN run_at TEXT", []);
+        let _ = conn.execute(
+            "ALTER TABLE routines ADD COLUMN timezone_offset_minutes INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
+        let _ = conn.execute("ALTER TABLE routines ADD COLUMN precheck_cmd TEXT", []);
+        let _ = conn.execute(
+            "ALTER TABLE routines ADD COLUMN precheck_timeout_secs INTEGER NOT NULL DEFAULT 60",
+            [],
+        );
+        let _ = conn.execute("ALTER TABLE routines ADD COLUMN last_run_status TEXT", []);
 
         let skill_count: i64 = conn
             .query_row("SELECT COUNT(*) FROM skills", [], |r| r.get(0))
@@ -373,8 +411,10 @@ impl Storage {
             "
             INSERT INTO routines (
                 id, name, goal, runtime, sandbox_mode, repo_path, preview_url,
-                interval_minutes, enabled, last_run_at, next_run_at, created_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+                schedule_kind, cron_expr, interval_minutes, run_at, timezone_offset_minutes,
+                precheck_cmd, precheck_timeout_secs, enabled, last_run_at, last_run_status,
+                next_run_at, created_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
             ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name,
                 goal = excluded.goal,
@@ -382,9 +422,16 @@ impl Storage {
                 sandbox_mode = excluded.sandbox_mode,
                 repo_path = excluded.repo_path,
                 preview_url = excluded.preview_url,
+                schedule_kind = excluded.schedule_kind,
+                cron_expr = excluded.cron_expr,
                 interval_minutes = excluded.interval_minutes,
+                run_at = excluded.run_at,
+                timezone_offset_minutes = excluded.timezone_offset_minutes,
+                precheck_cmd = excluded.precheck_cmd,
+                precheck_timeout_secs = excluded.precheck_timeout_secs,
                 enabled = excluded.enabled,
                 last_run_at = excluded.last_run_at,
+                last_run_status = excluded.last_run_status,
                 next_run_at = excluded.next_run_at
             ",
             params![
@@ -395,9 +442,16 @@ impl Storage {
                 sandbox_str,
                 r.repo_path,
                 r.preview_url,
+                r.schedule_kind.as_str(),
+                r.cron_expr,
                 r.interval_minutes as i64,
+                r.run_at.map(|t| t.to_rfc3339()),
+                r.timezone_offset_minutes,
+                r.precheck_cmd,
+                r.precheck_timeout_secs as i64,
                 if r.enabled { 1 } else { 0 },
                 r.last_run_at.map(|t| t.to_rfc3339()),
+                r.last_run_status,
                 r.next_run_at.to_rfc3339(),
                 r.created_at.to_rfc3339(),
             ],
@@ -419,7 +473,9 @@ impl Storage {
             .prepare(
                 "
                 SELECT id, name, goal, runtime, sandbox_mode, repo_path, preview_url,
-                       interval_minutes, enabled, last_run_at, next_run_at, created_at
+                       schedule_kind, cron_expr, interval_minutes, run_at, timezone_offset_minutes,
+                       precheck_cmd, precheck_timeout_secs, enabled, last_run_at, last_run_status,
+                       next_run_at, created_at
                 FROM routines
                 ORDER BY created_at DESC
                 ",
@@ -430,11 +486,16 @@ impl Storage {
             .query_map([], |row| {
                 let runtime_str: String = row.get(3)?;
                 let sandbox_str: String = row.get(4)?;
-                let interval: i64 = row.get(7)?;
-                let enabled: i64 = row.get(8)?;
-                let last_run: Option<String> = row.get(9)?;
-                let next_run: String = row.get(10)?;
-                let created: String = row.get(11)?;
+                let schedule_kind_str: String = row.get(7)?;
+                let interval: i64 = row.get(9)?;
+                let run_at: Option<String> = row.get(10)?;
+                let tz_offset: i32 = row.get(11)?;
+                let precheck_timeout: i64 = row.get(13)?;
+                let enabled: i64 = row.get(14)?;
+                let last_run: Option<String> = row.get(15)?;
+                let last_run_status: Option<String> = row.get(16)?;
+                let next_run: String = row.get(17)?;
+                let created: String = row.get(18)?;
 
                 Ok(Routine {
                     id: row.get(0)?,
@@ -448,14 +509,90 @@ impl Storage {
                     },
                     repo_path: row.get(5)?,
                     preview_url: row.get(6)?,
+                    schedule_kind: ScheduleKind::from_str(&schedule_kind_str),
+                    cron_expr: row.get(8)?,
                     interval_minutes: interval.max(1) as u64,
+                    run_at: run_at.map(|s| parse_dt(&s)),
+                    timezone_offset_minutes: tz_offset,
+                    precheck_cmd: row.get(12)?,
+                    precheck_timeout_secs: precheck_timeout.max(1) as u64,
                     enabled: enabled != 0,
                     last_run_at: last_run.map(|s| parse_dt(&s)),
+                    last_run_status,
                     next_run_at: parse_dt(&next_run),
                     created_at: parse_dt(&created),
                 })
             })
             .map_err(|e| format!("Failed to query routines: {e}"))?;
+
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn insert_routine_run(&self, run: &RoutineRun) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "
+            INSERT INTO routine_runs (
+                id, routine_id, trigger_source, status, bot_id,
+                precheck_output, error_message, started_at, finished_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+            ",
+            params![
+                run.id,
+                run.routine_id,
+                run.trigger_source,
+                run.status,
+                run.bot_id,
+                run.precheck_output,
+                run.error_message,
+                run.started_at.to_rfc3339(),
+                run.finished_at.to_rfc3339(),
+            ],
+        )
+        .map_err(|e| format!("Failed to insert routine run: {e}"))?;
+        Ok(())
+    }
+
+    pub fn load_routine_runs(
+        &self,
+        routine_id: &str,
+        limit: usize,
+    ) -> Result<Vec<RoutineRun>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "
+                SELECT id, routine_id, trigger_source, status, bot_id,
+                       precheck_output, error_message, started_at, finished_at
+                FROM routine_runs
+                WHERE routine_id = ?1
+                ORDER BY started_at DESC
+                LIMIT ?2
+                ",
+            )
+            .map_err(|e| format!("Failed to prepare routine_runs query: {e}"))?;
+
+        let rows = stmt
+            .query_map(params![routine_id, limit as i64], |row| {
+                let started: String = row.get(7)?;
+                let finished: String = row.get(8)?;
+                Ok(RoutineRun {
+                    id: row.get(0)?,
+                    routine_id: row.get(1)?,
+                    trigger_source: row.get(2)?,
+                    status: row.get(3)?,
+                    bot_id: row.get(4)?,
+                    precheck_output: row.get(5)?,
+                    error_message: row.get(6)?,
+                    started_at: parse_dt(&started),
+                    finished_at: parse_dt(&finished),
+                })
+            })
+            .map_err(|e| format!("Failed to query routine_runs: {e}"))?;
 
         let mut out = Vec::new();
         for item in rows {

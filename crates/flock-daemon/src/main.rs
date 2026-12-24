@@ -414,6 +414,7 @@ pub fn build_router(state: AppState) -> Router {
             patch(update_routine_handler).delete(delete_routine_handler),
         )
         .route("/api/routines/{id}/run", post(run_routine_handler))
+        .route("/api/routines/{id}/runs", get(list_routine_runs_handler))
         .route(
             "/api/mcp-servers",
             get(list_mcp_servers_handler).post(create_mcp_server_handler),
@@ -625,20 +626,15 @@ async fn create_routine_handler(
     }
 }
 
-#[derive(Deserialize)]
-struct UpdateRoutineBody {
-    enabled: bool,
-}
-
 async fn update_routine_handler(
     State(scheduler): State<RoutineScheduler>,
     Path(id): Path<String>,
-    Json(body): Json<UpdateRoutineBody>,
+    Json(body): Json<protocol::UpdateRoutineRequest>,
 ) -> impl IntoResponse {
-    match scheduler.set_enabled(&id, body.enabled) {
+    match scheduler.update(&id, body) {
         Ok(r) => (StatusCode::OK, Json(r)).into_response(),
         Err(err) => (
-            StatusCode::NOT_FOUND,
+            StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "error": err })),
         )
             .into_response(),
@@ -664,13 +660,31 @@ async fn run_routine_handler(
     Path(id): Path<String>,
 ) -> impl IntoResponse {
     match scheduler.run_now(&id).await {
-        Ok(bot_id) => (
+        Ok(run) => (
             StatusCode::OK,
-            Json(serde_json::json!({ "ok": true, "bot_id": bot_id })),
+            Json(serde_json::json!({
+                "ok": true,
+                "bot_id": run.bot_id,
+                "run": run,
+            })),
         )
             .into_response(),
         Err(err) => (
             StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn list_routine_runs_handler(
+    State(scheduler): State<RoutineScheduler>,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    match scheduler.list_runs(&id) {
+        Ok(runs) => (StatusCode::OK, Json(runs)).into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({ "error": err })),
         )
             .into_response(),

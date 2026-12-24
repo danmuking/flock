@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { Minimize2, Moon, Search, Settings, Sun } from 'lucide-react'
+import { Bot, Minimize2, Moon, Plus, Search, Settings, Sun } from 'lucide-react'
 import { useDaemon } from './hooks/useDaemon'
 import { useSettings } from './hooks/useSettings'
 import { BotSidebar } from './components/BotSidebar'
 import { BotStage } from './components/BotStage'
-import { NewBotStage } from './components/NewBotStage'
+import { NewBotModal } from './components/NewBotModal'
 import { SettingsPage } from './components/SettingsPage'
 import { RemoteAuthGate } from './components/RemoteAuthGate'
 import { CommandPalette } from './components/CommandPalette'
@@ -70,6 +70,7 @@ export const App: React.FC = () => {
   const { settings, updateSettings, resetSettings } = useSettings()
 
   const [selectedBotId, setSelectedBotId] = useState<string | null>(null)
+  const [newBotModalOpen, setNewBotModalOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [hudMode, setHudMode] = useState(false)
   const [routinesOpen, setRoutinesOpen] = useState(false)
@@ -84,6 +85,7 @@ export const App: React.FC = () => {
 
   const pendingAutoSelectRef = useRef(false)
   const prevBotIdsRef = useRef<Set<string>>(new Set())
+  const hasAutoOpenedOnboardingRef = useRef(false)
 
   const refreshRuntimes = async () => {
     const list = await fetchRuntimes()
@@ -110,6 +112,22 @@ export const App: React.FC = () => {
     [bots, selectedBotId]
   )
 
+  // Always keep a Bot selected when at least one exists
+  useEffect(() => {
+    if (bots.length > 0 && !selectedBot) {
+      setSelectedBotId(bots[0].id)
+    }
+  }, [bots, selectedBot])
+
+  // Auto-open the New Bot configuration modal on first launch when no Bots exist yet
+  useEffect(() => {
+    if (!connected) return
+    if (bots.length === 0 && !hasAutoOpenedOnboardingRef.current) {
+      hasAutoOpenedOnboardingRef.current = true
+      setNewBotModalOpen(true)
+    }
+  }, [connected, bots.length])
+
   // Keep Skills synced for @skill autocomplete (including workspace SKILL.md discovery)
   useEffect(() => {
     if (!connected) return
@@ -121,7 +139,7 @@ export const App: React.FC = () => {
     void fetchSkills(repo).then(setSkills)
   }, [connected, selectedBot?.repo_path, settings.defaultRepoPath, fetchSkills])
 
-  // Auto-select newly dispatched Bot in the center AI stage
+  // Auto-select newly created Bot in the center AI stage
   useEffect(() => {
     const prevIds = prevBotIdsRef.current
     if (pendingAutoSelectRef.current) {
@@ -129,13 +147,14 @@ export const App: React.FC = () => {
       if (newlyAdded) {
         setSelectedBotId(newlyAdded.id)
         setSettingsOpen(false)
+        setNewBotModalOpen(false)
         pendingAutoSelectRef.current = false
       }
     }
     prevBotIdsRef.current = new Set(bots.map((b) => b.id))
   }, [bots])
 
-  // Global shortcuts: ⌘K (Command Palette), ⌘N (New Bot Canvas), ⌘, (Settings)
+  // Global shortcuts: ⌘K (Command Palette), ⌘N (New Bot Modal), ⌘, (Settings)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -143,25 +162,27 @@ export const App: React.FC = () => {
         setPaletteOpen((v) => !v)
       } else if ((e.metaKey || e.ctrlKey) && e.key === ',') {
         e.preventDefault()
+        setNewBotModalOpen(false)
         setSettingsOpen((v) => !v)
       } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'n') {
         e.preventDefault()
         setSettingsOpen(false)
-        setSelectedBotId(null)
-        window.setTimeout(
-          () => window.dispatchEvent(new Event('flock:focus-dispatch')),
-          30
-        )
-      } else if (e.key === 'Escape' && settingsOpen && !paletteOpen) {
-        setSettingsOpen(false)
+        setNewBotModalOpen(true)
+      } else if (e.key === 'Escape' && !paletteOpen) {
+        if (settingsOpen) {
+          setSettingsOpen(false)
+        } else if (newBotModalOpen) {
+          setNewBotModalOpen(false)
+        }
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [settingsOpen, paletteOpen])
+  }, [settingsOpen, newBotModalOpen, paletteOpen])
 
   const handleDispatch = (req: CreateBotRequest) => {
     pendingAutoSelectRef.current = true
+    setNewBotModalOpen(false)
     createBot(req)
   }
 
@@ -314,26 +335,27 @@ export const App: React.FC = () => {
           <BotSidebar
             bots={bots}
             selectedBotId={selectedBot ? selectedBot.id : null}
+            newBotModalOpen={newBotModalOpen}
             settingsOpen={settingsOpen}
             connected={connected}
             theme={theme}
             onSelectBot={(id) => {
               setSettingsOpen(false)
+              setNewBotModalOpen(false)
               setSelectedBotId(id)
             }}
             onNewBot={() => {
               setSettingsOpen(false)
-              setSelectedBotId(null)
-              window.setTimeout(
-                () => window.dispatchEvent(new Event('flock:focus-dispatch')),
-                30
-              )
+              setNewBotModalOpen(true)
             }}
             onRemoveBot={handleRemoveBot}
             onRespondApproval={(id, approve) => respondApproval(id, approve)}
             onOpenExtensions={() => setExtensionsOpen(true)}
             onOpenRoutines={() => setRoutinesOpen(true)}
-            onOpenSettings={() => setSettingsOpen((v) => !v)}
+            onOpenSettings={() => {
+              setNewBotModalOpen(false)
+              setSettingsOpen((v) => !v)
+            }}
             onToggleTheme={() =>
               setTheme((t) => (t === 'light' ? 'dark' : 'light'))
             }
@@ -384,21 +406,58 @@ export const App: React.FC = () => {
               onDeleteFile={(path) => deleteFile(selectedBot.id, path)}
             />
           ) : (
-            <NewBotStage
-              disabled={!connected}
-              isFirstBot={isOnboarding}
-              bots={bots}
-              skills={skills}
-              runtimes={runtimes}
-              settings={settings}
-              onRefreshRuntimes={refreshRuntimes}
-              onFetchWorkspaceInfo={fetchWorkspaceInfo}
-              onOpenSettings={() => setSettingsOpen(true)}
-              onDispatch={handleDispatch}
-            />
+            <section className="flex h-full w-full flex-col items-center justify-center bg-white px-6 dark:bg-[#09090B]">
+              <div className="flex max-w-sm flex-col items-center text-center">
+                <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-2xl border border-black/[0.08] bg-[#FAFAFA] text-neutral-900 dark:border-white/[0.08] dark:bg-[#141417] dark:text-neutral-100">
+                  <Bot className="h-5 w-5" />
+                </div>
+                <h1 className="text-xl font-semibold tracking-tight text-neutral-950 dark:text-neutral-50">
+                  Welcome to Flock
+                </h1>
+                <p className="mt-2 text-xs leading-relaxed text-neutral-500 dark:text-neutral-400">
+                  Create your first Bot to start coding in an isolated Git
+                  worktree with your favorite Agent CLI.
+                </p>
+                <div className="mt-6 flex items-center gap-2.5">
+                  <button
+                    type="button"
+                    disabled={!connected}
+                    onClick={() => setNewBotModalOpen(true)}
+                    className="flex items-center gap-1.5 rounded-lg bg-neutral-950 px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-neutral-800 disabled:opacity-40 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    Create First Bot
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSettingsOpen(true)}
+                    className="rounded-lg border border-black/[0.08] px-3.5 py-2 text-xs font-medium text-neutral-600 transition-colors hover:bg-black/[0.03] hover:text-neutral-950 dark:border-white/[0.08] dark:text-neutral-300 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100"
+                  >
+                    Settings
+                  </button>
+                </div>
+              </div>
+            </section>
           )}
         </main>
       </div>
+
+      <NewBotModal
+        open={newBotModalOpen}
+        isFirstBot={isOnboarding}
+        disabled={!connected}
+        bots={bots}
+        runtimes={runtimes}
+        settings={settings}
+        onRefreshRuntimes={refreshRuntimes}
+        onFetchWorkspaceInfo={fetchWorkspaceInfo}
+        onOpenSettings={() => {
+          setNewBotModalOpen(false)
+          setSettingsOpen(true)
+        }}
+        onClose={() => setNewBotModalOpen(false)}
+        onCreate={handleDispatch}
+      />
 
       <SettingsPage
         open={settingsOpen}
@@ -459,27 +518,23 @@ export const App: React.FC = () => {
         theme={theme}
         onSelectBot={(id) => {
           setSettingsOpen(false)
+          setNewBotModalOpen(false)
           setSelectedBotId(id)
         }}
         onGoToWall={() => {
           setSettingsOpen(false)
-          setSelectedBotId(null)
-          window.setTimeout(
-            () => window.dispatchEvent(new Event('flock:focus-dispatch')),
-            30
-          )
+          setNewBotModalOpen(true)
         }}
         onFocusNewBot={() => {
           setSettingsOpen(false)
-          setSelectedBotId(null)
-          window.setTimeout(
-            () => window.dispatchEvent(new Event('flock:focus-dispatch')),
-            30
-          )
+          setNewBotModalOpen(true)
         }}
         onOpenExtensions={() => setExtensionsOpen(true)}
         onOpenRoutines={() => setRoutinesOpen(true)}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={() => {
+          setNewBotModalOpen(false)
+          setSettingsOpen(true)
+        }}
         onToggleTheme={() =>
           setTheme((t) => (t === 'light' ? 'dark' : 'light'))
         }

@@ -20,6 +20,7 @@ import type { BotState, BotStatus } from '../types/protocol'
 interface BotSidebarProps {
   bots: BotState[]
   selectedBotId: string | null
+  newBotModalOpen: boolean
   settingsOpen: boolean
   connected: boolean
   theme: 'light' | 'dark'
@@ -66,6 +67,7 @@ function formatDuration(
 export const BotSidebar: React.FC<BotSidebarProps> = ({
   bots,
   selectedBotId,
+  newBotModalOpen,
   settingsOpen,
   connected,
   theme,
@@ -101,7 +103,7 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
           type="button"
           onClick={onNewBot}
           className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-medium transition-colors ${
-            selectedBotId === null && !settingsOpen
+            newBotModalOpen
               ? 'bg-neutral-950 text-white dark:bg-neutral-100 dark:text-neutral-950'
               : 'text-neutral-600 hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100'
           }`}
@@ -112,7 +114,7 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
           </span>
           <kbd
             className={`font-sans text-[10px] ${
-              selectedBotId === null && !settingsOpen
+              newBotModalOpen
                 ? 'text-white/60 dark:text-neutral-950/60'
                 : 'text-neutral-400 dark:text-neutral-500'
             }`}
@@ -206,7 +208,7 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
                   </div>
 
                   <p className="line-clamp-1 pl-3.5 text-[11px] text-neutral-500 dark:text-neutral-400">
-                    {bot.goal}
+                    {bot.goal || bot.summary}
                   </p>
 
                   {/* Compact telemetry & runtime row */}

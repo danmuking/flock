@@ -303,6 +303,7 @@ pub struct BotState {
 #[derive(Debug, Clone, Deserialize)]
 pub struct CreateBotRequest {
     pub name: Option<String>,
+    #[serde(default)]
     pub goal: String,
     pub runtime: Option<AgentRuntime>,
     pub sandbox_mode: Option<SandboxMode>,

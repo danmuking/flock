@@ -1,0 +1,485 @@
+import React, { useEffect, useRef, useState } from 'react'
+import {
+  Bot,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Copy,
+  FolderGit2,
+  GitBranch,
+  Globe,
+  Link2,
+  RefreshCw,
+  Shield,
+  X
+} from 'lucide-react'
+import type {
+  AgentRuntime,
+  BotState,
+  CreateBotRequest,
+  RuntimeInfo,
+  SandboxMode,
+  WorkspaceGitInfo
+} from '../types/protocol'
+import type { FlockSettings } from '../hooks/useSettings'
+
+interface NewBotModalProps {
+  open: boolean
+  isFirstBot?: boolean
+  disabled: boolean
+  bots: BotState[]
+  runtimes: RuntimeInfo[]
+  settings: FlockSettings
+  onRefreshRuntimes: () => Promise<void>
+  onFetchWorkspaceInfo: (path?: string) => Promise<WorkspaceGitInfo | null>
+  onOpenSettings: () => void
+  onClose: () => void
+  onCreate: (req: CreateBotRequest) => void
+}
+
+const FALLBACK_RUNTIMES: { id: AgentRuntime; label: string }[] = [
+  { id: 'antigravity', label: 'Antigravity' },
+  { id: 'codebuddy', label: 'CodeBuddy' },
+  { id: 'cursor_cli', label: 'Cursor CLI' },
+  { id: 'claude_code', label: 'Claude Code' },
+  { id: 'codex', label: 'Codex' },
+  { id: 'gemini_cli', label: 'Gemini CLI' },
+  { id: 'open_code', label: 'OpenCode' },
+  { id: 'aider', label: 'Aider' },
+  { id: 'shell', label: 'Shell' }
+]
+
+const REPO_STORAGE_KEY = 'flock:last_repo_path'
+
+export const NewBotModal: React.FC<NewBotModalProps> = ({
+  open,
+  isFirstBot = false,
+  disabled,
+  bots,
+  runtimes,
+  settings,
+  onRefreshRuntimes,
+  onFetchWorkspaceInfo,
+  onOpenSettings,
+  onClose,
+  onCreate
+}) => {
+  const nameInputRef = useRef<HTMLInputElement | null>(null)
+  const [name, setName] = useState('')
+  const [nameError, setNameError] = useState(false)
+  const [runtime, setRuntime] = useState<AgentRuntime>(settings.defaultRuntime)
+  const [repoPath, setRepoPath] = useState(
+    () =>
+      settings.defaultRepoPath ||
+      window.localStorage.getItem(REPO_STORAGE_KEY) ||
+      ''
+  )
+  const [sandboxMode, setSandboxMode] = useState<SandboxMode>(
+    settings.defaultSandboxMode
+  )
+  const [showAdvanced, setShowAdvanced] = useState(false)
+  const [previewUrl, setPreviewUrl] = useState('')
+  const [dependsOnId, setDependsOnId] = useState('')
+  const [initialGoal, setInitialGoal] = useState('')
+  const [workspaceInfo, setWorkspaceInfo] = useState<WorkspaceGitInfo | null>(
+    null
+  )
+  const [copiedInstall, setCopiedInstall] = useState(false)
+  const [refreshing, setRefreshing] = useState(false)
+
+  useEffect(() => {
+    if (!open) return
+    setName('')
+    setNameError(false)
+    setRuntime(settings.defaultRuntime)
+    setSandboxMode(settings.defaultSandboxMode)
+    setRepoPath(
+      settings.defaultRepoPath ||
+        window.localStorage.getItem(REPO_STORAGE_KEY) ||
+        ''
+    )
+    setPreviewUrl('')
+    setDependsOnId('')
+    setInitialGoal('')
+    setShowAdvanced(false)
+    window.setTimeout(() => nameInputRef.current?.focus(), 20)
+  }, [open, settings.defaultRuntime, settings.defaultSandboxMode, settings.defaultRepoPath])
+
+  useEffect(() => {
+    if (!open || disabled) return
+    let cancelled = false
+    const timer = window.setTimeout(() => {
+      void onFetchWorkspaceInfo(repoPath.trim() || undefined).then((info) => {
+        if (!cancelled) setWorkspaceInfo(info)
+      })
+    }, 120)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [open, disabled, repoPath, onFetchWorkspaceInfo])
+
+  if (!open) return null
+
+  const installedRuntimes = runtimes.filter((r) => r.installed)
+  const uninstalledRuntimes = runtimes.filter((r) => !r.installed)
+  const selectedRuntimeInfo = runtimes.find((r) => r.id === runtime) ?? null
+
+  const updateRepoPath = (next: string) => {
+    setRepoPath(next)
+    if (next.trim()) {
+      window.localStorage.setItem(REPO_STORAGE_KEY, next.trim())
+    } else {
+      window.localStorage.removeItem(REPO_STORAGE_KEY)
+    }
+  }
+
+  const handlePickRepo = async () => {
+    if (window.flockNative?.pickDirectory) {
+      const picked = await window.flockNative.pickDirectory()
+      if (picked) {
+        updateRepoPath(picked)
+      }
+    }
+  }
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault()
+    if (disabled) return
+    if (!name.trim()) {
+      setNameError(true)
+      nameInputRef.current?.focus()
+      return
+    }
+    onCreate({
+      name: name.trim(),
+      goal: initialGoal.trim(),
+      runtime,
+      sandbox_mode: sandboxMode,
+      depends_on: dependsOnId ? [dependsOnId] : [],
+      repo_path: repoPath.trim() || undefined,
+      preview_url: previewUrl.trim() || undefined,
+      command: settings.customCommand.trim() || undefined,
+      enable_cdp: settings.enableCdpByDefault
+    })
+    onClose()
+  }
+
+  return (
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4 backdrop-blur-[2px] dark:bg-black/70"
+    >
+      <form
+        onSubmit={handleSubmit}
+        onClick={(e) => e.stopPropagation()}
+        className="flex w-full max-w-[520px] flex-col overflow-hidden rounded-2xl border border-black/[0.09] bg-white shadow-2xl dark:border-white/[0.09] dark:bg-[#0F0F12]"
+      >
+        {/* Header */}
+        <header className="flex h-12 shrink-0 items-center justify-between border-b border-black/[0.06] px-5 dark:border-white/[0.06]">
+          <div className="flex items-center gap-2">
+            <Bot className="h-4 w-4 text-neutral-500 dark:text-neutral-400" />
+            <h2 className="text-sm font-medium tracking-tight text-neutral-950 dark:text-neutral-100">
+              {isFirstBot ? 'Create your first Bot' : 'New Bot'}
+            </h2>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="flex h-7 w-7 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+            title="Close (Esc)"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </header>
+
+        {/* Configuration Fields */}
+        <div className="flex flex-col gap-4 p-5">
+          {/* Bot Name (Required) */}
+          <label className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-neutral-800 dark:text-neutral-200">
+                Bot Name <span className="text-rose-500">*</span>
+              </span>
+              {nameError && (
+                <span className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                  Required
+                </span>
+              )}
+            </div>
+            <input
+              ref={nameInputRef}
+              value={name}
+              onChange={(e) => {
+                setName(e.target.value)
+                if (nameError && e.target.value.trim()) setNameError(false)
+              }}
+              placeholder="e.g. checkout-ui, api-refactor, qa-runner"
+              className={`rounded-xl border px-3 py-2 text-xs font-medium text-neutral-950 placeholder:font-normal placeholder:text-neutral-400 focus:outline-none dark:bg-[#121216] dark:text-neutral-100 dark:placeholder:text-neutral-500 ${
+                nameError
+                  ? 'border-rose-400 bg-rose-50/40 dark:border-rose-500/50 dark:bg-rose-500/10'
+                  : 'border-black/[0.09] bg-[#FAFAFA] focus:border-neutral-900/35 focus:bg-white dark:border-white/[0.09] dark:focus:border-white/30'
+              }`}
+            />
+          </label>
+
+          {/* Agent Runtime */}
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-neutral-800 dark:text-neutral-200">
+                Agent Runtime
+              </span>
+              <button
+                type="button"
+                onClick={async () => {
+                  setRefreshing(true)
+                  try {
+                    await onRefreshRuntimes()
+                  } finally {
+                    window.setTimeout(() => setRefreshing(false), 300)
+                  }
+                }}
+                className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+              >
+                <RefreshCw
+                  className={`h-3 w-3 ${refreshing ? 'animate-spin' : ''}`}
+                />
+                Refresh
+              </button>
+            </div>
+            <select
+              value={runtime}
+              onChange={(e) => setRuntime(e.target.value as AgentRuntime)}
+              className="rounded-xl border border-black/[0.09] bg-[#FAFAFA] px-3 py-2 text-xs font-medium text-neutral-900 focus:border-neutral-900/35 focus:bg-white focus:outline-none dark:border-white/[0.09] dark:bg-[#121216] dark:text-neutral-100 dark:focus:border-white/30"
+            >
+              {runtimes.length > 0 ? (
+                <>
+                  {installedRuntimes.length > 0 && (
+                    <optgroup label="Installed">
+                      {installedRuntimes.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.label} ({r.binary})
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {uninstalledRuntimes.length > 0 && (
+                    <optgroup label="Not Installed">
+                      {uninstalledRuntimes.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          {r.label} — not installed
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </>
+              ) : (
+                FALLBACK_RUNTIMES.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    {r.label}
+                  </option>
+                ))
+              )}
+            </select>
+
+            {selectedRuntimeInfo && !selectedRuntimeInfo.installed && (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-black/[0.07] bg-[#FAFAFA] px-2.5 py-1.5 text-[11px] dark:border-white/[0.08] dark:bg-[#121216]">
+                <div className="flex min-w-0 items-center gap-1.5 text-neutral-600 dark:text-neutral-400">
+                  <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500" />
+                  <code className="truncate font-mono text-[10px]">
+                    {selectedRuntimeInfo.install_cmd ??
+                      `${selectedRuntimeInfo.label} not detected`}
+                  </code>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  {selectedRuntimeInfo.install_cmd && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void navigator.clipboard?.writeText(
+                          selectedRuntimeInfo.install_cmd!
+                        )
+                        setCopiedInstall(true)
+                        window.setTimeout(() => setCopiedInstall(false), 1500)
+                      }}
+                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium text-neutral-700 hover:bg-black/[0.06] dark:text-neutral-300 dark:hover:bg-white/[0.08]"
+                    >
+                      {copiedInstall ? (
+                        <Check className="h-3 w-3 text-emerald-600" />
+                      ) : (
+                        <Copy className="h-3 w-3" />
+                      )}
+                      {copiedInstall ? 'Copied' : 'Copy'}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose()
+                      onOpenSettings()
+                    }}
+                    className="rounded px-1.5 py-0.5 text-[10px] font-medium text-neutral-500 hover:bg-black/[0.06] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.08] dark:hover:text-neutral-100"
+                  >
+                    Agents
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+
+          {/* Project Folder & Live Git Branch */}
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 text-xs font-medium text-neutral-800 dark:text-neutral-200">
+                <FolderGit2 className="h-3.5 w-3.5 opacity-70" />
+                Project Folder
+              </span>
+              {workspaceInfo?.branch && (
+                <span className="inline-flex items-center gap-1 rounded-md bg-black/[0.045] px-1.5 py-0.5 font-mono text-[10px] font-medium text-neutral-700 dark:bg-white/[0.07] dark:text-neutral-300">
+                  <GitBranch className="h-3 w-3 opacity-75" />
+                  {workspaceInfo.branch}
+                </span>
+              )}
+            </div>
+            <div className="flex items-center gap-1.5">
+              <input
+                value={repoPath}
+                onChange={(e) => updateRepoPath(e.target.value)}
+                placeholder={
+                  workspaceInfo?.path || '/path/to/git/repo (defaults to cwd)'
+                }
+                className="flex-1 rounded-xl border border-black/[0.09] bg-[#FAFAFA] px-3 py-2 font-mono text-xs text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-900/35 focus:bg-white focus:outline-none dark:border-white/[0.09] dark:bg-[#121216] dark:text-neutral-100 dark:placeholder:text-neutral-500 dark:focus:border-white/30"
+              />
+              {window.flockNative?.pickDirectory && (
+                <button
+                  type="button"
+                  onClick={() => void handlePickRepo()}
+                  className="shrink-0 rounded-xl border border-black/[0.09] bg-white px-3 py-2 text-xs font-medium text-neutral-700 transition-colors hover:bg-black/[0.04] dark:border-white/[0.09] dark:bg-[#121216] dark:text-neutral-300 dark:hover:bg-white/[0.06]"
+                >
+                  Browse
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* OS Sandbox Toggle */}
+          <div className="flex items-center justify-between rounded-xl border border-black/[0.07] bg-[#FAFAFA] px-3.5 py-2.5 dark:border-white/[0.08] dark:bg-[#121216]">
+            <div className="flex items-center gap-2">
+              <Shield className="h-3.5 w-3.5 text-neutral-500 dark:text-neutral-400" />
+              <div>
+                <div className="text-xs font-medium text-neutral-900 dark:text-neutral-100">
+                  Strict OS Sandbox
+                </div>
+                <div className="text-[10px] text-neutral-500 dark:text-neutral-400">
+                  Confine file writes to this Bot&apos;s isolated git worktree
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                setSandboxMode((m) => (m === 'strict' ? 'standard' : 'strict'))
+              }
+              className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+                sandboxMode === 'strict'
+                  ? 'bg-neutral-950 dark:bg-neutral-100'
+                  : 'bg-neutral-300 dark:bg-neutral-700'
+              }`}
+            >
+              <span
+                className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white shadow-xs transition-transform dark:bg-neutral-950 ${
+                  sandboxMode === 'strict' ? 'translate-x-4' : 'translate-x-0'
+                }`}
+              />
+            </button>
+          </div>
+
+          {/* Collapsible Optional Fields */}
+          <div>
+            <button
+              type="button"
+              onClick={() => setShowAdvanced((v) => !v)}
+              className="flex items-center gap-1 text-[11px] font-medium text-neutral-500 transition-colors hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-100"
+            >
+              {showAdvanced ? (
+                <ChevronDown className="h-3.5 w-3.5" />
+              ) : (
+                <ChevronRight className="h-3.5 w-3.5" />
+              )}
+              Optional (Preview URL, Chain, Initial Prompt)
+            </button>
+
+            {showAdvanced && (
+              <div className="mt-2.5 flex flex-col gap-3 rounded-xl border border-black/[0.07] bg-[#FAFAFA] p-3.5 dark:border-white/[0.08] dark:bg-[#121216]">
+                <label className="flex flex-col gap-1">
+                  <span className="flex items-center gap-1.5 text-[11px] font-medium text-neutral-700 dark:text-neutral-300">
+                    <Globe className="h-3 w-3 opacity-70" />
+                    Preview URL
+                  </span>
+                  <input
+                    value={previewUrl}
+                    onChange={(e) => setPreviewUrl(e.target.value)}
+                    placeholder="http://localhost:3000"
+                    className="rounded-lg border border-black/[0.08] bg-white px-2.5 py-1.5 font-mono text-xs text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:border-white/[0.08] dark:bg-[#0F0F12] dark:text-neutral-100"
+                  />
+                </label>
+
+                {bots.length > 0 && (
+                  <label className="flex flex-col gap-1">
+                    <span className="flex items-center gap-1.5 text-[11px] font-medium text-neutral-700 dark:text-neutral-300">
+                      <Link2 className="h-3 w-3 opacity-70" />
+                      Chain After Existing Bot
+                    </span>
+                    <select
+                      value={dependsOnId}
+                      onChange={(e) => setDependsOnId(e.target.value)}
+                      className="rounded-lg border border-black/[0.08] bg-white px-2.5 py-1.5 text-xs text-neutral-900 focus:outline-none dark:border-white/[0.08] dark:bg-[#0F0F12] dark:text-neutral-100"
+                    >
+                      <option value="">Start immediately</option>
+                      {bots.map((b) => (
+                        <option key={b.id} value={b.id}>
+                          After {b.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
+                <label className="flex flex-col gap-1">
+                  <span className="text-[11px] font-medium text-neutral-700 dark:text-neutral-300">
+                    Initial Prompt (optional)
+                  </span>
+                  <textarea
+                    rows={2}
+                    value={initialGoal}
+                    onChange={(e) => setInitialGoal(e.target.value)}
+                    placeholder="Leave blank to open straight into the Bot chat…"
+                    className="resize-none rounded-lg border border-black/[0.08] bg-white px-2.5 py-1.5 text-xs text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:border-white/[0.08] dark:bg-[#0F0F12] dark:text-neutral-100"
+                  />
+                </label>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Footer */}
+        <div className="flex items-center justify-end gap-2 border-t border-black/[0.06] bg-[#FAFAFA] px-5 py-3 dark:border-white/[0.06] dark:bg-[#0B0B0E]">
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-lg px-3 py-1.5 text-xs font-medium text-neutral-600 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            disabled={!name.trim() || disabled}
+            className="rounded-lg bg-neutral-950 px-4 py-1.5 text-xs font-medium text-white transition-colors hover:bg-neutral-800 disabled:opacity-35 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white"
+          >
+            {isFirstBot ? 'Create First Bot' : 'Create Bot'}
+          </button>
+        </div>
+      </form>
+    </div>
+  )
+}

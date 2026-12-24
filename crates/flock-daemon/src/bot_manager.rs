@@ -164,19 +164,27 @@ impl BotManager {
 
         let isolated = provision_workspace(&PathBuf::from(&repo_path), &bot_id);
         let now = Utc::now();
+        let trimmed_goal = req.goal.trim().to_string();
+        let has_initial_goal = !trimmed_goal.is_empty();
 
-        let initial_step = BotTimelineStep {
-            id: Uuid::new_v4().to_string(),
-            kind: "user".to_string(),
-            text: req.goal.clone(),
-            timestamp: now,
+        let initial_step = if has_initial_goal {
+            Some(BotTimelineStep {
+                id: Uuid::new_v4().to_string(),
+                kind: "user".to_string(),
+                text: trimmed_goal.clone(),
+                timestamp: now,
+            })
+        } else {
+            None
         };
 
         let depends_on = req.depends_on;
         let parent_bot_id = req.parent_bot_id.filter(|s| !s.trim().is_empty());
 
         // Check whether this Bot must wait in the queue (unmet dependencies OR concurrency cap)
-        let (should_queue, queue_summary) = {
+        let (should_queue, queue_summary) = if !has_initial_goal {
+            (false, "Ready — send a message to start".to_string())
+        } else {
             let map = self.bots.read().await;
             let pending_deps: Vec<String> = depends_on
                 .iter()
@@ -209,12 +217,14 @@ impl BotManager {
             } else {
                 (
                     false,
-                    format!("Starting task: {}", truncate(&req.goal, 64)),
+                    format!("Starting task: {}", truncate(&trimmed_goal, 64)),
                 )
             }
         };
 
-        let initial_status = if should_queue {
+        let initial_status = if !has_initial_goal {
+            BotStatus::Idle
+        } else if should_queue {
             BotStatus::Queued
         } else {
             BotStatus::Thinking
@@ -223,7 +233,7 @@ impl BotManager {
         let bot_state = BotState {
             id: bot_id.clone(),
             name,
-            goal: req.goal.clone(),
+            goal: trimmed_goal.clone(),
             runtime: runtime.clone(),
             sandbox_mode,
             status: initial_status,
@@ -242,7 +252,7 @@ impl BotManager {
             diff_files: 0,
             diff_additions: 0,
             diff_deletions: 0,
-            steps: vec![initial_step.clone()],
+            steps: initial_step.iter().cloned().collect(),
             annotations: vec![],
             bot_highlights: vec![],
             created_at: now,
@@ -266,14 +276,16 @@ impl BotManager {
         }
 
         let _ = self.storage.upsert_bot(&bot_state);
-        let _ = self.storage.insert_step(&bot_id, &initial_step);
+        if let Some(step) = &initial_step {
+            let _ = self.storage.insert_step(&bot_id, step);
+        }
 
         // Notify parent Lead Bot's timeline when a Worker is spawned under it
         if let Some(parent_id) = &parent_bot_id {
             self.push_step(
                 parent_id,
                 "system",
-                format!("Spawned worker Bot `{}`: {}", bot_state.name, truncate(&req.goal, 48)),
+                format!("Spawned worker Bot `{}`: {}", bot_state.name, truncate(&trimmed_goal, 48)),
                 None,
                 None,
             )
@@ -284,7 +296,7 @@ impl BotManager {
             bot: bot_state.clone(),
         });
 
-        if !should_queue {
+        if has_initial_goal && !should_queue {
             self.start_bot_execution(&bot_id, None).await;
         }
 
@@ -604,6 +616,9 @@ impl BotManager {
             let entry = map
                 .get_mut(bot_id)
                 .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+            if entry.state.goal.trim().is_empty() {
+                entry.state.goal = text.clone();
+            }
             entry.state.steps.push(step.clone());
             entry.state.status = BotStatus::Thinking;
             entry.state.pending_approval = None;
@@ -1913,5 +1928,30 @@ mod tests {
             .await
             .unwrap_err();
         assert_eq!(err_blank, "Bot name is required");
+    }
+
+    #[tokio::test]
+    async fn creates_idle_bot_when_goal_is_empty() {
+        let store = Arc::new(Storage::open_in_memory().unwrap());
+        let mgr = BotManager::new(store, 17420);
+
+        let bot = mgr
+            .create_bot(CreateBotRequest {
+                name: Some("checkout-ui".into()),
+                goal: String::new(),
+                runtime: Some(AgentRuntime::Simulated),
+                sandbox_mode: None,
+                parent_bot_id: None,
+                depends_on: vec![],
+                repo_path: Some("/tmp".into()),
+                preview_url: None,
+                command: None,
+                enable_cdp: Some(false),
+            })
+            .await
+            .unwrap();
+        assert_eq!(bot.name, "checkout-ui");
+        assert_eq!(bot.status, BotStatus::Idle);
+        assert!(bot.steps.is_empty());
     }
 }

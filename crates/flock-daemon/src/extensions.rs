@@ -245,7 +245,7 @@ pub fn expand_mentions(
     let mut seen = std::collections::HashSet::new();
 
     for token in raw_text.split_whitespace() {
-        let clean = token.trim_end_matches(|c: char| matches!(c, ',' | '.' | ';' | ')' | ']' | ':'));
+        let clean = token.trim_end_matches([',', '.', ';', ')', ']', ':']);
         if !clean.starts_with('@') || clean.len() < 2 || !seen.insert(clean.to_string()) {
             continue;
         }

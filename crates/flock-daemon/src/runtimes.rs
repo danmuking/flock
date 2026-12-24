@@ -77,141 +77,122 @@ pub fn find_binary(name: &str) -> Option<PathBuf> {
     None
 }
 
+struct RuntimeSpec<'a> {
+    id: AgentRuntime,
+    label: &'a str,
+    description: &'a str,
+    bins: &'a [&'a str],
+    install_cmd: Option<&'a str>,
+    docs_url: Option<&'a str>,
+    models: &'a [&'a str],
+}
+
 /// Probes the host environment for all supported Flock Agent CLI runtimes.
 pub fn detect_runtimes() -> Vec<RuntimeInfo> {
     let shell_bin = std::env::var("SHELL").unwrap_or_else(|_| "bash".into());
 
-    let specs: Vec<(
-        AgentRuntime,
-        &str,
-        &str,
-        Vec<&str>,
-        Option<&str>,
-        Option<&str>,
-        Vec<&str>,
-    )> = vec![
-        (
-            AgentRuntime::Antigravity,
-            "Antigravity",
-            "Google Antigravity CLI",
-            vec!["agy"],
-            Some("https://antigravity.google/"),
-            Some("https://antigravity.google/"),
-            vec![
+    let specs = [
+        RuntimeSpec {
+            id: AgentRuntime::Antigravity,
+            label: "Antigravity",
+            description: "Google Antigravity CLI",
+            bins: &["agy"],
+            install_cmd: Some("https://antigravity.google/"),
+            docs_url: Some("https://antigravity.google/"),
+            models: &[
                 "gemini-3.1-pro",
                 "gemini-3-flash",
                 "claude-sonnet-4-6",
                 "claude-opus-4-6",
             ],
-        ),
-        (
-            AgentRuntime::CodeBuddy,
-            "CodeBuddy",
-            "Tencent Cloud CodeBuddy CLI",
-            vec!["codebuddy", "cbc"],
-            Some("npm install -g @tencent-ai/codebuddy-code"),
-            Some("https://www.codebuddy.ai/cli"),
-            vec![
-                "claude-sonnet-4-6",
-                "deepseek-v3",
-                "hunyuan-turbo",
-                "gpt-5",
-            ],
-        ),
-        (
-            AgentRuntime::CursorCli,
-            "Cursor CLI",
-            "Cursor Agent CLI",
-            vec!["cursor-agent", "agent"],
-            Some("curl https://cursor.com/install -fsS | bash"),
-            Some("https://cursor.com/cli"),
-            vec![
+        },
+        RuntimeSpec {
+            id: AgentRuntime::CodeBuddy,
+            label: "CodeBuddy",
+            description: "Tencent Cloud CodeBuddy CLI",
+            bins: &["codebuddy", "cbc"],
+            install_cmd: Some("npm install -g @tencent-ai/codebuddy-code"),
+            docs_url: Some("https://www.codebuddy.ai/cli"),
+            models: &["claude-sonnet-4-6", "deepseek-v3", "hunyuan-turbo", "gpt-5"],
+        },
+        RuntimeSpec {
+            id: AgentRuntime::CursorCli,
+            label: "Cursor CLI",
+            description: "Cursor Agent CLI",
+            bins: &["cursor-agent", "agent"],
+            install_cmd: Some("curl https://cursor.com/install -fsS | bash"),
+            docs_url: Some("https://cursor.com/cli"),
+            models: &[
                 "auto",
                 "claude-4.6-sonnet",
                 "claude-4.6-opus",
                 "gpt-5.3-codex",
                 "gemini-2.5-pro",
             ],
-        ),
-        (
-            AgentRuntime::ClaudeCode,
-            "Claude Code",
-            "Anthropic Claude Code CLI",
-            vec!["claude"],
-            Some("npm install -g @anthropic-ai/claude-code"),
-            Some("https://docs.anthropic.com/en/docs/claude-code"),
-            vec![
+        },
+        RuntimeSpec {
+            id: AgentRuntime::ClaudeCode,
+            label: "Claude Code",
+            description: "Anthropic Claude Code CLI",
+            bins: &["claude"],
+            install_cmd: Some("npm install -g @anthropic-ai/claude-code"),
+            docs_url: Some("https://docs.anthropic.com/en/docs/claude-code"),
+            models: &[
                 "claude-sonnet-4-6",
                 "claude-opus-4-6",
                 "claude-haiku-4-5",
                 "sonnet",
                 "opus",
             ],
-        ),
-        (
-            AgentRuntime::Codex,
-            "Codex",
-            "OpenAI Codex CLI",
-            vec!["codex"],
-            Some("npm install -g @openai/codex"),
-            Some("https://github.com/openai/codex"),
-            vec![
-                "gpt-5.3-codex",
-                "gpt-5.2-codex",
-                "o3",
-                "o4-mini",
-                "gpt-4.1",
-            ],
-        ),
-        (
-            AgentRuntime::GeminiCli,
-            "Gemini CLI",
-            "Google Gemini CLI",
-            vec!["gemini"],
-            Some("npm install -g @google/gemini-cli"),
-            Some("https://github.com/google-gemini/gemini-cli"),
-            vec![
-                "gemini-2.5-pro",
-                "gemini-2.5-flash",
-                "gemini-3-pro-preview",
-            ],
-        ),
-        (
-            AgentRuntime::OpenCode,
-            "OpenCode",
-            "OpenCode terminal coding agent",
-            vec!["opencode"],
-            Some("curl -fsSL https://opencode.ai/install | bash"),
-            Some("https://opencode.ai"),
-            vec![
+        },
+        RuntimeSpec {
+            id: AgentRuntime::Codex,
+            label: "Codex",
+            description: "OpenAI Codex CLI",
+            bins: &["codex"],
+            install_cmd: Some("npm install -g @openai/codex"),
+            docs_url: Some("https://github.com/openai/codex"),
+            models: &["gpt-5.3-codex", "gpt-5.2-codex", "o3", "o4-mini", "gpt-4.1"],
+        },
+        RuntimeSpec {
+            id: AgentRuntime::GeminiCli,
+            label: "Gemini CLI",
+            description: "Google Gemini CLI",
+            bins: &["gemini"],
+            install_cmd: Some("npm install -g @google/gemini-cli"),
+            docs_url: Some("https://github.com/google-gemini/gemini-cli"),
+            models: &["gemini-2.5-pro", "gemini-2.5-flash", "gemini-3-pro-preview"],
+        },
+        RuntimeSpec {
+            id: AgentRuntime::OpenCode,
+            label: "OpenCode",
+            description: "OpenCode terminal coding agent",
+            bins: &["opencode"],
+            install_cmd: Some("curl -fsSL https://opencode.ai/install | bash"),
+            docs_url: Some("https://opencode.ai"),
+            models: &[
                 "anthropic/claude-sonnet-4-6",
                 "openai/gpt-5",
                 "google/gemini-2.5-pro",
             ],
-        ),
-        (
-            AgentRuntime::Aider,
-            "Aider",
-            "AI pair programming in your terminal",
-            vec!["aider"],
-            Some("python3 -m pip install -U aider-install && aider-install"),
-            Some("https://aider.chat"),
-            vec![
-                "sonnet",
-                "opus",
-                "o3-mini",
-                "deepseek",
-                "gemini/gemini-2.5-pro",
-            ],
-        ),
+        },
+        RuntimeSpec {
+            id: AgentRuntime::Aider,
+            label: "Aider",
+            description: "AI pair programming in your terminal",
+            bins: &["aider"],
+            install_cmd: Some("python3 -m pip install -U aider-install && aider-install"),
+            docs_url: Some("https://aider.chat"),
+            models: &["sonnet", "opus", "o3-mini", "deepseek", "gemini/gemini-2.5-pro"],
+        },
     ];
 
     let mut out: Vec<RuntimeInfo> = specs
         .into_iter()
-        .map(|(id, label, desc, bins, install_cmd, docs_url, models)| {
-            let mut matched_bin = bins[0].to_string();
+        .map(|spec| {
+            let mut matched_bin = spec.bins[0].to_string();
             let mut resolved: Option<PathBuf> = None;
-            for b in &bins {
+            for b in spec.bins {
                 if let Some(path) = find_binary(b) {
                     matched_bin = (*b).to_string();
                     resolved = Some(path);
@@ -219,15 +200,15 @@ pub fn detect_runtimes() -> Vec<RuntimeInfo> {
                 }
             }
             RuntimeInfo {
-                id,
-                label: label.to_string(),
-                description: desc.to_string(),
+                id: spec.id,
+                label: spec.label.to_string(),
+                description: spec.description.to_string(),
                 binary: matched_bin,
                 installed: resolved.is_some(),
                 resolved_path: resolved.map(|p| p.display().to_string()),
-                install_cmd: install_cmd.map(ToString::to_string),
-                docs_url: docs_url.map(ToString::to_string),
-                models: models.into_iter().map(ToString::to_string).collect(),
+                install_cmd: spec.install_cmd.map(ToString::to_string),
+                docs_url: spec.docs_url.map(ToString::to_string),
+                models: spec.models.iter().map(|m| (*m).to_string()).collect(),
             }
         })
         .collect();

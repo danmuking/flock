@@ -557,21 +557,43 @@ export const BotStage: React.FC<BotStageProps> = ({
               {/* Centered AI Conversation Stream */}
               <div className="flex-1 overflow-y-auto px-6 py-6">
                 <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
-                  {/* Goal Context Header Card */}
-                  <div className="rounded-2xl border border-blue-100/90 bg-[#FAFAFA] px-4 py-3 dark:border-neutral-200/20 dark:bg-slate-900/50">
-                    <div className="flex items-center justify-between gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-                      <span className="flex items-center gap-1.5 font-medium text-neutral-900 dark:text-neutral-100 dark:text-neutral-200">
-                        <Sparkles className="h-3.5 w-3.5" />
-                        Objective
-                      </span>
-                      <span className="font-mono text-[10px] uppercase tracking-wider text-slate-400">
-                        {bot.runtime.replace('_', ' ')}
-                      </span>
+                  {/* Goal Context Header Card (hidden for newly created Idle Bots until first message) */}
+                  {bot.goal.trim() ? (
+                    <div className="rounded-2xl border border-black/[0.07] bg-[#FAFAFA] px-4 py-3 dark:border-white/[0.07] dark:bg-[#0F0F12]">
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-neutral-500 dark:text-neutral-400">
+                        <span className="flex items-center gap-1.5 font-medium text-neutral-900 dark:text-neutral-100">
+                          <Sparkles className="h-3.5 w-3.5 opacity-75" />
+                          Objective
+                        </span>
+                        <span className="font-mono text-[10px] tracking-wide text-neutral-400 dark:text-neutral-500">
+                          <span className="uppercase">
+                            {bot.runtime.replace('_', ' ')}
+                          </span>
+                          {bot.model ? ` · ${bot.model}` : ''}
+                        </span>
+                      </div>
+                      <p className="mt-1 text-sm font-medium text-neutral-950 dark:text-neutral-100">
+                        {bot.goal}
+                      </p>
                     </div>
-                    <p className="mt-1 text-sm font-medium text-slate-900 dark:text-slate-100">
-                      {bot.goal}
-                    </p>
-                  </div>
+                  ) : bot.steps.length === 0 ? (
+                    <div className="flex flex-col items-center justify-center py-16 text-center">
+                      <div className="mb-3 flex h-9 w-9 items-center justify-center rounded-xl border border-black/[0.08] bg-[#FAFAFA] text-neutral-600 dark:border-white/[0.08] dark:bg-[#141417] dark:text-neutral-300">
+                        <Bot className="h-4 w-4" />
+                      </div>
+                      <p className="text-sm font-medium text-neutral-900 dark:text-neutral-100">
+                        {bot.name} is ready
+                      </p>
+                      <p className="mt-1 max-w-sm text-xs text-neutral-500 dark:text-neutral-400">
+                        Send a message below to start coding with{' '}
+                        <span className="font-medium text-neutral-700 dark:text-neutral-300">
+                          {bot.runtime.replace('_', ' ')}
+                        </span>
+                        {bot.model ? ` (${bot.model})` : ''} in this isolated
+                        worktree.
+                      </p>
+                    </div>
+                  ) : null}
 
                   {/* Conversation & Activity Steps */}
                   {bot.steps.map((step) => {

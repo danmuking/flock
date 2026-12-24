@@ -1,6 +1,6 @@
 use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 
@@ -122,7 +122,7 @@ impl BotManager {
     pub async fn list_bots(&self) -> Vec<BotState> {
         let map = self.bots.read().await;
         let mut list: Vec<BotState> = map.values().map(|e| e.state.clone()).collect();
-        list.sort_by(|a, b| b.created_at.cmp(&a.created_at));
+        list.sort_by_key(|a| std::cmp::Reverse(a.created_at));
         list
     }
 
@@ -464,7 +464,7 @@ impl BotManager {
                 .values()
                 .filter(|e| e.state.status == BotStatus::Queued)
                 .collect();
-            queued.sort_by(|a, b| a.state.created_at.cmp(&b.state.created_at));
+            queued.sort_by_key(|a| a.state.created_at);
 
             let mut ready = Vec::new();
             for entry in queued {
@@ -798,7 +798,7 @@ impl BotManager {
         &self,
         bot_id: &str,
         repo_path: &PathBuf,
-        workdir: &PathBuf,
+        workdir: &Path,
         raw_text: &str,
     ) -> String {
         if !raw_text.contains('@') {
@@ -1560,7 +1560,7 @@ impl BotManager {
         bot_id: &str,
         runtime: &AgentRuntime,
         sandbox_mode: SandboxMode,
-        workdir: &PathBuf,
+        workdir: &Path,
         command_line: &str,
     ) -> Result<PtyHandle, String> {
         let pty_system = native_pty_system();

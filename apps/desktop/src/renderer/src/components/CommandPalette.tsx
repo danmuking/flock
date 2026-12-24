@@ -25,7 +25,6 @@ interface CommandPaletteProps {
   focusedBot: BotState | null
   theme: 'light' | 'dark'
   onSelectBot: (botId: string) => void
-  onGoToWall: () => void
   onFocusNewBot: () => void
   onOpenExtensions: () => void
   onOpenRoutines: () => void

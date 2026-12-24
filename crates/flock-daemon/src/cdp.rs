@@ -33,6 +33,8 @@ struct CdpTarget {
     ws_url: Option<String>,
 }
 
+type PendingRpcMap = Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>;
+
 /// Manages a dedicated, isolated headless Chromium process + live Chrome DevTools Protocol (CDP)
 /// WebSocket session for a single Bot. Multiple Bots run completely in parallel without touching
 /// the user's host mouse or keyboard.
@@ -41,7 +43,7 @@ pub struct CdpSession {
     child: Mutex<Option<Child>>,
     profile_dir: PathBuf,
     tx: mpsc::UnboundedSender<String>,
-    pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>,
+    pending: PendingRpcMap,
     next_id: AtomicU64,
     console_errors: Arc<RwLock<VecDeque<String>>>,
     current_url: Arc<RwLock<String>>,
@@ -97,8 +99,7 @@ impl CdpSession {
 
         let (mut ws_sink, mut ws_source) = ws_stream.split();
         let (tx, mut rx) = mpsc::unbounded_channel::<String>();
-        let pending: Arc<Mutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>> =
-            Arc::new(Mutex::new(HashMap::new()));
+        let pending: PendingRpcMap = Arc::new(Mutex::new(HashMap::new()));
         let console_errors = Arc::new(RwLock::new(VecDeque::with_capacity(24)));
         let current_url = Arc::new(RwLock::new(initial_url.to_string()));
         let next_id = Arc::new(AtomicU64::new(1));

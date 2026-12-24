@@ -308,7 +308,12 @@ export const App: React.FC = () => {
 
           <button
             type="button"
-            onClick={() => setSettingsOpen((v) => !v)}
+            onClick={() => {
+              setNewBotModalOpen(false)
+              setRoutinesOpen(false)
+              setSettingsTab('general')
+              setSettingsOpen((v) => !v)
+            }}
             className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors ${
               settingsOpen
                 ? 'bg-neutral-950 text-white dark:bg-neutral-100 dark:text-neutral-950'
@@ -340,9 +345,7 @@ export const App: React.FC = () => {
             bots={bots}
             selectedBotId={selectedBot ? selectedBot.id : null}
             newBotModalOpen={newBotModalOpen}
-            settingsOpen={settingsOpen}
             connected={connected}
-            theme={theme}
             onSelectBot={(id) => {
               setSettingsOpen(false)
               setNewBotModalOpen(false)
@@ -350,20 +353,16 @@ export const App: React.FC = () => {
             }}
             onNewBot={() => {
               setSettingsOpen(false)
+              setRoutinesOpen(false)
               setNewBotModalOpen(true)
             }}
             onRemoveBot={handleRemoveBot}
             onRespondApproval={(id, approve) => respondApproval(id, approve)}
-            onOpenRoutines={() => setRoutinesOpen(true)}
-            onOpenSettings={() => {
+            onOpenRoutines={() => {
+              setSettingsOpen(false)
               setNewBotModalOpen(false)
-              setSettingsTab('general')
-              setSettingsOpen((v) => !v)
+              setRoutinesOpen(true)
             }}
-            onToggleTheme={() =>
-              setTheme((t) => (t === 'light' ? 'dark' : 'light'))
-            }
-            onEnterHud={() => void toggleHud(true)}
           />
         )}
 
@@ -530,12 +529,9 @@ export const App: React.FC = () => {
           setNewBotModalOpen(false)
           setSelectedBotId(id)
         }}
-        onGoToWall={() => {
-          setSettingsOpen(false)
-          setNewBotModalOpen(true)
-        }}
         onFocusNewBot={() => {
           setSettingsOpen(false)
+          setRoutinesOpen(false)
           setNewBotModalOpen(true)
         }}
         onOpenExtensions={() => {

@@ -22,7 +22,7 @@ import type {
   WorkspaceGitInfo
 } from '../types/protocol'
 import type { FlockSettings } from '../hooks/useSettings'
-import { getModelsForRuntime } from '../utils/models'
+import { FALLBACK_RUNTIMES, getModelsForRuntime } from '../utils/models'
 
 interface NewBotModalProps {
   open: boolean
@@ -37,18 +37,6 @@ interface NewBotModalProps {
   onClose: () => void
   onCreate: (req: CreateBotRequest) => void
 }
-
-const FALLBACK_RUNTIMES: { id: AgentRuntime; label: string }[] = [
-  { id: 'antigravity', label: 'Antigravity' },
-  { id: 'codebuddy', label: 'CodeBuddy' },
-  { id: 'cursor_cli', label: 'Cursor CLI' },
-  { id: 'claude_code', label: 'Claude Code' },
-  { id: 'codex', label: 'Codex' },
-  { id: 'gemini_cli', label: 'Gemini CLI' },
-  { id: 'open_code', label: 'OpenCode' },
-  { id: 'aider', label: 'Aider' },
-  { id: 'shell', label: 'Shell' }
-]
 
 const REPO_STORAGE_KEY = 'flock:last_repo_path'
 

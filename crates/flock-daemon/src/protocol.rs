@@ -48,7 +48,7 @@ impl BotStatus {
 }
 
 /// Supported backing agent runtime for a Bot.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentRuntime {
     Antigravity,
@@ -62,13 +62,8 @@ pub enum AgentRuntime {
     Aider,
     Shell,
     /// Built-in lightweight simulator so the UI & annotation loop can be tested without external CLIs.
+    #[default]
     Simulated,
-}
-
-impl Default for AgentRuntime {
-    fn default() -> Self {
-        Self::Simulated
-    }
 }
 
 impl AgentRuntime {
@@ -104,19 +99,14 @@ impl AgentRuntime {
 }
 
 /// OS-level sandbox policy applied to a Bot's child processes.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SandboxMode {
     /// CommandGuard + scoped environment variables.
+    #[default]
     Standard,
     /// OS-level write confinement (macOS Seatbelt sandbox-exec / Linux bubblewrap when available).
     Strict,
-}
-
-impl Default for SandboxMode {
-    fn default() -> Self {
-        Self::Standard
-    }
 }
 
 /// Normalized bounding box (0.0..=1.0) drawn on top of a Bot's live browser viewport.
@@ -527,7 +517,7 @@ pub enum ClientCommand {
 }
 
 /// Outgoing server events broadcast over WebSocket.
-#[allow(dead_code)]
+#[allow(dead_code, clippy::large_enum_variant)]
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerEvent {

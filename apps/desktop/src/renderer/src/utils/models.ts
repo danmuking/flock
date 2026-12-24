@@ -1,38 +1,116 @@
 import type { AgentRuntime, RuntimeInfo } from '../types/protocol'
 
-const FALLBACK_MODELS: Partial<Record<AgentRuntime, string[]>> = {
-  antigravity: [
-    'gemini-3.1-pro',
-    'gemini-3-flash',
-    'claude-sonnet-4-6',
-    'claude-opus-4-6'
-  ],
-  codebuddy: ['claude-sonnet-4-6', 'deepseek-v3', 'hunyuan-turbo', 'gpt-5'],
-  cursor_cli: [
-    'auto',
-    'claude-4.6-sonnet',
-    'claude-4.6-opus',
-    'gpt-5.3-codex',
-    'gemini-2.5-pro'
-  ],
-  claude_code: [
-    'claude-sonnet-4-6',
-    'claude-opus-4-6',
-    'claude-haiku-4-5',
-    'sonnet',
-    'opus'
-  ],
-  codex: ['gpt-5.3-codex', 'gpt-5.2-codex', 'o3', 'o4-mini', 'gpt-4.1'],
-  gemini_cli: ['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-3-pro-preview'],
-  open_code: [
-    'anthropic/claude-sonnet-4-6',
-    'openai/gpt-5',
-    'google/gemini-2.5-pro'
-  ],
-  aider: ['sonnet', 'opus', 'o3-mini', 'deepseek', 'gemini/gemini-2.5-pro'],
-  shell: [],
-  simulated: []
-}
+export const FALLBACK_RUNTIMES: RuntimeInfo[] = [
+  {
+    id: 'antigravity',
+    label: 'Antigravity',
+    description: 'Google Antigravity CLI',
+    binary: 'agy',
+    installed: false,
+    install_cmd: 'https://antigravity.google/',
+    docs_url: 'https://antigravity.google/',
+    models: [
+      'gemini-3.1-pro',
+      'gemini-3-flash',
+      'claude-sonnet-4-6',
+      'claude-opus-4-6'
+    ]
+  },
+  {
+    id: 'codebuddy',
+    label: 'CodeBuddy',
+    description: 'Tencent Cloud CodeBuddy CLI',
+    binary: 'codebuddy',
+    installed: false,
+    install_cmd: 'npm install -g @tencent-ai/codebuddy-code',
+    docs_url: 'https://www.codebuddy.ai/cli',
+    models: ['claude-sonnet-4-6', 'deepseek-v3', 'hunyuan-turbo', 'gpt-5']
+  },
+  {
+    id: 'cursor_cli',
+    label: 'Cursor CLI',
+    description: 'Cursor Agent CLI',
+    binary: 'cursor-agent',
+    installed: false,
+    install_cmd: 'curl https://cursor.com/install -fsS | bash',
+    docs_url: 'https://cursor.com/cli',
+    models: [
+      'auto',
+      'claude-4.6-sonnet',
+      'claude-4.6-opus',
+      'gpt-5.3-codex',
+      'gemini-2.5-pro'
+    ]
+  },
+  {
+    id: 'claude_code',
+    label: 'Claude Code',
+    description: 'Anthropic Claude Code CLI',
+    binary: 'claude',
+    installed: false,
+    install_cmd: 'npm install -g @anthropic-ai/claude-code',
+    docs_url: 'https://docs.anthropic.com/en/docs/claude-code',
+    models: [
+      'claude-sonnet-4-6',
+      'claude-opus-4-6',
+      'claude-haiku-4-5',
+      'sonnet',
+      'opus'
+    ]
+  },
+  {
+    id: 'codex',
+    label: 'Codex',
+    description: 'OpenAI Codex CLI',
+    binary: 'codex',
+    installed: false,
+    install_cmd: 'npm install -g @openai/codex',
+    docs_url: 'https://github.com/openai/codex',
+    models: ['gpt-5.3-codex', 'gpt-5.2-codex', 'o3', 'o4-mini', 'gpt-4.1']
+  },
+  {
+    id: 'gemini_cli',
+    label: 'Gemini CLI',
+    description: 'Google Gemini CLI',
+    binary: 'gemini',
+    installed: false,
+    install_cmd: 'npm install -g @google/gemini-cli',
+    docs_url: 'https://github.com/google-gemini/gemini-cli',
+    models: ['gemini-2.5-pro', 'gemini-2.5-flash', 'gemini-3-pro-preview']
+  },
+  {
+    id: 'open_code',
+    label: 'OpenCode',
+    description: 'OpenCode terminal coding agent',
+    binary: 'opencode',
+    installed: false,
+    install_cmd: 'curl -fsSL https://opencode.ai/install | bash',
+    docs_url: 'https://opencode.ai',
+    models: [
+      'anthropic/claude-sonnet-4-6',
+      'openai/gpt-5',
+      'google/gemini-2.5-pro'
+    ]
+  },
+  {
+    id: 'aider',
+    label: 'Aider',
+    description: 'AI pair programming in your terminal',
+    binary: 'aider',
+    installed: false,
+    install_cmd: 'python3 -m pip install -U aider-install && aider-install',
+    docs_url: 'https://aider.chat',
+    models: ['sonnet', 'opus', 'o3-mini', 'deepseek', 'gemini/gemini-2.5-pro']
+  },
+  {
+    id: 'shell',
+    label: 'Shell',
+    description: 'Interactive local shell',
+    binary: 'bash',
+    installed: true,
+    models: []
+  }
+]
 
 export function getModelsForRuntime(
   runtime: AgentRuntime,
@@ -40,5 +118,5 @@ export function getModelsForRuntime(
 ): string[] {
   const fromDaemon = runtimes.find((r) => r.id === runtime)?.models
   if (fromDaemon && fromDaemon.length > 0) return fromDaemon
-  return FALLBACK_MODELS[runtime] ?? []
+  return FALLBACK_RUNTIMES.find((r) => r.id === runtime)?.models ?? []
 }

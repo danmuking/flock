@@ -33,7 +33,7 @@ import type {
   SkillConfig
 } from '../types/protocol'
 import type { FlockSettings } from '../hooks/useSettings'
-import { getModelsForRuntime } from '../utils/models'
+import { FALLBACK_RUNTIMES, getModelsForRuntime } from '../utils/models'
 
 interface DaemonSettingsInfo {
   max_concurrency: number
@@ -82,18 +82,6 @@ interface SettingsPageProps {
   onOpenRoutines: () => void
   onClose: () => void
 }
-
-const FALLBACK_RUNTIMES: RuntimeInfo[] = [
-  { id: 'antigravity', label: 'Antigravity', description: 'Google Antigravity CLI', binary: 'agy', installed: false, install_cmd: 'https://antigravity.google/', docs_url: 'https://antigravity.google/' },
-  { id: 'codebuddy', label: 'CodeBuddy', description: 'Tencent Cloud CodeBuddy CLI', binary: 'codebuddy', installed: false, install_cmd: 'npm install -g @tencent-ai/codebuddy-code', docs_url: 'https://www.codebuddy.ai/cli' },
-  { id: 'cursor_cli', label: 'Cursor CLI', description: 'Cursor Agent CLI', binary: 'cursor-agent', installed: false, install_cmd: 'curl https://cursor.com/install -fsS | bash', docs_url: 'https://cursor.com/cli' },
-  { id: 'claude_code', label: 'Claude Code', description: 'Anthropic Claude Code CLI', binary: 'claude', installed: false, install_cmd: 'npm install -g @anthropic-ai/claude-code', docs_url: 'https://docs.anthropic.com/en/docs/claude-code' },
-  { id: 'codex', label: 'Codex', description: 'OpenAI Codex CLI', binary: 'codex', installed: false, install_cmd: 'npm install -g @openai/codex', docs_url: 'https://github.com/openai/codex' },
-  { id: 'gemini_cli', label: 'Gemini CLI', description: 'Google Gemini CLI', binary: 'gemini', installed: false, install_cmd: 'npm install -g @google/gemini-cli', docs_url: 'https://github.com/google-gemini/gemini-cli' },
-  { id: 'open_code', label: 'OpenCode', description: 'OpenCode terminal coding agent', binary: 'opencode', installed: false, install_cmd: 'curl -fsSL https://opencode.ai/install | bash', docs_url: 'https://opencode.ai' },
-  { id: 'aider', label: 'Aider', description: 'AI pair programming in your terminal', binary: 'aider', installed: false, install_cmd: 'python3 -m pip install -U aider-install && aider-install', docs_url: 'https://aider.chat' },
-  { id: 'shell', label: 'Shell', description: 'Interactive local shell', binary: 'bash', installed: true }
-]
 
 const SHORTCUTS: { keys: string; action: string }[] = [
   { keys: '⌘N', action: 'Open New Bot configuration modal' },
@@ -1317,29 +1305,29 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             {tab === 'shortcuts' && (
               <section className="flex flex-col gap-3">
                 <div>
-                  <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                  <h2 className="text-sm font-medium text-neutral-950 dark:text-neutral-100">
                     Keyboard Shortcuts
                   </h2>
-                  <p className="text-xs text-slate-500 dark:text-slate-400">
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400">
                     Navigate parallel Bots and dispatch tasks without leaving
                     the keyboard.
                   </p>
                 </div>
 
-                <div className="overflow-hidden rounded-xl border border-slate-200/90 dark:border-white/10">
+                <div className="overflow-hidden rounded-xl border border-black/[0.08] dark:border-white/[0.08]">
                   {SHORTCUTS.map((sc, idx) => (
                     <div
                       key={sc.keys}
                       className={`flex items-center justify-between px-4 py-2.5 text-xs ${
                         idx > 0
-                          ? 'border-t border-slate-200/70 dark:border-white/8'
+                          ? 'border-t border-black/[0.06] dark:border-white/[0.06]'
                           : ''
-                      } bg-white dark:bg-slate-900/40`}
+                      } bg-white dark:bg-[#141417]`}
                     >
-                      <span className="text-slate-700 dark:text-slate-300">
+                      <span className="text-neutral-700 dark:text-neutral-300">
                         {sc.action}
                       </span>
-                      <kbd className="rounded-md border border-slate-200 bg-[#FAFAFA] px-2 py-0.5 font-mono text-[11px] font-medium text-slate-600 dark:border-white/10 dark:bg-slate-950 dark:text-slate-300">
+                      <kbd className="rounded-md border border-black/[0.08] bg-[#FAFAFA] px-2 py-0.5 font-mono text-[11px] font-medium text-neutral-600 dark:border-white/[0.09] dark:bg-[#0B0B0E] dark:text-neutral-300">
                         {sc.keys}
                       </kbd>
                     </div>

@@ -440,7 +440,7 @@ async fn run_precheck(cmd: &str, repo_path: &str, timeout_secs: u64) -> Precheck
             }
             if combined.len() > 1500 {
                 combined.truncate(1500);
-                combined.push_str("…");
+                combined.push('…');
             }
             PrecheckOutcome {
                 passed: out.status.success(),

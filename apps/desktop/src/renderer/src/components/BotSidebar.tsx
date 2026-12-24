@@ -4,13 +4,9 @@ import {
   Bot,
   Check,
   Clock,
-  Minimize2,
-  Moon,
   Plus,
   Radio,
-  Settings,
   Shield,
-  Sun,
   Trash2,
   X
 } from 'lucide-react'
@@ -20,17 +16,12 @@ interface BotSidebarProps {
   bots: BotState[]
   selectedBotId: string | null
   newBotModalOpen: boolean
-  settingsOpen: boolean
   connected: boolean
-  theme: 'light' | 'dark'
   onSelectBot: (botId: string) => void
   onNewBot: () => void
   onRemoveBot: (botId: string) => void
   onRespondApproval: (botId: string, approve: boolean) => void
   onOpenRoutines: () => void
-  onOpenSettings: () => void
-  onToggleTheme: () => void
-  onEnterHud: () => void
 }
 
 const STATUS_DOT: Record<BotStatus, { dot: string; label: string }> = {
@@ -66,17 +57,12 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
   bots,
   selectedBotId,
   newBotModalOpen,
-  settingsOpen,
   connected,
-  theme,
   onSelectBot,
   onNewBot,
   onRemoveBot,
   onRespondApproval,
-  onOpenRoutines,
-  onOpenSettings,
-  onToggleTheme,
-  onEnterHud
+  onOpenRoutines
 }) => {
   const [nowMs, setNowMs] = useState(() => Date.now())
 
@@ -266,7 +252,7 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
                         <button
                           type="button"
                           onClick={() => onRespondApproval(bot.id, false)}
-                          className="flex h-5 items-center rounded border border-slate-200 bg-white px-1.5 text-[10px] text-slate-600 hover:text-rose-600 dark:border-white/10 dark:bg-slate-900 dark:text-slate-300"
+                          className="flex h-5 items-center rounded border border-black/[0.08] bg-white px-1.5 text-[10px] text-neutral-600 hover:text-rose-600 dark:border-white/[0.1] dark:bg-[#141417] dark:text-neutral-300"
                           title="Deny"
                         >
                           <X className="h-2.5 w-2.5" />
@@ -281,7 +267,7 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
         )}
       </div>
 
-      {/* Sidebar Footer: Automations, Settings (incl. MCP & Skills), Theme, HUD */}
+      {/* Sidebar Footer: Automations & Connection Status */}
       <div className="flex shrink-0 flex-col gap-1.5 border-t border-black/[0.06] p-2.5 dark:border-white/[0.06]">
         <button
           type="button"
@@ -293,7 +279,7 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
           Automations
         </button>
 
-        <div className="flex items-center justify-between gap-1.5 px-1 pt-0.5">
+        <div className="flex items-center justify-between gap-1.5 px-1.5 pt-0.5">
           <span className="flex min-w-0 items-center gap-1.5 text-[10px] text-neutral-500 dark:text-neutral-400">
             <Radio
               className={`h-3 w-3 shrink-0 ${
@@ -303,51 +289,12 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
               }`}
             />
             <span className="truncate">
-              {connected ? 'Connected' : 'Offline'}
+              {connected ? 'Core Connected' : 'Daemon Offline'}
             </span>
           </span>
-
-          <div className="flex shrink-0 items-center gap-0.5">
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors ${
-                settingsOpen
-                  ? 'bg-neutral-950 text-white dark:bg-neutral-100 dark:text-neutral-950'
-                  : 'text-neutral-500 hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100'
-              }`}
-              title="Settings (⌘,)"
-            >
-              <Settings className="h-3.5 w-3.5" />
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              className="flex h-6 w-6 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
-              title={
-                theme === 'light'
-                  ? 'Switch to Stealth Dark'
-                  : 'Switch to Geist Light'
-              }
-            >
-              {theme === 'light' ? (
-                <Moon className="h-3.5 w-3.5" />
-              ) : (
-                <Sun className="h-3.5 w-3.5" />
-              )}
-            </button>
-
-            <button
-              type="button"
-              onClick={onEnterHud}
-              className="flex h-6 items-center gap-1 rounded-md px-1.5 text-[10px] font-medium text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
-              title="Floating HUD Pill mode"
-            >
-              <Minimize2 className="h-2.5 w-2.5" />
-              HUD
-            </button>
-          </div>
+          <span className="font-mono text-[10px] text-neutral-400 dark:text-neutral-500">
+            {bots.length} {bots.length === 1 ? 'bot' : 'bots'}
+          </span>
         </div>
       </div>
     </aside>

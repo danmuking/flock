@@ -6,7 +6,7 @@ use rusqlite::{params, Connection};
 use tracing::info;
 
 use crate::protocol::{
-    AgentRuntime, BotState, BotStatus, BotTimelineStep, NormalizedRect, SandboxMode,
+    AgentRuntime, BotState, BotStatus, BotTimelineStep, NormalizedRect, Routine, SandboxMode,
     VisualAnnotation,
 };
 
@@ -115,6 +115,26 @@ impl Storage {
             "ALTER TABLE bots ADD COLUMN depends_on_json TEXT NOT NULL DEFAULT '[]'",
             [],
         );
+
+        conn.execute_batch(
+            "
+            CREATE TABLE IF NOT EXISTS routines (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                goal TEXT NOT NULL,
+                runtime TEXT NOT NULL,
+                sandbox_mode TEXT NOT NULL,
+                repo_path TEXT NOT NULL,
+                preview_url TEXT,
+                interval_minutes INTEGER NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                last_run_at TEXT,
+                next_run_at TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            );
+            ",
+        )
+        .map_err(|e| format!("Failed to create routines table: {e}"))?;
 
         Ok(())
     }
@@ -294,6 +314,107 @@ impl Storage {
         }
 
         Ok(bots)
+    }
+
+    pub fn upsert_routine(&self, r: &Routine) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let sandbox_str = match r.sandbox_mode {
+            SandboxMode::Strict => "strict",
+            SandboxMode::Standard => "standard",
+        };
+        conn.execute(
+            "
+            INSERT INTO routines (
+                id, name, goal, runtime, sandbox_mode, repo_path, preview_url,
+                interval_minutes, enabled, last_run_at, next_run_at, created_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)
+            ON CONFLICT(id) DO UPDATE SET
+                name = excluded.name,
+                goal = excluded.goal,
+                runtime = excluded.runtime,
+                sandbox_mode = excluded.sandbox_mode,
+                repo_path = excluded.repo_path,
+                preview_url = excluded.preview_url,
+                interval_minutes = excluded.interval_minutes,
+                enabled = excluded.enabled,
+                last_run_at = excluded.last_run_at,
+                next_run_at = excluded.next_run_at
+            ",
+            params![
+                r.id,
+                r.name,
+                r.goal,
+                r.runtime.as_str(),
+                sandbox_str,
+                r.repo_path,
+                r.preview_url,
+                r.interval_minutes as i64,
+                if r.enabled { 1 } else { 0 },
+                r.last_run_at.map(|t| t.to_rfc3339()),
+                r.next_run_at.to_rfc3339(),
+                r.created_at.to_rfc3339(),
+            ],
+        )
+        .map_err(|e| format!("Failed to upsert routine: {e}"))?;
+        Ok(())
+    }
+
+    pub fn delete_routine(&self, id: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM routines WHERE id = ?1", params![id])
+            .map_err(|e| format!("Failed to delete routine: {e}"))?;
+        Ok(())
+    }
+
+    pub fn load_all_routines(&self) -> Result<Vec<Routine>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "
+                SELECT id, name, goal, runtime, sandbox_mode, repo_path, preview_url,
+                       interval_minutes, enabled, last_run_at, next_run_at, created_at
+                FROM routines
+                ORDER BY created_at DESC
+                ",
+            )
+            .map_err(|e| format!("Failed to prepare routines query: {e}"))?;
+
+        let rows = stmt
+            .query_map([], |row| {
+                let runtime_str: String = row.get(3)?;
+                let sandbox_str: String = row.get(4)?;
+                let interval: i64 = row.get(7)?;
+                let enabled: i64 = row.get(8)?;
+                let last_run: Option<String> = row.get(9)?;
+                let next_run: String = row.get(10)?;
+                let created: String = row.get(11)?;
+
+                Ok(Routine {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    goal: row.get(2)?,
+                    runtime: AgentRuntime::from_str(&runtime_str),
+                    sandbox_mode: if sandbox_str == "strict" {
+                        SandboxMode::Strict
+                    } else {
+                        SandboxMode::Standard
+                    },
+                    repo_path: row.get(5)?,
+                    preview_url: row.get(6)?,
+                    interval_minutes: interval.max(1) as u64,
+                    enabled: enabled != 0,
+                    last_run_at: last_run.map(|s| parse_dt(&s)),
+                    next_run_at: parse_dt(&next_run),
+                    created_at: parse_dt(&created),
+                })
+            })
+            .map_err(|e| format!("Failed to query routines: {e}"))?;
+
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
     }
 }
 

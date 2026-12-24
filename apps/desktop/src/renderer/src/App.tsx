@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { LayoutGroup } from 'framer-motion'
-import { Minimize2, Moon, Radio, Sun } from 'lucide-react'
+import { Clock, Minimize2, Moon, Radio, Sun } from 'lucide-react'
 import { useDaemon } from './hooks/useDaemon'
 import { BotWall } from './components/BotWall'
 import { FocusView } from './components/FocusView'
 import { CommandBar } from './components/CommandBar'
 import { HudPill } from './components/HudPill'
+import { RoutinesDrawer } from './components/RoutinesDrawer'
 
 const THEME_STORAGE_KEY = 'flock:theme'
 
@@ -21,6 +22,7 @@ export const App: React.FC = () => {
     resizeTerminal,
     respondApproval,
     sendAnnotation,
+    sendDiffComment,
     setPreviewUrl,
     browserInteract,
     stopBot,
@@ -32,11 +34,17 @@ export const App: React.FC = () => {
     writeFile,
     deleteFile,
     fetchVisualTrace,
-    clearHighlights
+    clearHighlights,
+    fetchRoutines,
+    createRoutine,
+    toggleRoutine,
+    runRoutineNow,
+    deleteRoutine
   } = useDaemon()
 
   const [focusedBotId, setFocusedBotId] = useState<string | null>(null)
   const [hudMode, setHudMode] = useState(false)
+  const [routinesOpen, setRoutinesOpen] = useState(false)
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     const saved = window.localStorage.getItem(THEME_STORAGE_KEY)
     return saved === 'dark' ? 'dark' : 'light'
@@ -96,11 +104,23 @@ export const App: React.FC = () => {
             <div className="flex items-center gap-1.5 text-[11px] text-zinc-500 dark:text-zinc-400">
               <Radio
                 className={`h-3 w-3 ${
-                  connected ? 'text-emerald-500 dark:text-emerald-400' : 'text-rose-500 dark:text-rose-400'
+                  connected
+                    ? 'text-emerald-500 dark:text-emerald-400'
+                    : 'text-rose-500 dark:text-rose-400'
                 }`}
               />
               {connected ? 'Rust Core Connected' : 'Daemon Offline'}
             </div>
+
+            <button
+              type="button"
+              onClick={() => setRoutinesOpen(true)}
+              className="flex items-center gap-1 rounded-lg border border-zinc-200 bg-white px-2 py-1 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 dark:border-white/10 dark:bg-white/5 dark:text-zinc-300 dark:hover:bg-white/10"
+              title="Scheduled Bot Routines"
+            >
+              <Clock className="h-3 w-3" />
+              Routines
+            </button>
 
             <button
               type="button"
@@ -155,6 +175,7 @@ export const App: React.FC = () => {
               onSendAnnotation={(rect, note, url) =>
                 sendAnnotation(focusedBot.id, rect, note, url)
               }
+              onSendDiffComment={(req) => sendDiffComment(focusedBot.id, req)}
               onClearHighlights={() => void clearHighlights(focusedBot.id)}
               onSetPreviewUrl={(url) => setPreviewUrl(focusedBot.id, url)}
               onBrowserInteract={(action) =>
@@ -190,6 +211,16 @@ export const App: React.FC = () => {
             </>
           )}
         </main>
+
+        <RoutinesDrawer
+          open={routinesOpen}
+          onClose={() => setRoutinesOpen(false)}
+          onFetchRoutines={fetchRoutines}
+          onCreateRoutine={createRoutine}
+          onToggleRoutine={toggleRoutine}
+          onRunRoutineNow={runRoutineNow}
+          onDeleteRoutine={deleteRoutine}
+        />
       </div>
     </LayoutGroup>
   )

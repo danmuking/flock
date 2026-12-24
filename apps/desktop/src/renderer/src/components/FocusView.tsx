@@ -25,6 +25,7 @@ import type {
   BotDiffSummary,
   BotState,
   BrowserAction,
+  DiffCommentRequest,
   FileContentResponse,
   FileTreeNode,
   MergeResult,
@@ -34,6 +35,7 @@ import type {
 import { useVoiceInput } from '../hooks/useVoiceInput'
 import { AnnotationCanvas } from './AnnotationCanvas'
 import { CodeWorkspace } from './CodeWorkspace'
+import { DiffViewer } from './DiffViewer'
 import { TerminalPane } from './TerminalPane'
 
 interface FocusViewProps {
@@ -47,6 +49,7 @@ interface FocusViewProps {
   onResizeTerminal: (cols: number, rows: number) => void
   onRespondApproval: (approve: boolean) => void
   onSendAnnotation: (rect: NormalizedRect, note: string, url?: string) => void
+  onSendDiffComment: (req: DiffCommentRequest) => Promise<void>
   onClearHighlights: () => void
   onSetPreviewUrl: (url: string) => void
   onBrowserInteract: (action: BrowserAction) => void
@@ -71,6 +74,7 @@ export const FocusView: React.FC<FocusViewProps> = ({
   onResizeTerminal,
   onRespondApproval,
   onSendAnnotation,
+  onSendDiffComment,
   onClearHighlights,
   onSetPreviewUrl,
   onBrowserInteract,
@@ -689,9 +693,10 @@ export const FocusView: React.FC<FocusViewProps> = ({
                   </div>
 
                   {diffSummary.unified_diff && (
-                    <pre className="max-h-96 overflow-auto rounded-xl border border-zinc-200 bg-zinc-50 p-3 font-mono text-[11px] leading-relaxed text-zinc-800 dark:border-white/10 dark:bg-zinc-900/80 dark:text-zinc-300">
-                      {diffSummary.unified_diff}
-                    </pre>
+                    <DiffViewer
+                      unifiedDiff={diffSummary.unified_diff}
+                      onSubmitComment={onSendDiffComment}
+                    />
                   )}
                 </div>
               )}

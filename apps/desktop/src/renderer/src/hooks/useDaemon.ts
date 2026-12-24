@@ -238,6 +238,67 @@ export function useDaemon() {
     })
   }, [])
 
+  const sendDiffComment = useCallback(
+    async (
+      botId: string,
+      req: import('../types/protocol').DiffCommentRequest
+    ) => {
+      const res = await fetch(
+        `${DAEMON_HTTP_URL}/api/bots/${botId}/diff/comment`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(req)
+        }
+      )
+      if (!res.ok) throw new Error('Failed to send diff comment')
+    },
+    []
+  )
+
+  const fetchRoutines = useCallback(async () => {
+    const res = await fetch(`${DAEMON_HTTP_URL}/api/routines`)
+    if (!res.ok) return []
+    return (await res.json()) as import('../types/protocol').Routine[]
+  }, [])
+
+  const createRoutine = useCallback(
+    async (req: import('../types/protocol').CreateRoutineRequest) => {
+      const res = await fetch(`${DAEMON_HTTP_URL}/api/routines`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(req)
+      })
+      if (!res.ok) throw new Error('Failed to create routine')
+      return (await res.json()) as import('../types/protocol').Routine
+    },
+    []
+  )
+
+  const toggleRoutine = useCallback(async (id: string, enabled: boolean) => {
+    const res = await fetch(`${DAEMON_HTTP_URL}/api/routines/${id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ enabled })
+    })
+    if (!res.ok) throw new Error('Failed to update routine')
+    return (await res.json()) as import('../types/protocol').Routine
+  }, [])
+
+  const runRoutineNow = useCallback(async (id: string) => {
+    const res = await fetch(`${DAEMON_HTTP_URL}/api/routines/${id}/run`, {
+      method: 'POST'
+    })
+    if (!res.ok) throw new Error('Failed to run routine')
+  }, [])
+
+  const deleteRoutine = useCallback(async (id: string) => {
+    const res = await fetch(`${DAEMON_HTTP_URL}/api/routines/${id}`, {
+      method: 'DELETE'
+    })
+    if (!res.ok) throw new Error('Failed to delete routine')
+  }, [])
+
   return {
     connected,
     bots,
@@ -260,6 +321,12 @@ export function useDaemon() {
     writeFile,
     deleteFile,
     fetchVisualTrace,
-    clearHighlights
+    clearHighlights,
+    sendDiffComment,
+    fetchRoutines,
+    createRoutine,
+    toggleRoutine,
+    runRoutineNow,
+    deleteRoutine
   }
 }

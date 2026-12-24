@@ -133,6 +133,38 @@ export interface CreateBotRequest {
   enable_cdp?: boolean
 }
 
+export interface Routine {
+  id: string
+  name: string
+  goal: string
+  runtime: AgentRuntime
+  sandbox_mode: SandboxMode
+  repo_path: string
+  preview_url?: string | null
+  interval_minutes: number
+  enabled: boolean
+  last_run_at?: string | null
+  next_run_at: string
+  created_at: string
+}
+
+export interface CreateRoutineRequest {
+  name?: string
+  goal: string
+  runtime?: AgentRuntime
+  sandbox_mode?: SandboxMode
+  repo_path?: string
+  preview_url?: string
+  interval_minutes: number
+}
+
+export interface DiffCommentRequest {
+  file_path: string
+  line_number: number
+  line_content: string
+  comment: string
+}
+
 export type BrowserAction =
   | { action: 'click'; x: number; y: number }
   | { action: 'type'; text: string }

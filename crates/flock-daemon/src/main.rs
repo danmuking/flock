@@ -6,6 +6,7 @@ mod guard;
 mod mcp;
 mod protocol;
 mod sandbox;
+mod scheduler;
 mod storage;
 mod vision;
 mod workspace;
@@ -16,11 +17,11 @@ use std::sync::Arc;
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
-        Path, Query, State,
+        FromRef, Path, Query, State,
     },
     http::StatusCode,
     response::IntoResponse,
-    routing::{get, post},
+    routing::{get, patch, post},
     Json, Router,
 };
 use futures_util::{SinkExt, StreamExt};
@@ -30,8 +31,30 @@ use tracing::{info, warn};
 
 use crate::bot_manager::BotManager;
 use crate::mcp::{handle_mcp_request, McpRequest};
-use crate::protocol::{BrowserAction, ClientCommand, CreateBotRequest, ServerEvent};
+use crate::protocol::{
+    BrowserAction, ClientCommand, CreateBotRequest, CreateRoutineRequest, DiffCommentRequest,
+    ServerEvent,
+};
+use crate::scheduler::RoutineScheduler;
 use crate::storage::Storage;
+
+#[derive(Clone)]
+pub struct AppState {
+    pub manager: BotManager,
+    pub scheduler: RoutineScheduler,
+}
+
+impl FromRef<AppState> for BotManager {
+    fn from_ref(state: &AppState) -> Self {
+        state.manager.clone()
+    }
+}
+
+impl FromRef<AppState> for RoutineScheduler {
+    fn from_ref(state: &AppState) -> Self {
+        state.scheduler.clone()
+    }
+}
 
 #[tokio::main]
 async fn main() {
@@ -61,8 +84,11 @@ async fn main() {
     let storage = Arc::new(
         Storage::open_default().expect("Failed to initialize SQLite storage"),
     );
-    let manager = BotManager::new(storage, port);
-    let app = build_router(manager);
+    let manager = BotManager::new(storage.clone(), port);
+    let scheduler = RoutineScheduler::new(storage, manager.clone());
+    scheduler.clone().spawn_background_loop();
+
+    let app = build_router(AppState { manager, scheduler });
 
     let addr = SocketAddr::from(([127, 0, 0, 1], port));
     info!(
@@ -199,13 +225,14 @@ async fn run_cli_subcommand(port: u16, args: &[String]) -> Result<(), String> {
     }
 }
 
-pub fn build_router(manager: BotManager) -> Router {
+pub fn build_router(state: AppState) -> Router {
     Router::new()
         .route("/health", get(health_handler))
         .route("/mcp", post(mcp_handler))
         .route("/api/bots", get(list_bots_handler).post(create_bot_handler))
         .route("/api/bots/{id}/message", post(message_bot_handler))
         .route("/api/bots/{id}/diff", get(diff_bot_handler))
+        .route("/api/bots/{id}/diff/comment", post(diff_comment_handler))
         .route("/api/bots/{id}/merge", post(merge_bot_handler))
         .route("/api/bots/{id}/trace", get(visual_trace_handler))
         .route(
@@ -222,9 +249,18 @@ pub fn build_router(manager: BotManager) -> Router {
         .route("/api/bots/{id}/browser/navigate", post(browser_navigate_handler))
         .route("/api/bots/{id}/browser/interact", post(browser_interact_handler))
         .route("/api/bots/{id}/browser/errors", get(browser_errors_handler))
+        .route(
+            "/api/routines",
+            get(list_routines_handler).post(create_routine_handler),
+        )
+        .route(
+            "/api/routines/{id}",
+            patch(update_routine_handler).delete(delete_routine_handler),
+        )
+        .route("/api/routines/{id}/run", post(run_routine_handler))
         .route("/ws", get(ws_handler))
         .layer(CorsLayer::permissive())
-        .with_state(manager)
+        .with_state(state)
 }
 
 async fn health_handler(State(manager): State<BotManager>) -> impl IntoResponse {
@@ -295,6 +331,98 @@ async fn diff_bot_handler(
         Ok(diff) => (StatusCode::OK, Json(diff)).into_response(),
         Err(err) => (
             StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn diff_comment_handler(
+    State(manager): State<BotManager>,
+    Path(bot_id): Path<String>,
+    Json(req): Json<DiffCommentRequest>,
+) -> impl IntoResponse {
+    match manager.send_diff_comment(&bot_id, req).await {
+        Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn list_routines_handler(State(scheduler): State<RoutineScheduler>) -> impl IntoResponse {
+    match scheduler.list() {
+        Ok(list) => (StatusCode::OK, Json(list)).into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn create_routine_handler(
+    State(scheduler): State<RoutineScheduler>,
+    Json(req): Json<CreateRoutineRequest>,
+) -> impl IntoResponse {
+    match scheduler.create(req) {
+        Ok(r) => (StatusCode::CREATED, Json(r)).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct UpdateRoutineBody {
+    enabled: bool,
+}
+
+async fn update_routine_handler(
+    State(scheduler): State<RoutineScheduler>,
+    Path(id): Path<String>,
+    Json(body): Json<UpdateRoutineBody>,
+) -> impl IntoResponse {
+    match scheduler.set_enabled(&id, body.enabled) {
+        Ok(r) => (StatusCode::OK, Json(r)).into_response(),
+        Err(err) => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn delete_routine_handler(
+    State(scheduler): State<RoutineScheduler>,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    match scheduler.delete(&id) {
+        Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn run_routine_handler(
+    State(scheduler): State<RoutineScheduler>,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    match scheduler.run_now(&id).await {
+        Ok(bot_id) => (
+            StatusCode::OK,
+            Json(serde_json::json!({ "ok": true, "bot_id": bot_id })),
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "error": err })),
         )
             .into_response(),

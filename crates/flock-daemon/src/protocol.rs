@@ -241,6 +241,42 @@ pub struct CreateBotRequest {
     pub enable_cdp: Option<bool>,
 }
 
+/// Scheduled recurring automation rule that dispatches a Bot automatically on an interval.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Routine {
+    pub id: String,
+    pub name: String,
+    pub goal: String,
+    pub runtime: AgentRuntime,
+    pub sandbox_mode: SandboxMode,
+    pub repo_path: String,
+    pub preview_url: Option<String>,
+    pub interval_minutes: u64,
+    pub enabled: bool,
+    pub last_run_at: Option<DateTime<Utc>>,
+    pub next_run_at: DateTime<Utc>,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct CreateRoutineRequest {
+    pub name: Option<String>,
+    pub goal: String,
+    pub runtime: Option<AgentRuntime>,
+    pub sandbox_mode: Option<SandboxMode>,
+    pub repo_path: Option<String>,
+    pub preview_url: Option<String>,
+    pub interval_minutes: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct DiffCommentRequest {
+    pub file_path: String,
+    pub line_number: usize,
+    pub line_content: String,
+    pub comment: String,
+}
+
 /// Browser remote interaction actions sent from UI Interact mode or Bot MCP/HTTP tools.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]

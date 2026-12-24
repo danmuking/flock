@@ -15,8 +15,8 @@ use crate::cli_parser::parse_cli_output;
 use crate::guard::{evaluate_command, GuardDecision};
 use crate::protocol::{
     AgentRuntime, BotDiffSummary, BotOverlayHighlight, BotState, BotStatus, BotTimelineStep,
-    BrowserAction, CreateBotRequest, MergeResult, NormalizedRect, SandboxMode, ServerEvent,
-    VisualAnnotation, VisualTraceFrame,
+    BrowserAction, CreateBotRequest, DiffCommentRequest, MergeResult, NormalizedRect, SandboxMode,
+    ServerEvent, VisualAnnotation, VisualTraceFrame,
 };
 use crate::sandbox::build_sandboxed_command;
 use crate::storage::Storage;
@@ -866,6 +866,65 @@ impl BotManager {
             &workdir,
             branch.as_deref(),
         ))
+    }
+
+    /// Formats an inline code review comment on a specific diff line and dispatches it to the Bot.
+    pub async fn send_diff_comment(
+        &self,
+        bot_id: &str,
+        req: DiffCommentRequest,
+    ) -> Result<(), String> {
+        if let GuardDecision::Block { reason } = evaluate_command(&req.comment) {
+            return Err(reason);
+        }
+
+        let writer = self.ensure_pty_writer(bot_id).await?;
+        let prompt = format!(
+            "[CODE REVIEW COMMENT ON DIFF]\n\
+             - File: `{}` (line {})\n\
+             - Target Line: `{}`\n\
+             - Reviewer Instruction: {}\n\
+             Please apply this exact code review change and verify.",
+            req.file_path.trim(),
+            req.line_number,
+            req.line_content.trim(),
+            req.comment.trim()
+        );
+
+        let step_text = format!(
+            "Diff comment on `{}:{}`: {}",
+            req.file_path.trim(),
+            req.line_number,
+            req.comment.trim()
+        );
+
+        self.push_step(
+            bot_id,
+            "annotation",
+            step_text,
+            Some(BotStatus::Coding),
+            Some(format!(
+                "Applying diff review on `{}`: {}",
+                req.file_path.trim(),
+                truncate(&req.comment, 44)
+            )),
+        )
+        .await;
+
+        if let Some(writer) = writer {
+            if let Ok(mut guard) = writer.lock() {
+                let _ = writeln!(guard, "{prompt}");
+                let _ = guard.flush();
+            }
+        } else {
+            self.spawn_simulated_visual_fix(
+                bot_id.to_string(),
+                req.comment,
+                Some(format!("{}:{}", req.file_path, req.line_number)),
+            );
+        }
+
+        Ok(())
     }
 
     pub async fn merge_bot(&self, bot_id: &str) -> Result<MergeResult, String> {

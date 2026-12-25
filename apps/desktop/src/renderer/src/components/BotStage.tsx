@@ -875,14 +875,14 @@ export const BotStage: React.FC<BotStageProps> = ({
                     onRespondApproval={onRespondBotApproval}
                   />
 
-                  {/* Folder & Git Branch Bar above chat dialog */}
-                  <div className="mb-1.5 flex items-center justify-between gap-2 px-1 text-[11px] text-neutral-500 dark:text-neutral-400">
-                    <div className="flex min-w-0 items-center gap-2">
+                  {/* Subtle Folder & Git Branch Strip */}
+                  <div className="mb-1 flex items-center justify-between gap-2 px-1 text-[11px] text-neutral-400 dark:text-neutral-500">
+                    <div className="flex min-w-0 items-center gap-1.5 font-mono">
                       <span
-                        className="inline-flex min-w-0 items-center gap-1.5 font-mono font-medium text-neutral-700 dark:text-neutral-300"
-                        title={bot.workdir}
+                        className="inline-flex min-w-0 items-center gap-1 text-neutral-500 dark:text-neutral-400"
+                        title={`${bot.workdir}${bot.is_worktree ? ' (worktree)' : ''}`}
                       >
-                        <FolderGit2 className="h-3.5 w-3.5 shrink-0 opacity-75" />
+                        <FolderGit2 className="h-3 w-3 shrink-0 opacity-70" />
                         <span className="truncate">
                           {bot.workdir.split(/[/\\]/).filter(Boolean).pop() ??
                             bot.workdir}
@@ -891,65 +891,28 @@ export const BotStage: React.FC<BotStageProps> = ({
 
                       {bot.branch && (
                         <>
-                          <span className="text-neutral-300 dark:text-neutral-700">
-                            /
-                          </span>
+                          <span className="opacity-40">/</span>
                           <span
-                            className="inline-flex shrink-0 items-center gap-1 rounded-md bg-black/[0.045] px-1.5 py-0.5 font-mono text-[10px] font-medium text-neutral-700 dark:bg-white/[0.07] dark:text-neutral-300"
+                            className="inline-flex shrink-0 items-center gap-1 text-[10px] text-neutral-500 dark:text-neutral-400"
                             title={`Git branch: ${bot.branch}`}
                           >
-                            <GitBranch className="h-3 w-3 opacity-75" />
+                            <GitBranch className="h-2.5 w-2.5 opacity-70" />
                             {bot.branch}
                           </span>
                         </>
                       )}
-
-                      {bot.is_worktree && (
-                        <span className="hidden rounded bg-black/[0.035] px-1.5 py-0.5 text-[10px] text-neutral-400 sm:inline dark:bg-white/[0.05] dark:text-neutral-500">
-                          worktree
-                        </span>
-                      )}
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-2">
-                      {bot.runtime !== 'shell' &&
-                        bot.runtime !== 'simulated' && (
-                          <select
-                            value={bot.model ?? ''}
-                            onChange={(e) =>
-                              void onUpdateModel(e.target.value || null)
-                            }
-                            title="Select AI model for this Bot"
-                            className="max-w-[175px] truncate rounded-md border border-black/[0.07] bg-white px-1.5 py-0.5 font-mono text-[10px] font-medium text-neutral-600 transition-colors hover:border-black/[0.18] hover:text-neutral-950 focus:outline-none dark:border-white/[0.08] dark:bg-[#141417] dark:text-neutral-300 dark:hover:border-white/[0.2] dark:hover:text-neutral-50"
-                          >
-                            <option value="">Model: Default</option>
-                            {bot.model &&
-                              !getModelsForRuntime(bot.runtime, runtimes).includes(
-                                bot.model
-                              ) && (
-                                <option value={bot.model}>{bot.model}</option>
-                              )}
-                            {getModelsForRuntime(bot.runtime, runtimes).map(
-                              (m) => (
-                                <option key={m} value={m}>
-                                  {m}
-                                </option>
-                              )
-                            )}
-                          </select>
-                        )}
-
-                      {(bot.diff_files ?? 0) > 0 && (
-                        <span className="shrink-0 font-mono text-[10px]">
-                          <span className="text-emerald-600 dark:text-emerald-400">
-                            +{bot.diff_additions ?? 0}
-                          </span>{' '}
-                          <span className="text-rose-600 dark:text-rose-400">
-                            -{bot.diff_deletions ?? 0}
-                          </span>
+                    {(bot.diff_files ?? 0) > 0 && (
+                      <span className="shrink-0 font-mono text-[10px]">
+                        <span className="text-emerald-600 dark:text-emerald-400">
+                          +{bot.diff_additions ?? 0}
+                        </span>{' '}
+                        <span className="text-rose-600 dark:text-rose-400">
+                          -{bot.diff_deletions ?? 0}
                         </span>
-                      )}
-                    </div>
+                      </span>
+                    )}
                   </div>
 
                   <form
@@ -978,7 +941,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                     className={`relative flex flex-col rounded-2xl border transition-colors ${
                       dragOverComposer
                         ? 'border-neutral-900 bg-neutral-50 ring-2 ring-neutral-900/10 dark:border-neutral-100 dark:bg-[#18181B] dark:ring-white/10'
-                        : 'border-black/[0.09] bg-[#FAFAFA] focus-within:border-neutral-900/30 focus-within:bg-white dark:border-white/[0.09] dark:bg-[#121216] dark:focus-within:border-white/25'
+                        : 'border-black/[0.09] bg-[#FAFAFA] focus-within:border-neutral-900/25 focus-within:bg-white dark:border-white/[0.09] dark:bg-[#121216] dark:focus-within:border-white/25'
                     }`}
                   >
                     <MentionPopover
@@ -1010,7 +973,7 @@ export const BotStage: React.FC<BotStageProps> = ({
 
                     {/* Pending attached image thumbnails */}
                     {pendingAttachments.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-2 px-3.5 pt-3">
+                      <div className="flex flex-wrap items-center gap-2 px-3.5 pt-2.5">
                         {pendingAttachments.map((att) => (
                           <div
                             key={att.id}
@@ -1020,10 +983,10 @@ export const BotStage: React.FC<BotStageProps> = ({
                               <img
                                 src={att.data_url}
                                 alt={att.filename}
-                                className="h-14 w-16 object-cover"
+                                className="h-12 w-14 object-cover"
                               />
                             ) : (
-                              <div className="flex h-14 items-center px-2 font-mono text-[10px] text-neutral-500">
+                              <div className="flex h-12 items-center px-2 font-mono text-[10px] text-neutral-500">
                                 {att.filename}
                               </div>
                             )}
@@ -1089,30 +1052,28 @@ export const BotStage: React.FC<BotStageProps> = ({
                           submitChat()
                         }
                       }}
-                      placeholder={`Message ${bot.name}… Paste/drop images, or type @ for files, skills, @diff`}
-                      className="w-full resize-none bg-transparent px-4 pt-3 text-sm text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:text-neutral-100 dark:placeholder:text-neutral-500"
+                      placeholder={`Message ${bot.name}…`}
+                      className="w-full resize-none bg-transparent px-3.5 pt-2.5 text-sm text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:text-neutral-100 dark:placeholder:text-neutral-500"
                     />
 
-                    <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-1">
-                      <div className="flex items-center gap-1.5">
+                    <div className="flex items-center justify-between gap-2 px-2.5 pb-2 pt-0.5">
+                      <div className="flex items-center gap-0.5">
                         <button
                           type="button"
                           onClick={triggerAtSymbol}
-                          className="flex items-center gap-1 rounded-lg border border-black/[0.08] bg-white px-2 py-1 text-[11px] font-medium text-neutral-600 transition-colors hover:border-black/20 hover:text-neutral-950 dark:border-white/[0.1] dark:bg-white/[0.05] dark:text-neutral-300 dark:hover:border-white/20 dark:hover:text-neutral-100"
+                          className="flex h-7 w-7 items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.07] dark:hover:text-neutral-100"
                           title="Mention @file, @skill, @bot, @diff, or @errors"
                         >
-                          <AtSign className="h-3 w-3" />
-                          Context
+                          <AtSign className="h-3.5 w-3.5" />
                         </button>
                         <button
                           type="button"
                           disabled={uploadingImage}
                           onClick={() => imageInputRef.current?.click()}
-                          className="flex items-center gap-1 rounded-lg border border-black/[0.08] bg-white px-2 py-1 text-[11px] font-medium text-neutral-600 transition-colors hover:border-black/20 hover:text-neutral-950 disabled:opacity-50 dark:border-white/[0.1] dark:bg-white/[0.05] dark:text-neutral-300 dark:hover:border-white/20 dark:hover:text-neutral-100"
+                          className="flex h-7 w-7 items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 disabled:opacity-50 dark:text-neutral-400 dark:hover:bg-white/[0.07] dark:hover:text-neutral-100"
                           title="Attach image (or Cmd+V paste / drag & drop)"
                         >
-                          <ImagePlus className="h-3 w-3" />
-                          {uploadingImage ? 'Uploading…' : 'Image'}
+                          <ImagePlus className="h-3.5 w-3.5" />
                         </button>
                         <button
                           type="button"
@@ -1120,30 +1081,58 @@ export const BotStage: React.FC<BotStageProps> = ({
                             setRightPane('preview')
                             setInteractMode('annotate')
                           }}
-                          className="flex items-center gap-1 rounded-lg border border-black/[0.08] bg-white px-2 py-1 text-[11px] font-medium text-neutral-600 transition-colors hover:border-black/20 hover:text-neutral-950 dark:border-white/[0.1] dark:bg-white/[0.05] dark:text-neutral-300 dark:hover:border-white/20 dark:hover:text-neutral-100"
+                          className="flex h-7 w-7 items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.07] dark:hover:text-neutral-100"
+                          title="Annotate UI in live preview"
                         >
-                          <Crosshair className="h-3 w-3" />
-                          Annotate UI
+                          <Crosshair className="h-3.5 w-3.5" />
                         </button>
                         <button
                           type="button"
                           onClick={() => setRightPane('code')}
-                          className="flex items-center gap-1 rounded-lg border border-black/[0.08] bg-white px-2 py-1 text-[11px] font-medium text-neutral-600 transition-colors hover:border-black/20 hover:text-neutral-950 dark:border-white/[0.1] dark:bg-white/[0.05] dark:text-neutral-300 dark:hover:border-white/20 dark:hover:text-neutral-100"
+                          className="flex h-7 w-7 items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.07] dark:hover:text-neutral-100"
+                          title="Inspect workspace code"
                         >
-                          <Code2 className="h-3 w-3" />
-                          Inspect Code
+                          <Code2 className="h-3.5 w-3.5" />
                         </button>
                       </div>
 
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1">
+                        {bot.runtime !== 'shell' &&
+                          bot.runtime !== 'simulated' && (
+                            <select
+                              value={bot.model ?? ''}
+                              onChange={(e) =>
+                                void onUpdateModel(e.target.value || null)
+                              }
+                              title="Select AI model for this Bot"
+                              className="max-w-[150px] cursor-pointer truncate rounded-lg border-0 bg-transparent px-2 py-1 text-[11px] font-medium text-neutral-500 transition-colors hover:bg-black/[0.04] hover:text-neutral-900 focus:outline-none dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+                            >
+                              <option value="">Default</option>
+                              {bot.model &&
+                                !getModelsForRuntime(
+                                  bot.runtime,
+                                  runtimes
+                                ).includes(bot.model) && (
+                                  <option value={bot.model}>{bot.model}</option>
+                                )}
+                              {getModelsForRuntime(bot.runtime, runtimes).map(
+                                (m) => (
+                                  <option key={m} value={m}>
+                                    {m}
+                                  </option>
+                                )
+                              )}
+                            </select>
+                          )}
+
                         {voice.supported && (
                           <button
                             type="button"
                             onClick={voice.toggle}
-                            className={`flex h-8 w-8 items-center justify-center rounded-xl border transition-colors ${
+                            className={`flex h-7 w-7 items-center justify-center rounded-full transition-colors ${
                               voice.listening
-                                ? 'border-rose-300 bg-rose-50 text-rose-600 animate-pulse dark:border-rose-500/60 dark:bg-rose-500/20 dark:text-rose-300'
-                                : 'border-black/[0.08] bg-white text-neutral-500 hover:border-black/20 hover:text-neutral-950 dark:border-white/[0.1] dark:bg-[#141417] dark:text-neutral-400 dark:hover:text-neutral-100'
+                                ? 'bg-rose-50 text-rose-600 animate-pulse dark:bg-rose-500/20 dark:text-rose-300'
+                                : 'text-neutral-500 hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.07] dark:hover:text-neutral-100'
                             }`}
                             title={
                               voice.listening ? 'Stop voice input' : 'Talk to Bot'
@@ -1161,10 +1150,10 @@ export const BotStage: React.FC<BotStageProps> = ({
                           disabled={
                             !chatInput.trim() && pendingAttachments.length === 0
                           }
-                          className="flex h-8 w-8 items-center justify-center rounded-xl bg-neutral-950 text-white shadow-xs transition-colors hover:bg-neutral-800 disabled:opacity-40 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white"
+                          className="flex h-7 w-7 items-center justify-center rounded-full bg-neutral-950 text-white transition-colors hover:bg-neutral-800 disabled:opacity-35 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white"
                           title="Send"
                         >
-                          <ArrowUp className="h-4 w-4" />
+                          <ArrowUp className="h-3.5 w-3.5" />
                         </button>
                       </div>
                     </div>

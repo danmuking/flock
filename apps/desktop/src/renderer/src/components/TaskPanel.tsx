@@ -98,7 +98,7 @@ export const PinnedTasksBar: React.FC<PinnedTasksBarProps> = ({
   onStopTask,
   onRespondApproval
 }) => {
-  const [expanded, setExpanded] = useState(true)
+  const [expanded, setExpanded] = useState(false)
 
   const doneCount = tasks.filter((t) => t.status === 'done').length
   const activeCount = tasks.filter((t) => isTaskActive(t.status)).length
@@ -107,11 +107,11 @@ export const PinnedTasksBar: React.FC<PinnedTasksBarProps> = ({
   if (tasks.length === 0) return null
 
   return (
-    <div className="mb-2 overflow-hidden rounded-xl border border-black/[0.08] bg-[#FAFAFA] dark:border-white/[0.08] dark:bg-[#0F0F12]">
-      {/* Header strip */}
+    <div className="mb-1.5 overflow-hidden rounded-lg border border-black/[0.06] bg-[#FAFAFA]/80 dark:border-white/[0.07] dark:bg-[#0F0F12]/80">
+      {/* Compact single-line header strip */}
       <div
         onClick={() => setExpanded((v) => !v)}
-        className="flex cursor-pointer items-center justify-between gap-2 px-3 py-1.5 text-[11px] transition-colors hover:bg-black/[0.025] dark:hover:bg-white/[0.03]"
+        className="flex h-7 cursor-pointer items-center justify-between gap-2 px-2.5 text-[11px] transition-colors hover:bg-black/[0.025] dark:hover:bg-white/[0.03]"
       >
         <div className="flex min-w-0 items-center gap-2">
           {expanded ? (
@@ -165,40 +165,23 @@ export const PinnedTasksBar: React.FC<PinnedTasksBarProps> = ({
               onClick={() => onInspectTask(task.id)}
               className="group flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1 text-[11px] transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.05]"
             >
-              <div className="flex min-w-0 items-center gap-2">
+              <div className="flex min-w-0 items-center gap-1.5">
                 <TaskStatusIcon status={task.status} className="h-3 w-3" />
                 <span
-                  className={`truncate font-medium ${
+                  className={`truncate ${
                     task.status === 'done'
                       ? 'text-neutral-500 dark:text-neutral-400'
-                      : 'text-neutral-900 dark:text-neutral-100'
+                      : 'font-medium text-neutral-900 dark:text-neutral-100'
                   }`}
                 >
                   {task.name}
-                </span>
-                <span className="hidden truncate text-[10px] text-neutral-400 sm:inline dark:text-neutral-500">
-                  {task.summary || task.goal}
                 </span>
               </div>
 
               <div
                 onClick={(e) => e.stopPropagation()}
-                className="flex shrink-0 items-center gap-1.5 font-mono text-[10px] text-neutral-400 dark:text-neutral-500"
+                className="flex shrink-0 items-center gap-1 text-[10px] text-neutral-400 dark:text-neutral-500"
               >
-                <span className="hidden uppercase md:inline">
-                  {task.runtime.replace('_', ' ')}
-                  {task.model ? ` · ${task.model}` : ''}
-                </span>
-                {(task.diff_files ?? 0) > 0 && (
-                  <span>
-                    <span className="text-emerald-600 dark:text-emerald-400">
-                      +{task.diff_additions ?? 0}
-                    </span>
-                    <span className="text-rose-600 dark:text-rose-400">
-                      /{-(task.diff_deletions ?? 0)}
-                    </span>
-                  </span>
-                )}
                 {task.pending_approval && (
                   <>
                     <button

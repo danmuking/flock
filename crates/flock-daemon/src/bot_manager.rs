@@ -2032,6 +2032,7 @@ impl BotManager {
                 &runtime,
                 model.as_deref(),
                 existing_session_id.as_deref(),
+                sandbox_mode,
                 &prompt,
             );
 
@@ -2530,11 +2531,13 @@ fn build_structured_cli_invocation(
     runtime: &AgentRuntime,
     model: Option<&str>,
     session_id: Option<&str>,
+    sandbox_mode: SandboxMode,
     prompt: &str,
 ) -> (String, Vec<String>) {
     let clean_model = model
         .map(str::trim)
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
+    let auto_approve = sandbox_mode == SandboxMode::AutoApprove;
 
     let candidates: &[&str] = match runtime {
         AgentRuntime::CursorCli => &["cursor-agent", "agent"],
@@ -2556,6 +2559,9 @@ fn build_structured_cli_invocation(
             args.push("--output-format".into());
             args.push("stream-json".into());
             args.push("--trust".into());
+            if auto_approve {
+                args.push("--force".into());
+            }
             if let Some(m) = clean_model {
                 args.push("--model".into());
                 args.push(m.into());
@@ -2571,6 +2577,9 @@ fn build_structured_cli_invocation(
             args.push("--output-format".into());
             args.push("stream-json".into());
             args.push("--verbose".into());
+            if auto_approve {
+                args.push("--dangerously-skip-permissions".into());
+            }
             if let Some(m) = clean_model {
                 args.push("--model".into());
                 args.push(m.into());
@@ -2588,6 +2597,9 @@ fn build_structured_cli_invocation(
                 args.push(sid.into());
             }
             args.push("--json".into());
+            if auto_approve {
+                args.push("--full-auto".into());
+            }
             if let Some(m) = clean_model {
                 args.push("--model".into());
                 args.push(m.into());
@@ -3186,6 +3198,7 @@ mod tests {
             &AgentRuntime::CursorCli,
             Some("claude-4.6-sonnet"),
             None,
+            SandboxMode::Standard,
             "Explain main.rs",
         );
         assert!(args_t1.contains(&"-p".to_string()));
@@ -3193,15 +3206,18 @@ mod tests {
         assert!(args_t1.contains(&"--model".to_string()));
         assert!(args_t1.contains(&"claude-4.6-sonnet".to_string()));
         assert!(!args_t1.contains(&"--resume".to_string()));
+        assert!(!args_t1.contains(&"--force".to_string()));
 
         let (_, args_t2) = build_structured_cli_invocation(
             &AgentRuntime::CursorCli,
             None,
             Some("sess-abc-123"),
+            SandboxMode::AutoApprove,
             "Now add unit tests",
         );
         assert!(args_t2.contains(&"--resume".to_string()));
         assert!(args_t2.contains(&"sess-abc-123".to_string()));
+        assert!(args_t2.contains(&"--force".to_string()));
 
         let parsed = parse_structured_cli_line(
             r#"{"type":"assistant","session_id":"sess-abc-123","message":{"content":[{"type":"text","text":"Hello from Cursor CLI"}]}}"#,

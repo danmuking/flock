@@ -246,7 +246,7 @@ impl Storage {
     pub fn upsert_bot(&self, bot: &BotState) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let sandbox_str = match bot.sandbox_mode {
-            SandboxMode::Strict => "strict",
+            SandboxMode::AutoApprove => "auto_approve",
             SandboxMode::Standard => "standard",
         };
         let deps_json = serde_json::to_string(&bot.depends_on).unwrap_or_else(|_| "[]".into());
@@ -447,8 +447,8 @@ impl Storage {
                     goal: row.get(2)?,
                     runtime: AgentRuntime::from_str(&runtime_str),
                     model,
-                    sandbox_mode: if sandbox_str == "strict" {
-                        SandboxMode::Strict
+                    sandbox_mode: if sandbox_str == "auto_approve" {
+                        SandboxMode::AutoApprove
                     } else {
                         SandboxMode::Standard
                     },
@@ -495,7 +495,7 @@ impl Storage {
     pub fn upsert_routine(&self, r: &Routine) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let sandbox_str = match r.sandbox_mode {
-            SandboxMode::Strict => "strict",
+            SandboxMode::AutoApprove => "auto_approve",
             SandboxMode::Standard => "standard",
         };
         conn.execute(
@@ -597,8 +597,8 @@ impl Storage {
                     goal: row.get(2)?,
                     runtime: AgentRuntime::from_str(&runtime_str),
                     model,
-                    sandbox_mode: if sandbox_str == "strict" {
-                        SandboxMode::Strict
+                    sandbox_mode: if sandbox_str == "auto_approve" {
+                        SandboxMode::AutoApprove
                     } else {
                         SandboxMode::Standard
                     },
@@ -960,7 +960,7 @@ mod tests {
             goal: "Fix header alignment".into(),
             runtime: AgentRuntime::ClaudeCode,
             model: Some("claude-sonnet-4-6".into()),
-            sandbox_mode: SandboxMode::Strict,
+            sandbox_mode: SandboxMode::AutoApprove,
             status: BotStatus::Coding,
             summary: "Editing header.tsx".into(),
             parent_bot_id: Some("lead-0".into()),

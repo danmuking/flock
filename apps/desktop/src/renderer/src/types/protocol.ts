@@ -39,7 +39,7 @@ export interface WorkspaceGitInfo {
   is_git_repo: boolean
   branch?: string | null
 }
-export type SandboxMode = 'standard' | 'strict'
+export type SandboxMode = 'standard' | 'auto_approve'
 
 export interface NormalizedRect {
   x: number

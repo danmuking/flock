@@ -313,7 +313,7 @@ export function useDaemon() {
   )
 
   const updateBotSandbox = useCallback(
-    async (botId: string, sandboxMode: 'standard' | 'strict') => {
+    async (botId: string, sandboxMode: 'standard' | 'auto_approve') => {
       const res = await apiFetch(`/api/bots/${botId}/sandbox`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },

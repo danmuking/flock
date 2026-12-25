@@ -887,14 +887,16 @@ export const RoutinesDrawer: React.FC<RoutinesDrawerProps> = ({
                 <label className="flex cursor-pointer items-center gap-2 text-xs text-neutral-700 dark:text-neutral-300">
                   <input
                     type="checkbox"
-                    checked={sandboxMode === 'strict'}
+                    checked={sandboxMode === 'auto_approve'}
                     onChange={(e) =>
-                      setSandboxMode(e.target.checked ? 'strict' : 'standard')
+                      setSandboxMode(
+                        e.target.checked ? 'auto_approve' : 'standard'
+                      )
                     }
                     className="h-3.5 w-3.5 rounded accent-neutral-950 dark:accent-neutral-100"
                   />
                   <Shield className="h-3.5 w-3.5 text-neutral-400" />
-                  Strict OS Sandbox
+                  Auto-Approve (Full Auto)
                 </label>
 
                 <label className="flex cursor-pointer items-center gap-2 text-xs text-neutral-700 dark:text-neutral-300">

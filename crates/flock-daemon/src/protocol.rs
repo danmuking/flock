@@ -98,15 +98,16 @@ impl AgentRuntime {
     }
 }
 
-/// OS-level sandbox policy applied to a Bot's child processes.
+/// Execution permission policy applied to a Bot's Agent CLI inside its isolated Git worktree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SandboxMode {
-    /// CommandGuard + scoped environment variables.
+    /// CLI native permission/approval behavior (Ask-before-act) + isolated Git worktree + Checkpoints.
     #[default]
+    #[serde(alias = "strict")]
     Standard,
-    /// OS-level write confinement (macOS Seatbelt sandbox-exec / Linux bubblewrap when available).
-    Strict,
+    /// Native CLI auto-approve flags (`--force`, `--dangerously-skip-permissions`, `--full-auto`) inside isolated Git worktree.
+    AutoApprove,
 }
 
 /// Normalized bounding box (0.0..=1.0) drawn on top of a Bot's live browser viewport.

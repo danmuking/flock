@@ -432,8 +432,8 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
                   {subtree.done}/{subtree.total}
                 </span>
               )}
-              {bot.sandbox_mode === 'strict' && (
-                <span title="Strict OS sandbox">
+              {bot.sandbox_mode === 'auto_approve' && (
+                <span title="Auto-Approve enabled">
                   <Shield className="h-3 w-3 shrink-0 text-neutral-400 dark:text-neutral-500" />
                 </span>
               )}

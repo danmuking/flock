@@ -118,7 +118,7 @@ interface BotStageProps {
   ) => Promise<UploadAttachmentResponse>
   onRewindCheckpoint: (checkpointId: string) => Promise<void>
   onUpdateModel: (model: string | null) => Promise<void>
-  onUpdateSandbox: (mode: 'standard' | 'strict') => Promise<void>
+  onUpdateSandbox: (mode: 'standard' | 'auto_approve') => Promise<void>
   onSendTerminalInput: (data: string) => void
   onResizeTerminal: (cols: number, rows: number) => void
   onRespondApproval: (approve: boolean) => void
@@ -906,55 +906,6 @@ export const BotStage: React.FC<BotStageProps> = ({
               {/* Anchored Center AI Composer */}
               <div className="shrink-0 border-t border-black/[0.06] bg-white px-6 pb-5 pt-3 dark:border-white/[0.06] dark:bg-[#09090B]">
                 <div className="mx-auto w-full max-w-3xl">
-                  {/* Graceful EPERM recovery when Strict OS Sandbox blocks a CLI operation */}
-                  {bot.sandbox_mode === 'strict' &&
-                    (bot.steps.some((s) =>
-                      /EPERM|operation not permitted/i.test(s.text)
-                    ) ||
-                      /EPERM|operation not permitted/i.test(
-                        terminalLog.slice(-4000)
-                      )) && (
-                      <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-amber-300/70 bg-amber-50/90 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-200">
-                        <div className="flex min-w-0 items-center gap-2">
-                          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-                          <span className="truncate">
-                            Strict OS Sandbox blocked a file operation (EPERM).
-                            Switch to Standard (Approval-First) mode?
-                          </span>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={async () => {
-                            try {
-                              await onUpdateSandbox('standard')
-                              const lastUserStep = [...bot.steps]
-                                .reverse()
-                                .find((s) => s.kind === 'user')
-                              if (lastUserStep?.text.trim()) {
-                                onSendMessage(lastUserStep.text)
-                                flashToast(
-                                  'Switched to Standard mode & retried last prompt'
-                                )
-                              } else {
-                                flashToast(
-                                  'Switched to Standard (Approval-First) mode'
-                                )
-                              }
-                            } catch (err) {
-                              flashToast(
-                                err instanceof Error
-                                  ? err.message
-                                  : 'Failed to update sandbox mode'
-                              )
-                            }
-                          }}
-                          className="shrink-0 rounded-lg bg-amber-900 px-2.5 py-1 text-[11px] font-medium text-white transition-colors hover:bg-amber-800 dark:bg-amber-400 dark:text-neutral-950 dark:hover:bg-amber-300"
-                        >
-                          Disable Sandbox &amp; Retry
-                        </button>
-                      </div>
-                    )}
-
                   {/* Cursor-style Pinned Delegated Tasks Bar */}
                   <PinnedTasksBar
                     tasks={childTasks}
@@ -1168,6 +1119,48 @@ export const BotStage: React.FC<BotStageProps> = ({
                             >
                               <Code2 className="h-3.5 w-3.5 text-neutral-400" />
                               Inspect Code
+                            </button>
+                            <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.08]" />
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                setComposerMenuOpen(false)
+                                const next =
+                                  bot.sandbox_mode === 'auto_approve'
+                                    ? 'standard'
+                                    : 'auto_approve'
+                                try {
+                                  await onUpdateSandbox(next)
+                                  flashToast(
+                                    next === 'auto_approve'
+                                      ? 'Auto-Approve enabled (native CLI --force / --full-auto)'
+                                      : 'Switched to Ask (CLI Default) mode'
+                                  )
+                                } catch (err) {
+                                  flashToast(
+                                    err instanceof Error
+                                      ? err.message
+                                      : 'Failed to update permission mode'
+                                  )
+                                }
+                              }}
+                              className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-neutral-700 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-200 dark:hover:bg-white/[0.07]"
+                            >
+                              <span className="flex items-center gap-2">
+                                <ShieldCheck className="h-3.5 w-3.5 text-neutral-400" />
+                                Auto-Approve
+                              </span>
+                              <span
+                                className={`text-[10px] font-medium ${
+                                  bot.sandbox_mode === 'auto_approve'
+                                    ? 'text-emerald-600 dark:text-emerald-400'
+                                    : 'text-neutral-400'
+                                }`}
+                              >
+                                {bot.sandbox_mode === 'auto_approve'
+                                  ? 'ON'
+                                  : 'OFF'}
+                              </span>
                             </button>
                           </div>
                         )}

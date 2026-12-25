@@ -707,11 +707,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                         <Shield className="mt-0.5 h-4 w-4 text-neutral-800 dark:text-neutral-200 dark:text-neutral-300" />
                         <div>
                           <div className="text-xs font-medium text-slate-900 dark:text-slate-100">
-                            Strict OS Sandbox by Default
+                            Auto-Approve by Default
                           </div>
                           <div className="text-[11px] text-slate-500 dark:text-slate-400">
-                            Confine Bot file writes to its isolated Git worktree
-                            using Seatbelt / Bubblewrap.
+                            Pass native CLI auto-approve flags (--force / --full-auto)
+                            inside each Bot&apos;s isolated Git worktree.
                           </div>
                         </div>
                       </div>
@@ -720,20 +720,20 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                         onClick={() =>
                           onUpdateSettings({
                             defaultSandboxMode:
-                              settings.defaultSandboxMode === 'strict'
+                              settings.defaultSandboxMode === 'auto_approve'
                                 ? 'standard'
-                                : 'strict'
+                                : 'auto_approve'
                           })
                         }
                         className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
-                          settings.defaultSandboxMode === 'strict'
+                          settings.defaultSandboxMode === 'auto_approve'
                             ? 'bg-neutral-950 dark:bg-neutral-100'
                             : 'bg-slate-300 dark:bg-slate-700'
                         }`}
                       >
                         <span
                           className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white shadow-xs transition-transform dark:bg-neutral-950 ${
-                            settings.defaultSandboxMode === 'strict'
+                            settings.defaultSandboxMode === 'auto_approve'
                               ? 'translate-x-4'
                               : 'translate-x-0'
                           }`}

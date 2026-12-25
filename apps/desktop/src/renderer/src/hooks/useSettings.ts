@@ -60,7 +60,9 @@ function loadSettings(): FlockSettings {
       defaultModel:
         typeof parsed.defaultModel === 'string' ? parsed.defaultModel : '',
       defaultSandboxMode:
-        parsed.defaultSandboxMode === 'strict' ? 'strict' : 'standard',
+        parsed.defaultSandboxMode === 'auto_approve'
+          ? 'auto_approve'
+          : 'standard',
       defaultRepoPath: parsed.defaultRepoPath ?? fallbackRepo,
       enableCdpByDefault:
         typeof parsed.enableCdpByDefault === 'boolean'

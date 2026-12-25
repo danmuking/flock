@@ -20,6 +20,7 @@ import type {
   McpServerConfig,
   UpdateMcpServerRequest
 } from '../types/protocol'
+import { UiSelect } from './UiSelect'
 
 interface McpSettingsPanelProps {
   servers: McpServerConfig[]
@@ -461,16 +462,18 @@ export const McpSettingsPanel: React.FC<McpSettingsPanelProps> = ({
                   placeholder="Server name (e.g. github)"
                   className="sm:col-span-2 rounded-lg border border-black/[0.09] bg-white px-3 py-1.5 text-xs text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-900/35 focus:outline-none dark:border-white/[0.09] dark:bg-[#0B0B0E] dark:text-neutral-100"
                 />
-                <select
+                <UiSelect
                   value={transport}
-                  onChange={(e) =>
-                    setTransport(e.target.value as 'stdio' | 'http')
-                  }
-                  className="rounded-lg border border-black/[0.09] bg-white px-3 py-1.5 text-xs text-neutral-800 focus:outline-none dark:border-white/[0.09] dark:bg-[#0B0B0E] dark:text-neutral-200"
-                >
-                  <option value="stdio">stdio (local CLI)</option>
-                  <option value="http">HTTP / Streamable</option>
-                </select>
+                  options={[
+                    { value: 'stdio', label: 'stdio (local CLI)' },
+                    { value: 'http', label: 'HTTP / Streamable' }
+                  ]}
+                  onChange={(val) => setTransport(val as 'stdio' | 'http')}
+                  variant="compact"
+                  align="right"
+                  ariaLabel="MCP Transport"
+                  className="h-[30px]"
+                />
               </div>
 
               {transport === 'stdio' ? (

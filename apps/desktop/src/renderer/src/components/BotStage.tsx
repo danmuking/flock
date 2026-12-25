@@ -65,6 +65,7 @@ import { AnnotationCanvas } from './AnnotationCanvas'
 import { ChatMessageStream } from './ChatMessageStream'
 import { CodeWorkspace } from './CodeWorkspace'
 import { DiffViewer } from './DiffViewer'
+import { UiSelect, type UiSelectOption } from './UiSelect'
 import {
   buildMentionOptions,
   extractMentionTrigger,
@@ -1363,32 +1364,38 @@ export const BotStage: React.FC<BotStageProps> = ({
 
                       <div className="flex shrink-0 items-center gap-1.5">
                         {bot.runtime !== 'shell' &&
-                          bot.runtime !== 'simulated' && (
-                            <select
-                              value={bot.model ?? ''}
-                              onChange={(e) =>
-                                void onUpdateModel(e.target.value || null)
-                              }
-                              title="Select AI model for this Bot"
-                              className="max-w-[165px] cursor-pointer truncate rounded-lg border-0 bg-transparent px-1.5 py-1 text-xs font-medium text-neutral-500 transition-colors hover:bg-black/[0.04] hover:text-neutral-900 focus:outline-none dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
-                            >
-                              <option value="">Default</option>
-                              {bot.model &&
-                                !getModelsForRuntime(
-                                  bot.runtime,
-                                  runtimes
-                                ).includes(bot.model) && (
-                                  <option value={bot.model}>{bot.model}</option>
-                                )}
-                              {getModelsForRuntime(bot.runtime, runtimes).map(
-                                (m) => (
-                                  <option key={m} value={m}>
-                                    {m}
-                                  </option>
-                                )
-                              )}
-                            </select>
-                          )}
+                          bot.runtime !== 'simulated' && (() => {
+                            const runtimeModels = getModelsForRuntime(
+                              bot.runtime,
+                              runtimes
+                            )
+                            const modelOptions: UiSelectOption[] = [
+                              { value: '', label: 'Default' },
+                              ...(bot.model &&
+                              !runtimeModels.includes(bot.model)
+                                ? [{ value: bot.model, label: bot.model }]
+                                : []),
+                              ...runtimeModels.map((m) => ({
+                                value: m,
+                                label: m
+                              }))
+                            ]
+                            return (
+                              <UiSelect
+                                value={bot.model ?? ''}
+                                options={modelOptions}
+                                onChange={(val) =>
+                                  void onUpdateModel(val || null)
+                                }
+                                variant="ghost"
+                                side="top"
+                                align="right"
+                                title="Select AI model for this Bot"
+                                ariaLabel="Select AI model"
+                                className="max-w-[175px]"
+                              />
+                            )
+                          })()}
 
                         {voice.supported && (
                           <button

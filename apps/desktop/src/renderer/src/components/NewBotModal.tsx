@@ -23,6 +23,7 @@ import type {
 } from '../types/protocol'
 import type { FlockSettings } from '../hooks/useSettings'
 import { FALLBACK_RUNTIMES, getModelsForRuntime } from '../utils/models'
+import { UiSelect, type UiSelectOption } from './UiSelect'
 
 interface NewBotModalProps {
   open: boolean
@@ -243,47 +244,37 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
                   Refresh
                 </button>
               </div>
-              <select
+              <UiSelect
                 value={runtime}
-                onChange={(e) => {
-                  const nextRt = e.target.value as AgentRuntime
+                options={
+                  runtimes.length > 0
+                    ? ([
+                        ...installedRuntimes.map((r) => ({
+                          value: r.id,
+                          label: r.label,
+                          badge: r.binary
+                        })),
+                        ...uninstalledRuntimes.map((r) => ({
+                          value: r.id,
+                          label: r.label,
+                          badge: 'not installed'
+                        }))
+                      ] satisfies UiSelectOption[])
+                    : FALLBACK_RUNTIMES.map((r) => ({
+                        value: r.id,
+                        label: r.label
+                      }))
+                }
+                onChange={(val) => {
+                  const nextRt = val as AgentRuntime
                   setRuntime(nextRt)
                   const nextModels = getModelsForRuntime(nextRt, runtimes)
                   if (model && !nextModels.includes(model) && !customModelMode) {
                     setModel('')
                   }
                 }}
-                className="rounded-xl border border-black/[0.09] bg-[#FAFAFA] px-3 py-2 text-xs font-medium text-neutral-900 focus:border-neutral-900/35 focus:bg-white focus:outline-none dark:border-white/[0.09] dark:bg-[#121216] dark:text-neutral-100 dark:focus:border-white/30"
-              >
-                {runtimes.length > 0 ? (
-                  <>
-                    {installedRuntimes.length > 0 && (
-                      <optgroup label="Installed">
-                        {installedRuntimes.map((r) => (
-                          <option key={r.id} value={r.id}>
-                            {r.label} ({r.binary})
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                    {uninstalledRuntimes.length > 0 && (
-                      <optgroup label="Not Installed">
-                        {uninstalledRuntimes.map((r) => (
-                          <option key={r.id} value={r.id}>
-                            {r.label} — not installed
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                  </>
-                ) : (
-                  FALLBACK_RUNTIMES.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.label}
-                    </option>
-                  ))
-                )}
-              </select>
+                ariaLabel="Agent Runtime"
+              />
             </div>
 
             <div className="flex flex-col gap-1.5">
@@ -332,18 +323,17 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
                   className="rounded-xl border border-black/[0.09] bg-[#FAFAFA] px-3 py-2 font-mono text-xs text-neutral-950 placeholder:font-sans placeholder:text-neutral-400 focus:border-neutral-900/35 focus:bg-white focus:outline-none dark:border-white/[0.09] dark:bg-[#121216] dark:text-neutral-100 dark:focus:border-white/30"
                 />
               ) : (
-                <select
+                <UiSelect
                   value={model}
-                  onChange={(e) => setModel(e.target.value)}
-                  className="rounded-xl border border-black/[0.09] bg-[#FAFAFA] px-3 py-2 font-mono text-xs text-neutral-900 focus:border-neutral-900/35 focus:bg-white focus:outline-none dark:border-white/[0.09] dark:bg-[#121216] dark:text-neutral-100 dark:focus:border-white/30"
-                >
-                  <option value="">Default (CLI Auto)</option>
-                  {availableModels.map((m) => (
-                    <option key={m} value={m}>
-                      {m}
-                    </option>
-                  ))}
-                </select>
+                  options={[
+                    { value: '', label: 'Default (CLI Auto)' },
+                    ...availableModels.map((m) => ({ value: m, label: m }))
+                  ]}
+                  onChange={(val) => setModel(val)}
+                  align="right"
+                  ariaLabel="Model"
+                  className="font-mono"
+                />
               )}
             </div>
           </div>
@@ -497,24 +487,25 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
                 </label>
 
                 {bots.length > 0 && (
-                  <label className="flex flex-col gap-1">
+                  <div className="flex flex-col gap-1">
                     <span className="flex items-center gap-1.5 text-[11px] font-medium text-neutral-700 dark:text-neutral-300">
                       <Link2 className="h-3 w-3 opacity-70" />
                       Chain After Existing Bot
                     </span>
-                    <select
+                    <UiSelect
                       value={dependsOnId}
-                      onChange={(e) => setDependsOnId(e.target.value)}
-                      className="rounded-lg border border-black/[0.08] bg-white px-2.5 py-1.5 text-xs text-neutral-900 focus:outline-none dark:border-white/[0.08] dark:bg-[#0F0F12] dark:text-neutral-100"
-                    >
-                      <option value="">Start immediately</option>
-                      {bots.map((b) => (
-                        <option key={b.id} value={b.id}>
-                          After {b.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                      options={[
+                        { value: '', label: 'Start immediately' },
+                        ...bots.map((b) => ({
+                          value: b.id,
+                          label: `After ${b.name}`
+                        }))
+                      ]}
+                      onChange={(val) => setDependsOnId(val)}
+                      variant="compact"
+                      ariaLabel="Chain After Existing Bot"
+                    />
+                  </div>
                 )}
 
                 <label className="flex flex-col gap-1">

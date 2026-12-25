@@ -25,6 +25,7 @@ import type {
   RuntimeInfo
 } from '../types/protocol'
 import { FALLBACK_RUNTIMES, getModelsForRuntime } from '../utils/models'
+import { UiSelect } from './UiSelect'
 
 function isTaskActive(status: BotStatus): boolean {
   return (
@@ -572,33 +573,31 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
             required
           />
           <div className="grid grid-cols-2 gap-2">
-            <select
+            <UiSelect
               value={taskRuntime}
-              onChange={(e) => {
-                const next = e.target.value as AgentRuntime
+              options={availableRuntimes.map((rt) => ({
+                value: rt.id,
+                label: rt.label
+              }))}
+              onChange={(val) => {
+                const next = val as AgentRuntime
                 setTaskRuntime(next)
                 setTaskModel('')
               }}
-              className="rounded-lg border border-black/[0.1] bg-white px-2 py-1.5 text-[11px] text-neutral-800 dark:border-white/[0.1] dark:bg-[#09090B] dark:text-neutral-200"
-            >
-              {availableRuntimes.map((rt) => (
-                <option key={rt.id} value={rt.id}>
-                  {rt.label}
-                </option>
-              ))}
-            </select>
-            <select
+              variant="compact"
+              ariaLabel="Task Runtime"
+            />
+            <UiSelect
               value={taskModel}
-              onChange={(e) => setTaskModel(e.target.value)}
-              className="rounded-lg border border-black/[0.1] bg-white px-2 py-1.5 text-[11px] text-neutral-800 dark:border-white/[0.1] dark:bg-[#09090B] dark:text-neutral-200"
-            >
-              <option value="">Default model</option>
-              {modelOptions.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </select>
+              options={[
+                { value: '', label: 'Default model' },
+                ...modelOptions.map((m) => ({ value: m, label: m }))
+              ]}
+              onChange={(val) => setTaskModel(val)}
+              variant="compact"
+              align="right"
+              ariaLabel="Task Model"
+            />
           </div>
           <div className="flex justify-end">
             <button

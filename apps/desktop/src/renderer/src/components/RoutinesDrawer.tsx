@@ -33,6 +33,7 @@ import type {
 } from '../types/protocol'
 import type { FlockSettings } from '../hooks/useSettings'
 import { FALLBACK_RUNTIMES, getModelsForRuntime } from '../utils/models'
+import { UiSelect, type UiSelectOption } from './UiSelect'
 
 interface RoutinesDrawerProps {
   open: boolean
@@ -698,17 +699,17 @@ export const RoutinesDrawer: React.FC<RoutinesDrawerProps> = ({
                 {scheduleKind === 'hourly' && (
                   <div className="flex items-center gap-2 text-xs text-neutral-600 dark:text-neutral-300">
                     <span>Run every hour at minute</span>
-                    <select
-                      value={hourlyMinute}
-                      onChange={(e) => setHourlyMinute(Number(e.target.value))}
-                      className="rounded-md border border-black/[0.09] bg-white px-2.5 py-1 font-mono text-xs text-neutral-900 focus:outline-none dark:border-white/[0.09] dark:bg-[#141417] dark:text-neutral-100"
-                    >
-                      {[0, 5, 10, 15, 20, 30, 45].map((m) => (
-                        <option key={m} value={m}>
-                          :{pad2(m)}
-                        </option>
-                      ))}
-                    </select>
+                    <UiSelect
+                      value={String(hourlyMinute)}
+                      options={[0, 5, 10, 15, 20, 30, 45].map((m) => ({
+                        value: String(m),
+                        label: `:${pad2(m)}`
+                      }))}
+                      onChange={(val) => setHourlyMinute(Number(val))}
+                      variant="compact"
+                      className="w-20 font-mono"
+                      ariaLabel="Hourly Minute"
+                    />
                   </div>
                 )}
 
@@ -810,47 +811,38 @@ export const RoutinesDrawer: React.FC<RoutinesDrawerProps> = ({
                   <label className="mb-1.5 block text-[11px] font-medium text-neutral-600 dark:text-neutral-400">
                     Agent Runtime
                   </label>
-                  <select
+                  <UiSelect
                     value={runtime}
-                    onChange={(e) => {
-                      const nextRt = e.target.value as AgentRuntime
+                    options={
+                      runtimes.length > 0
+                        ? ([
+                            ...installedRuntimes.map((rt) => ({
+                              value: rt.id,
+                              label: rt.label,
+                              badge: rt.binary
+                            })),
+                            ...availableRuntimes.map((rt) => ({
+                              value: rt.id,
+                              label: rt.label,
+                              badge: 'not installed'
+                            }))
+                          ] satisfies UiSelectOption[])
+                        : FALLBACK_RUNTIMES.map((rt) => ({
+                            value: rt.id,
+                            label: rt.label
+                          }))
+                    }
+                    onChange={(val) => {
+                      const nextRt = val as AgentRuntime
                       setRuntime(nextRt)
                       const nextModels = getModelsForRuntime(nextRt, runtimes)
                       if (model && !nextModels.includes(model)) {
                         setModel('')
                       }
                     }}
-                    className="w-full rounded-lg border border-black/[0.09] bg-white px-3 py-2 text-xs text-neutral-950 focus:border-neutral-900/40 focus:outline-none dark:border-white/[0.09] dark:bg-[#141417] dark:text-neutral-100"
-                  >
-                    {runtimes.length > 0 ? (
-                      <>
-                        {installedRuntimes.length > 0 && (
-                          <optgroup label="Installed">
-                            {installedRuntimes.map((rt) => (
-                              <option key={rt.id} value={rt.id}>
-                                {rt.label}
-                              </option>
-                            ))}
-                          </optgroup>
-                        )}
-                        {availableRuntimes.length > 0 && (
-                          <optgroup label="Not Installed">
-                            {availableRuntimes.map((rt) => (
-                              <option key={rt.id} value={rt.id}>
-                                {rt.label} (not installed)
-                              </option>
-                            ))}
-                          </optgroup>
-                        )}
-                      </>
-                    ) : (
-                      FALLBACK_RUNTIMES.map((rt) => (
-                        <option key={rt.id} value={rt.id}>
-                          {rt.label}
-                        </option>
-                      ))
-                    )}
-                  </select>
+                    ariaLabel="Agent Runtime"
+                    className="w-full"
+                  />
                 </div>
 
                 <div>
@@ -861,24 +853,26 @@ export const RoutinesDrawer: React.FC<RoutinesDrawerProps> = ({
                     <div className="flex h-[34px] items-center rounded-lg border border-black/[0.06] bg-[#FAFAFA] px-3 text-xs text-neutral-400 dark:border-white/[0.06] dark:bg-[#141417] dark:text-neutral-500">
                       N/A
                     </div>
-                  ) : (
-                    <select
-                      value={model}
-                      onChange={(e) => setModel(e.target.value)}
-                      className="w-full rounded-lg border border-black/[0.09] bg-white px-3 py-2 font-mono text-xs text-neutral-950 focus:border-neutral-900/40 focus:outline-none dark:border-white/[0.09] dark:bg-[#141417] dark:text-neutral-100"
-                    >
-                      <option value="">Default (CLI Auto)</option>
-                      {model &&
-                        !getModelsForRuntime(runtime, runtimes).includes(
-                          model
-                        ) && <option value={model}>{model}</option>}
-                      {getModelsForRuntime(runtime, runtimes).map((m) => (
-                        <option key={m} value={m}>
-                          {m}
-                        </option>
-                      ))}
-                    </select>
-                  )}
+                  ) : (() => {
+                    const rtModels = getModelsForRuntime(runtime, runtimes)
+                    const opts: UiSelectOption[] = [
+                      { value: '', label: 'Default (CLI Auto)' },
+                      ...(model && !rtModels.includes(model)
+                        ? [{ value: model, label: model }]
+                        : []),
+                      ...rtModels.map((m) => ({ value: m, label: m }))
+                    ]
+                    return (
+                      <UiSelect
+                        value={model}
+                        options={opts}
+                        onChange={(val) => setModel(val)}
+                        align="right"
+                        ariaLabel="Model"
+                        className="w-full font-mono"
+                      />
+                    )
+                  })()}
                 </div>
               </div>
 

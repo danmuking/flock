@@ -16,7 +16,7 @@ const REPO_STORAGE_KEY = 'flock:last_repo_path'
 export const DEFAULT_SETTINGS: FlockSettings = {
   defaultRuntime: 'claude_code',
   defaultModel: '',
-  defaultSandboxMode: 'strict',
+  defaultSandboxMode: 'standard',
   defaultRepoPath: '',
   enableCdpByDefault: true,
   customCommand: ''
@@ -37,7 +37,7 @@ function loadSettings(): FlockSettings {
           : DEFAULT_SETTINGS.defaultRuntime,
       defaultModel: typeof parsed.defaultModel === 'string' ? parsed.defaultModel : '',
       defaultSandboxMode:
-        parsed.defaultSandboxMode === 'standard' ? 'standard' : 'strict',
+        parsed.defaultSandboxMode === 'strict' ? 'strict' : 'standard',
       defaultRepoPath: parsed.defaultRepoPath ?? fallbackRepo,
       enableCdpByDefault:
         typeof parsed.enableCdpByDefault === 'boolean'

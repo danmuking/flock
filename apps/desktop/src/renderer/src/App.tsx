@@ -40,6 +40,7 @@ export const App: React.FC = () => {
     stopBot,
     removeBot,
     updateBotModel,
+    updateBotSandbox,
     fetchDiff,
     mergeBot,
     createPr,
@@ -452,6 +453,9 @@ export const App: React.FC = () => {
               }}
               onUpdateModel={async (model) => {
                 await updateBotModel(selectedBot.id, model)
+              }}
+              onUpdateSandbox={async (mode) => {
+                await updateBotSandbox(selectedBot.id, mode)
               }}
               onSendTerminalInput={(data) =>
                 sendTerminalInput(selectedBot.id, data)

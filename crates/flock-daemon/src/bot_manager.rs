@@ -620,6 +620,32 @@ impl BotManager {
         Ok(snapshot)
     }
 
+    pub async fn update_bot_sandbox(
+        &self,
+        bot_id: &str,
+        sandbox_mode: SandboxMode,
+    ) -> Result<BotState, String> {
+        let snapshot = {
+            let mut map = self.bots.write().await;
+            let entry = map
+                .get_mut(bot_id)
+                .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+            if entry.state.sandbox_mode != sandbox_mode {
+                entry.state.sandbox_mode = sandbox_mode;
+                entry.state.updated_at = Utc::now();
+                // Always reset PTY so the next turn immediately spawns with the updated sandbox policy
+                entry.pty = None;
+            }
+            entry.state.clone()
+        };
+
+        let _ = self.storage.upsert_bot(&snapshot);
+        let _ = self.events.send(ServerEvent::BotUpdated {
+            bot: snapshot.clone(),
+        });
+        Ok(snapshot)
+    }
+
     async fn ensure_pty_writer(
         &self,
         bot_id: &str,

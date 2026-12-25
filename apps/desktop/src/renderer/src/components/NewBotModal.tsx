@@ -430,38 +430,6 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
             </div>
           </div>
 
-          {/* OS Sandbox Toggle */}
-          <div className="flex items-center justify-between rounded-xl border border-black/[0.07] bg-[#FAFAFA] px-3.5 py-2.5 dark:border-white/[0.08] dark:bg-[#121216]">
-            <div className="flex items-center gap-2">
-              <Shield className="h-3.5 w-3.5 text-neutral-500 dark:text-neutral-400" />
-              <div>
-                <div className="text-xs font-medium text-neutral-900 dark:text-neutral-100">
-                  Strict OS Sandbox
-                </div>
-                <div className="text-[10px] text-neutral-500 dark:text-neutral-400">
-                  Confine file writes to this Bot&apos;s isolated git worktree
-                </div>
-              </div>
-            </div>
-            <button
-              type="button"
-              onClick={() =>
-                setSandboxMode((m) => (m === 'strict' ? 'standard' : 'strict'))
-              }
-              className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
-                sandboxMode === 'strict'
-                  ? 'bg-neutral-950 dark:bg-neutral-100'
-                  : 'bg-neutral-300 dark:bg-neutral-700'
-              }`}
-            >
-              <span
-                className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white shadow-xs transition-transform dark:bg-neutral-950 ${
-                  sandboxMode === 'strict' ? 'translate-x-4' : 'translate-x-0'
-                }`}
-              />
-            </button>
-          </div>
-
           {/* Collapsible Optional Fields */}
           <div>
             <button
@@ -474,11 +442,47 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
               ) : (
                 <ChevronRight className="h-3.5 w-3.5" />
               )}
-              Optional (Preview URL, Chain, Initial Prompt)
+              Optional (Sandbox, Preview URL, Chain, Initial Prompt)
             </button>
 
             {showAdvanced && (
               <div className="mt-2.5 flex flex-col gap-3 rounded-xl border border-black/[0.07] bg-[#FAFAFA] p-3.5 dark:border-white/[0.08] dark:bg-[#121216]">
+                {/* Opt-in Strict OS Sandbox (recommended only for unattended runs) */}
+                <div className="flex items-center justify-between gap-2 rounded-lg border border-black/[0.06] bg-white px-3 py-2 dark:border-white/[0.07] dark:bg-[#0F0F12]">
+                  <div className="flex items-center gap-2">
+                    <Shield className="h-3.5 w-3.5 text-neutral-500 dark:text-neutral-400" />
+                    <div>
+                      <div className="text-[11px] font-medium text-neutral-900 dark:text-neutral-100">
+                        Strict OS Sandbox (Unattended)
+                      </div>
+                      <div className="text-[10px] text-neutral-500 dark:text-neutral-400">
+                        Default uses interactive CLI approvals + isolated git worktree
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setSandboxMode((m) =>
+                        m === 'strict' ? 'standard' : 'strict'
+                      )
+                    }
+                    className={`relative h-5 w-9 shrink-0 rounded-full transition-colors ${
+                      sandboxMode === 'strict'
+                        ? 'bg-neutral-950 dark:bg-neutral-100'
+                        : 'bg-neutral-300 dark:bg-neutral-700'
+                    }`}
+                  >
+                    <span
+                      className={`absolute top-0.5 left-0.5 h-4 w-4 rounded-full bg-white shadow-xs transition-transform dark:bg-neutral-950 ${
+                        sandboxMode === 'strict'
+                          ? 'translate-x-4'
+                          : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
                 <label className="flex flex-col gap-1">
                   <span className="flex items-center gap-1.5 text-[11px] font-medium text-neutral-700 dark:text-neutral-300">
                     <Globe className="h-3 w-3 opacity-70" />

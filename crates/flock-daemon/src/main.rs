@@ -403,6 +403,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/mcp", post(mcp_handler))
         .route("/api/bots", get(list_bots_handler).post(create_bot_handler))
         .route("/api/bots/{id}/model", patch(update_bot_model_handler))
+        .route("/api/bots/{id}/sandbox", patch(update_bot_sandbox_handler))
         .route("/api/bots/{id}/message", post(message_bot_handler))
         .route("/api/bots/{id}/attachments", post(upload_attachment_handler))
         .route(
@@ -599,6 +600,26 @@ async fn update_bot_model_handler(
     Json(body): Json<UpdateBotModelBody>,
 ) -> impl IntoResponse {
     match manager.update_bot_model(&bot_id, body.model).await {
+        Ok(bot) => (StatusCode::OK, Json(serde_json::to_value(bot).unwrap())).into_response(),
+        Err(err) => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct UpdateBotSandboxBody {
+    sandbox_mode: crate::protocol::SandboxMode,
+}
+
+async fn update_bot_sandbox_handler(
+    State(manager): State<BotManager>,
+    Path(bot_id): Path<String>,
+    Json(body): Json<UpdateBotSandboxBody>,
+) -> impl IntoResponse {
+    match manager.update_bot_sandbox(&bot_id, body.sandbox_mode).await {
         Ok(bot) => (StatusCode::OK, Json(serde_json::to_value(bot).unwrap())).into_response(),
         Err(err) => (
             StatusCode::NOT_FOUND,

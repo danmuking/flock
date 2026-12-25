@@ -118,6 +118,7 @@ interface BotStageProps {
   ) => Promise<UploadAttachmentResponse>
   onRewindCheckpoint: (checkpointId: string) => Promise<void>
   onUpdateModel: (model: string | null) => Promise<void>
+  onUpdateSandbox: (mode: 'standard' | 'strict') => Promise<void>
   onSendTerminalInput: (data: string) => void
   onResizeTerminal: (cols: number, rows: number) => void
   onRespondApproval: (approve: boolean) => void
@@ -173,6 +174,7 @@ export const BotStage: React.FC<BotStageProps> = ({
   onUploadAttachment,
   onRewindCheckpoint,
   onUpdateModel,
+  onUpdateSandbox,
   onSendTerminalInput,
   onResizeTerminal,
   onRespondApproval,
@@ -886,6 +888,55 @@ export const BotStage: React.FC<BotStageProps> = ({
               {/* Anchored Center AI Composer */}
               <div className="shrink-0 border-t border-black/[0.06] bg-white px-6 pb-5 pt-3 dark:border-white/[0.06] dark:bg-[#09090B]">
                 <div className="mx-auto w-full max-w-3xl">
+                  {/* Graceful EPERM recovery when Strict OS Sandbox blocks a CLI operation */}
+                  {bot.sandbox_mode === 'strict' &&
+                    (bot.steps.some((s) =>
+                      /EPERM|operation not permitted/i.test(s.text)
+                    ) ||
+                      /EPERM|operation not permitted/i.test(
+                        terminalLog.slice(-4000)
+                      )) && (
+                      <div className="mb-2 flex items-center justify-between gap-2 rounded-xl border border-amber-300/70 bg-amber-50/90 px-3 py-2 text-xs text-amber-900 dark:border-amber-500/35 dark:bg-amber-500/10 dark:text-amber-200">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
+                          <span className="truncate">
+                            Strict OS Sandbox blocked a file operation (EPERM).
+                            Switch to Standard (Approval-First) mode?
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            try {
+                              await onUpdateSandbox('standard')
+                              const lastUserStep = [...bot.steps]
+                                .reverse()
+                                .find((s) => s.kind === 'user_message')
+                              if (lastUserStep?.text.trim()) {
+                                onSendMessage(lastUserStep.text)
+                                flashToast(
+                                  'Switched to Standard mode & retried last prompt'
+                                )
+                              } else {
+                                flashToast(
+                                  'Switched to Standard (Approval-First) mode'
+                                )
+                              }
+                            } catch (err) {
+                              flashToast(
+                                err instanceof Error
+                                  ? err.message
+                                  : 'Failed to update sandbox mode'
+                              )
+                            }
+                          }}
+                          className="shrink-0 rounded-lg bg-amber-900 px-2.5 py-1 text-[11px] font-medium text-white transition-colors hover:bg-amber-800 dark:bg-amber-400 dark:text-neutral-950 dark:hover:bg-amber-300"
+                        >
+                          Disable Sandbox &amp; Retry
+                        </button>
+                      </div>
+                    )}
+
                   {/* Cursor-style Pinned Delegated Tasks Bar */}
                   <PinnedTasksBar
                     tasks={childTasks}

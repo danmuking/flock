@@ -307,6 +307,19 @@ export function useDaemon() {
     [apiFetch]
   )
 
+  const updateBotSandbox = useCallback(
+    async (botId: string, sandboxMode: 'standard' | 'strict') => {
+      const res = await apiFetch(`/api/bots/${botId}/sandbox`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sandbox_mode: sandboxMode })
+      })
+      if (!res.ok) throw new Error('Failed to update bot sandbox mode')
+      return (await res.json()) as BotState
+    },
+    [apiFetch]
+  )
+
   const fetchDiff = useCallback(
     async (botId: string): Promise<BotDiffSummary> => {
       const res = await apiFetch(`/api/bots/${botId}/diff`)
@@ -773,6 +786,7 @@ export function useDaemon() {
     stopBot,
     removeBot,
     updateBotModel,
+    updateBotSandbox,
     fetchDiff,
     mergeBot,
     createPr,

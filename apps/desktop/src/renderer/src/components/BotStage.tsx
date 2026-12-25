@@ -26,6 +26,8 @@ import {
   MicOff,
   Minimize2,
   MousePointerClick,
+  PanelLeft,
+  PanelRight,
   PanelRightClose,
   Pause,
   Play,
@@ -94,6 +96,10 @@ interface BotStageProps {
   runtimes: RuntimeInfo[]
   skills: SkillConfig[]
   theme: 'light' | 'dark'
+  isMacDesktop: boolean
+  leftSidebarOpen: boolean
+  onToggleLeftSidebar: () => void
+  onToggleRightSidebar: () => void
   rightPane: RightPaneMode
   onChangeRightPane: (pane: RightPaneMode) => void
   terminalLog: string
@@ -149,6 +155,10 @@ export const BotStage: React.FC<BotStageProps> = ({
   runtimes,
   skills,
   theme,
+  isMacDesktop,
+  leftSidebarOpen,
+  onToggleLeftSidebar,
+  onToggleRightSidebar,
   rightPane,
   onChangeRightPane,
   terminalLog,
@@ -584,170 +594,194 @@ export const BotStage: React.FC<BotStageProps> = ({
     .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
 
   return (
-    <div className="relative flex h-full min-w-0 flex-1 flex-col bg-white dark:bg-[#09090B]">
+    <div
+      ref={splitContainerRef}
+      className="relative flex h-full min-w-0 flex-1 overflow-hidden bg-white dark:bg-[#09090B]"
+    >
       {actionToast && (
-        <div className="pointer-events-none absolute right-4 top-14 z-50 rounded-xl border border-zinc-200 bg-white/95 px-3 py-1.5 text-xs font-medium text-zinc-800 shadow-lg backdrop-blur-md dark:border-white/15 dark:bg-zinc-900/95 dark:text-zinc-100">
+        <div className="pointer-events-none absolute right-4 top-12 z-50 rounded-xl border border-zinc-200 bg-white/95 px-3 py-1.5 text-xs font-medium text-zinc-800 shadow-lg backdrop-blur-md dark:border-white/15 dark:bg-zinc-900/95 dark:text-zinc-100">
           {actionToast}
         </div>
       )}
 
-      {/* Stage Top Bar */}
-      <header className="titlebar-drag flex h-12 shrink-0 items-center justify-between gap-2 border-b border-zinc-200/90 bg-white/90 px-4 backdrop-blur-md dark:border-white/10 dark:bg-[#09090B]/90">
-        <div className="titlebar-no-drag flex min-w-0 items-center gap-2.5">
-          <div className="flex min-w-0 items-center gap-1.5">
-            {parentBot && (
-              <>
+      {/* CENTER STAGE: Core AI Interaction Canvas (owns its own h-10 top bar) */}
+      {!(rightPane !== 'hidden' && inspectorMaximized) && (
+        <section className="flex min-w-0 flex-1 flex-col bg-white dark:bg-[#09090B]">
+          {/* Center Column Top Bar (aligned with Left & Right h-10 bars) */}
+          <header
+            className={`titlebar-drag flex h-10 shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] bg-white pr-3 dark:border-white/[0.08] dark:bg-[#09090B] ${
+              !leftSidebarOpen && isMacDesktop ? 'pl-[76px]' : 'pl-3'
+            }`}
+          >
+            <div className="titlebar-no-drag flex min-w-0 items-center gap-2">
+              {!leftSidebarOpen && (
                 <button
                   type="button"
-                  onClick={() => onSelectBot(parentBot.id)}
-                  className="truncate text-xs font-medium text-zinc-500 transition-colors hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
-                  title={`Back to parent Bot: ${parentBot.name}`}
+                  onClick={onToggleLeftSidebar}
+                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+                  title="Expand Left Sidebar (⌘B)"
                 >
-                  {parentBot.name}
+                  <PanelLeft className="h-3.5 w-3.5" />
                 </button>
-                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-300 dark:text-zinc-600" />
-                <span className="shrink-0 rounded bg-black/[0.05] px-1.5 py-0.5 text-[10px] font-medium text-zinc-600 dark:bg-white/[0.08] dark:text-zinc-300">
-                  Task
-                </span>
-              </>
-            )}
-            <span className={`h-2 w-2 shrink-0 rounded-full ${statusMeta.dot}`} />
-            <span className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
-              {bot.name}
-            </span>
-          </div>
+              )}
 
-          {bot.branch && (
-            <span className="hidden items-center gap-1 rounded-md border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[10px] text-zinc-500 xl:inline-flex dark:border-white/10 dark:bg-white/5 dark:text-zinc-400">
-              <GitBranch className="h-2.5 w-2.5" />
-              {bot.branch}
-            </span>
-          )}
-
-          {bot.rate_limited && (
-            <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
-              <AlertTriangle className="h-3 w-3" />
-              Rate Limited
-            </span>
-          )}
-
-          {/* Center view switch: Chat | Terminal */}
-          <div className="ml-1 flex shrink-0 items-center rounded-lg border border-zinc-200 bg-zinc-100/80 p-0.5 text-[11px] dark:border-white/10 dark:bg-zinc-900">
-            <button
-              type="button"
-              onClick={() => setCenterTab('chat')}
-              className={`flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors ${
-                centerTab === 'chat'
-                  ? 'bg-white font-medium text-zinc-900 shadow-2xs dark:bg-white/10 dark:text-white'
-                  : 'text-zinc-500 hover:text-zinc-800 dark:text-zinc-400'
-              }`}
-            >
-              <MessageSquare className="h-3 w-3" />
-              Chat
-            </button>
-            <button
-              type="button"
-              onClick={() => setCenterTab('terminal')}
-              className={`flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors ${
-                centerTab === 'terminal'
-                  ? 'bg-white font-medium text-zinc-900 shadow-2xs dark:bg-white/10 dark:text-white'
-                  : 'text-zinc-500 hover:text-zinc-800 dark:text-zinc-400'
-              }`}
-            >
-              <Terminal className="h-3 w-3" />
-              Terminal
-            </button>
-          </div>
-        </div>
-
-        {/* Right Actions + Collapsible Right Inspector Switcher */}
-        <div className="titlebar-no-drag flex shrink-0 items-center gap-1.5">
-          {(bot.checkpoints?.length ?? 0) > 0 && (
-            <div className="relative">
-              <button
-                type="button"
-                onClick={() => setCheckpointsOpen((v) => !v)}
-                className={`flex h-7 items-center gap-1 rounded-lg border px-2 text-xs font-medium transition-colors ${
-                  checkpointsOpen
-                    ? 'border-neutral-900 bg-neutral-950 text-white dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-950'
-                    : 'border-black/[0.08] bg-white text-neutral-600 hover:text-neutral-950 dark:border-white/[0.1] dark:bg-transparent dark:text-neutral-300 dark:hover:bg-white/[0.06]'
-                }`}
-                title="View turn checkpoints & rewind workspace"
-              >
-                <History className="h-3.5 w-3.5" />
-                <span className="font-mono text-[10px]">
-                  {bot.checkpoints?.length}
-                </span>
-              </button>
-
-              {checkpointsOpen && (
-                <div className="absolute right-0 top-9 z-40 w-72 overflow-hidden rounded-xl border border-black/[0.08] bg-white shadow-xl dark:border-white/[0.1] dark:bg-[#141417]">
-                  <div className="flex items-center justify-between border-b border-black/[0.06] px-3 py-2 text-[11px] font-medium text-neutral-700 dark:border-white/[0.08] dark:text-neutral-200">
-                    <span>Checkpoints (Rewind)</span>
+              <div className="flex min-w-0 items-center gap-1.5">
+                {parentBot && (
+                  <>
                     <button
                       type="button"
-                      onClick={() => setCheckpointsOpen(false)}
-                      className="text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200"
+                      onClick={() => onSelectBot(parentBot.id)}
+                      className="truncate text-xs font-medium text-zinc-500 transition-colors hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
+                      title={`Back to parent Bot: ${parentBot.name}`}
                     >
-                      <X className="h-3.5 w-3.5" />
+                      {parentBot.name}
                     </button>
-                  </div>
-                  <div className="max-h-60 overflow-y-auto p-1">
-                    {[...(bot.checkpoints ?? [])].reverse().map((ckpt) => (
-                      <div
-                        key={ckpt.id}
-                        className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11px] hover:bg-black/[0.04] dark:hover:bg-white/[0.05]"
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate font-medium text-neutral-800 dark:text-neutral-200">
-                            {ckpt.label}
-                          </p>
-                          <p className="font-mono text-[10px] text-neutral-400">
-                            {ckpt.commit_sha.slice(0, 7)} ·{' '}
-                            {new Date(ckpt.created_at).toLocaleTimeString([], {
-                              hour: '2-digit',
-                              minute: '2-digit'
-                            })}
-                          </p>
-                        </div>
+                    <ChevronRight className="h-3 w-3 shrink-0 text-zinc-300 dark:text-zinc-600" />
+                    <span className="shrink-0 rounded bg-black/[0.05] px-1.5 py-0.5 text-[10px] font-medium text-zinc-600 dark:bg-white/[0.08] dark:text-zinc-300">
+                      Task
+                    </span>
+                  </>
+                )}
+                <span
+                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusMeta.dot}`}
+                />
+                <span className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
+                  {bot.name}
+                </span>
+              </div>
+
+              {bot.rate_limited && (
+                <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                  <AlertTriangle className="h-3 w-3" />
+                  Rate Limited
+                </span>
+              )}
+
+              {/* Center view switch: Chat | Terminal */}
+              <div className="ml-1 flex shrink-0 items-center rounded-lg border border-black/[0.07] bg-[#FAFAFA] p-0.5 text-[11px] dark:border-white/[0.08] dark:bg-zinc-900">
+                <button
+                  type="button"
+                  onClick={() => setCenterTab('chat')}
+                  className={`flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors ${
+                    centerTab === 'chat'
+                      ? 'bg-white font-medium text-zinc-900 shadow-2xs dark:bg-white/10 dark:text-white'
+                      : 'text-zinc-500 hover:text-zinc-800 dark:text-zinc-400'
+                  }`}
+                >
+                  <MessageSquare className="h-3 w-3" />
+                  Chat
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCenterTab('terminal')}
+                  className={`flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors ${
+                    centerTab === 'terminal'
+                      ? 'bg-white font-medium text-zinc-900 shadow-2xs dark:bg-white/10 dark:text-white'
+                      : 'text-zinc-500 hover:text-zinc-800 dark:text-zinc-400'
+                  }`}
+                >
+                  <Terminal className="h-3 w-3" />
+                  Terminal
+                </button>
+              </div>
+            </div>
+
+            <div className="titlebar-no-drag flex shrink-0 items-center gap-1">
+              {(bot.checkpoints?.length ?? 0) > 0 && (
+                <div className="relative">
+                  <button
+                    type="button"
+                    onClick={() => setCheckpointsOpen((v) => !v)}
+                    className={`flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium transition-colors ${
+                      checkpointsOpen
+                        ? 'bg-neutral-950 text-white dark:bg-neutral-100 dark:text-neutral-950'
+                        : 'text-neutral-500 hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100'
+                    }`}
+                    title="View turn checkpoints & rewind workspace"
+                  >
+                    <History className="h-3.5 w-3.5" />
+                    <span className="font-mono text-[10px]">
+                      {bot.checkpoints?.length}
+                    </span>
+                  </button>
+
+                  {checkpointsOpen && (
+                    <div className="absolute right-0 top-8 z-40 w-72 overflow-hidden rounded-xl border border-black/[0.08] bg-white shadow-xl dark:border-white/[0.1] dark:bg-[#141417]">
+                      <div className="flex items-center justify-between border-b border-black/[0.06] px-3 py-2 text-[11px] font-medium text-neutral-700 dark:border-white/[0.08] dark:text-neutral-200">
+                        <span>Checkpoints (Rewind)</span>
                         <button
                           type="button"
-                          disabled={rewindingId === ckpt.id}
-                          onClick={() => void handleRewind(ckpt.id)}
-                          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-black/[0.08] bg-white px-2 py-1 text-[10px] font-medium text-neutral-700 hover:bg-neutral-950 hover:text-white disabled:opacity-50 dark:border-white/[0.1] dark:bg-[#0F0F12] dark:text-neutral-200 dark:hover:bg-neutral-100 dark:hover:text-neutral-950"
+                          onClick={() => setCheckpointsOpen(false)}
+                          className="text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200"
                         >
-                          <RotateCcw className="h-2.5 w-2.5" />
-                          {rewindingId === ckpt.id ? '…' : 'Rewind'}
+                          <X className="h-3.5 w-3.5" />
                         </button>
                       </div>
-                    ))}
-                  </div>
+                      <div className="max-h-60 overflow-y-auto p-1">
+                        {[...(bot.checkpoints ?? [])].reverse().map((ckpt) => (
+                          <div
+                            key={ckpt.id}
+                            className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11px] hover:bg-black/[0.04] dark:hover:bg-white/[0.05]"
+                          >
+                            <div className="min-w-0">
+                              <p className="truncate font-medium text-neutral-800 dark:text-neutral-200">
+                                {ckpt.label}
+                              </p>
+                              <p className="font-mono text-[10px] text-neutral-400">
+                                {ckpt.commit_sha.slice(0, 7)} ·{' '}
+                                {new Date(ckpt.created_at).toLocaleTimeString(
+                                  [],
+                                  {
+                                    hour: '2-digit',
+                                    minute: '2-digit'
+                                  }
+                                )}
+                              </p>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={rewindingId === ckpt.id}
+                              onClick={() => void handleRewind(ckpt.id)}
+                              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-black/[0.08] bg-white px-2 py-1 text-[10px] font-medium text-neutral-700 hover:bg-neutral-950 hover:text-white disabled:opacity-50 dark:border-white/[0.1] dark:bg-[#0F0F12] dark:text-neutral-200 dark:hover:bg-neutral-100 dark:hover:text-neutral-950"
+                            >
+                              <RotateCcw className="h-2.5 w-2.5" />
+                              {rewindingId === ckpt.id ? '…' : 'Rewind'}
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
+
+              <button
+                type="button"
+                disabled={verifyBusy}
+                onClick={() => void handleVerify()}
+                className="flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 disabled:opacity-50 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+                title="Run .flock.json verify hooks (auto-heals Bot on failure)"
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                {verifyBusy ? '…' : 'Verify'}
+              </button>
+
+              {rightPane === 'hidden' && (
+                <button
+                  type="button"
+                  onClick={onToggleRightSidebar}
+                  className="relative flex h-6 w-6 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+                  title="Expand Right Sidebar — Tasks / Review / Code / Preview (⌘\)"
+                  aria-label="Toggle Right Sidebar"
+                >
+                  <PanelRight className="h-3.5 w-3.5" />
+                  {(childTasks.length > 0 || (bot.diff_files ?? 0) > 0) && (
+                    <span className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-neutral-900 dark:bg-neutral-100" />
+                  )}
+                </button>
+              )}
             </div>
-          )}
-
-          <button
-            type="button"
-            disabled={verifyBusy}
-            onClick={() => void handleVerify()}
-            className="flex h-7 items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2 text-xs font-medium text-slate-700 transition-colors hover:border-black/20 dark:border-white/20 hover:text-neutral-900 dark:text-neutral-100 disabled:opacity-50 dark:border-white/10 dark:bg-transparent dark:text-slate-300 dark:hover:bg-white/5"
-            title="Run .flock.json verify hooks (auto-heals Bot on failure)"
-          >
-            <ShieldCheck className="h-3.5 w-3.5 text-slate-500" />
-            {verifyBusy ? '…' : 'Verify'}
-          </button>
-        </div>
-      </header>
-
-      {/* Main Content Area: Center AI Interaction + Optional Right Inspector */}
-      <div
-        ref={splitContainerRef}
-        className="flex min-h-0 flex-1 overflow-hidden"
-      >
-        {/* CENTER STAGE: Core AI Interaction Canvas */}
-        {!(rightPane !== 'hidden' && inspectorMaximized) && (
-        <section className="flex min-w-0 flex-1 flex-col bg-white dark:bg-[#09090B]">
+          </header>
           {centerTab === 'terminal' ? (
             <div className="flex-1 overflow-hidden p-3">
               <div className="h-full overflow-hidden rounded-xl border border-slate-200 dark:border-white/10">
@@ -1241,9 +1275,15 @@ export const BotStage: React.FC<BotStageProps> = ({
               inspectorMaximized ? 'flex-1 border-l-0' : 'shrink-0'
             }`}
           >
-            {/* Unified Right Sidebar Tab Switcher */}
-            <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] bg-white px-2.5 dark:border-white/[0.08] dark:bg-[#0F0F12]">
-              <div className="flex items-center gap-0.5 text-[11px]">
+            {/* Unified Right Sidebar Top Bar (aligned h-10 with Left & Center columns) */}
+            <div
+              className={`titlebar-drag flex h-10 shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] bg-white pr-2.5 dark:border-white/[0.08] dark:bg-[#09090B] ${
+                inspectorMaximized && !leftSidebarOpen && isMacDesktop
+                  ? 'pl-[76px]'
+                  : 'pl-2.5'
+              }`}
+            >
+              <div className="titlebar-no-drag flex items-center gap-0.5 text-[11px]">
                 <button
                   type="button"
                   onClick={() => setRightPane('tasks')}
@@ -1304,7 +1344,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                 </button>
               </div>
 
-              <div className="flex items-center gap-0.5">
+              <div className="titlebar-no-drag flex items-center gap-0.5">
                 <button
                   type="button"
                   onClick={() => setInspectorMaximized((v) => !v)}
@@ -1681,23 +1721,16 @@ export const BotStage: React.FC<BotStageProps> = ({
                   botId={bot.id}
                   theme={theme}
                   maximized={inspectorMaximized}
-                  onToggleMaximize={() => setInspectorMaximized((v) => !v)}
                   onFetchTree={onFetchFileTree}
                   onReadFile={onReadFile}
                   onWriteFile={onWriteFile}
                   onDeleteFile={onDeleteFile}
-                  onClose={() => {
-                    setInspectorMaximized(false)
-                    setRightPane('hidden')
-                  }}
                 />
               </div>
             )}
             </div>
           </aside>
         )}
-      </div>
-
     </div>
   )
 }

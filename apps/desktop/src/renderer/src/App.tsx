@@ -1,15 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import {
-  Bot,
-  Minimize2,
-  Moon,
-  PanelLeft,
-  PanelRight,
-  Plus,
-  Search,
-  Settings,
-  Sun
-} from 'lucide-react'
+import { Bot, Moon, Plus, Settings, Sun } from 'lucide-react'
 import { useDaemon } from './hooks/useDaemon'
 import { useSettings } from './hooks/useSettings'
 import { BotSidebar } from './components/BotSidebar'
@@ -324,146 +314,65 @@ export const App: React.FC = () => {
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-white text-neutral-900 dark:bg-[#09090B] dark:text-neutral-100">
-      {/* UNIFIED FULL-WIDTH TOP TITLEBAR (Draggable across full window width) */}
-      <header
-        className={`titlebar-drag flex h-[38px] shrink-0 items-center justify-between border-b border-black/[0.06] bg-[#FAFAFA] pr-2.5 dark:border-white/[0.06] dark:bg-[#0F0F12] ${
-          isMacDesktop ? 'pl-[78px]' : 'pl-2.5'
-        }`}
-      >
-        <div className="titlebar-no-drag flex items-center gap-2">
-          {!isOnboarding && (
-            <button
-              type="button"
-              onClick={() => setLeftSidebarOpen((v) => !v)}
-              className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors ${
-                leftSidebarOpen
-                  ? 'text-neutral-600 hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-300 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100'
-                  : 'bg-black/[0.06] text-neutral-950 dark:bg-white/[0.1] dark:text-neutral-100'
+      {/* Minimal Top Titlebar ONLY during First-Launch Onboarding */}
+      {isOnboarding && (
+        <header
+          className={`titlebar-drag flex h-10 shrink-0 items-center justify-between border-b border-black/[0.06] bg-[#FAFAFA] pr-2.5 dark:border-white/[0.06] dark:bg-[#0F0F12] ${
+            isMacDesktop ? 'pl-[76px]' : 'pl-3'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                connected ? 'bg-emerald-500' : 'bg-rose-500'
               }`}
-              title={leftSidebarOpen ? 'Collapse Left Sidebar (⌘B)' : 'Expand Left Sidebar (⌘B)'}
-            >
-              <PanelLeft className="h-3.5 w-3.5" />
-            </button>
-          )}
-          <span
-            className={`h-1.5 w-1.5 rounded-full ${
-              isOnboarding
-                ? connected
-                  ? 'bg-emerald-500'
-                  : 'bg-rose-500'
-                : 'bg-neutral-900 dark:bg-neutral-100'
-            }`}
-            title={connected ? 'Core Connected' : 'Daemon Offline'}
-          />
-          <span className="text-xs font-semibold tracking-tight text-neutral-950 dark:text-neutral-100">
-            Flock
-          </span>
-          {!isOnboarding && (
-            <span className="font-mono text-[10px] text-neutral-400 dark:text-neutral-500">
-              {bots.length}
+              title={connected ? 'Core Connected' : 'Daemon Offline'}
+            />
+            <span className="text-xs font-semibold tracking-tight text-neutral-950 dark:text-neutral-100">
+              Flock
             </span>
-          )}
-        </div>
+          </div>
 
-        <div className="pointer-events-none truncate px-4 text-[11px] font-medium text-neutral-400 dark:text-neutral-500">
-          {isOnboarding
-            ? 'Setup · Create your first Bot'
-            : selectedBot
-              ? selectedBot.name
-              : 'New Bot'}
-        </div>
+          <div className="pointer-events-none truncate px-4 text-[11px] font-medium text-neutral-400 dark:text-neutral-500">
+            Setup · Create your first Bot
+          </div>
 
-        <div className="titlebar-no-drag flex items-center gap-1">
-          {!isOnboarding && (
+          <div className="titlebar-no-drag flex items-center gap-1">
             <button
               type="button"
-              onClick={() => setPaletteOpen(true)}
-              className="flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
-              title="Command Palette (⌘K)"
+              onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+              className="flex h-6 w-6 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+              title={
+                theme === 'light'
+                  ? 'Switch to Stealth Dark'
+                  : 'Switch to Geist Light'
+              }
             >
-              <Search className="h-3 w-3" />
-              <kbd className="font-sans text-[10px]">⌘K</kbd>
+              {theme === 'light' ? (
+                <Moon className="h-3.5 w-3.5" />
+              ) : (
+                <Sun className="h-3.5 w-3.5" />
+              )}
             </button>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
-            className="flex h-6 w-6 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
-            title={
-              theme === 'light'
-                ? 'Switch to Stealth Dark'
-                : 'Switch to Geist Light'
-            }
-          >
-            {theme === 'light' ? (
-              <Moon className="h-3.5 w-3.5" />
-            ) : (
-              <Sun className="h-3.5 w-3.5" />
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setNewBotModalOpen(false)
-              setRoutinesOpen(false)
-              setSettingsTab('general')
-              setSettingsOpen((v) => !v)
-            }}
-            className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors ${
-              settingsOpen
-                ? 'bg-neutral-950 text-white dark:bg-neutral-100 dark:text-neutral-950'
-                : 'text-neutral-500 hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100'
-            }`}
-            title="Settings (⌘,)"
-          >
-            <Settings className="h-3.5 w-3.5" />
-          </button>
-
-          {!isOnboarding && (
             <button
               type="button"
-              onClick={() => void toggleHud(true)}
-              className="flex h-6 items-center gap-1 rounded-md px-1.5 text-[10px] font-medium text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
-              title="Floating HUD Pill mode"
+              onClick={() => {
+                setNewBotModalOpen(false)
+                setRoutinesOpen(false)
+                setSettingsTab('general')
+                setSettingsOpen((v) => !v)
+              }}
+              className="flex h-6 w-6 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+              title="Settings (⌘,)"
             >
-              <Minimize2 className="h-2.5 w-2.5" />
-              HUD
+              <Settings className="h-3.5 w-3.5" />
             </button>
-          )}
-
-          {!isOnboarding && selectedBot && (
-            <>
-              <span className="mx-0.5 h-3.5 w-px bg-black/[0.08] dark:bg-white/[0.1]" />
-              <button
-                type="button"
-                onClick={toggleRightSidebar}
-                className={`relative flex h-6 w-6 items-center justify-center rounded-md transition-colors ${
-                  rightPane !== 'hidden'
-                    ? 'bg-black/[0.08] text-neutral-950 dark:bg-white/[0.12] dark:text-neutral-100'
-                    : 'text-neutral-500 hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100'
-                }`}
-                title={
-                  rightPane !== 'hidden'
-                    ? 'Collapse Right Sidebar (⌘\\)'
-                    : 'Expand Right Sidebar — Tasks / Code / Preview (⌘\\)'
-                }
-                aria-label="Toggle Right Sidebar"
-              >
-                <PanelRight className="h-3.5 w-3.5" />
-                {rightPane === 'hidden' &&
-                  bots.some((b) => b.parent_bot_id === selectedBot.id) && (
-                    <span className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-neutral-900 dark:bg-neutral-100" />
-                  )}
-              </button>
-            </>
-          )}
-        </div>
-      </header>
+          </div>
+        </header>
+      )}
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* LEFT SIDEBAR: Hidden during first-launch onboarding or when collapsed */}
+        {/* LEFT SIDEBAR: Full-height column with unified h-10 top bar */}
         {!isOnboarding && leftSidebarOpen && (
           <BotSidebar
             bots={bots}
@@ -471,6 +380,21 @@ export const App: React.FC = () => {
             openedTaskIds={openedTaskIds}
             newBotModalOpen={newBotModalOpen}
             connected={connected}
+            isMacDesktop={isMacDesktop}
+            theme={theme}
+            settingsOpen={settingsOpen}
+            onToggleLeftSidebar={() => setLeftSidebarOpen((v) => !v)}
+            onOpenPalette={() => setPaletteOpen(true)}
+            onToggleTheme={() =>
+              setTheme((t) => (t === 'light' ? 'dark' : 'light'))
+            }
+            onOpenSettings={() => {
+              setNewBotModalOpen(false)
+              setRoutinesOpen(false)
+              setSettingsTab('general')
+              setSettingsOpen((v) => !v)
+            }}
+            onToggleHud={() => void toggleHud(true)}
             onSelectBot={(id) => {
               setSettingsOpen(false)
               setNewBotModalOpen(false)
@@ -492,7 +416,7 @@ export const App: React.FC = () => {
           />
         )}
 
-        {/* CENTER STAGE (+ Collapsible Right Tasks/Code/Preview Sidebar) */}
+        {/* CENTER STAGE + RIGHT SIDEBAR (Both full-height columns aligned at y=0) */}
         <main className="relative flex min-w-0 flex-1 overflow-hidden">
           {selectedBot && !isOnboarding ? (
             <BotStage
@@ -501,6 +425,10 @@ export const App: React.FC = () => {
               runtimes={runtimes}
               skills={skills}
               theme={theme}
+              isMacDesktop={isMacDesktop}
+              leftSidebarOpen={leftSidebarOpen}
+              onToggleLeftSidebar={() => setLeftSidebarOpen((v) => !v)}
+              onToggleRightSidebar={toggleRightSidebar}
               rightPane={rightPane}
               onChangeRightPane={handleChangeRightPane}
               terminalLog={terminalLogs[selectedBot.id] ?? ''}

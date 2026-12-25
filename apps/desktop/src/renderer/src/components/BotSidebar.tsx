@@ -7,9 +7,15 @@ import {
   ChevronRight,
   Clock,
   GitFork,
+  Minimize2,
+  Moon,
+  PanelLeft,
   Plus,
   Radio,
+  Search,
+  Settings,
   Shield,
+  Sun,
   Trash2,
   X
 } from 'lucide-react'
@@ -22,6 +28,14 @@ interface BotSidebarProps {
   openedTaskIds: string[]
   newBotModalOpen: boolean
   connected: boolean
+  isMacDesktop: boolean
+  theme: 'light' | 'dark'
+  settingsOpen: boolean
+  onToggleLeftSidebar: () => void
+  onOpenPalette: () => void
+  onToggleTheme: () => void
+  onOpenSettings: () => void
+  onToggleHud: () => void
   onSelectBot: (botId: string) => void
   onHideTaskFromSidebar: (taskId: string) => void
   onNewBot: () => void
@@ -108,6 +122,14 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
   openedTaskIds,
   newBotModalOpen,
   connected,
+  isMacDesktop,
+  theme,
+  settingsOpen,
+  onToggleLeftSidebar,
+  onOpenPalette,
+  onToggleTheme,
+  onOpenSettings,
+  onToggleHud,
   onSelectBot,
   onHideTaskFromSidebar,
   onNewBot,
@@ -509,8 +531,38 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
 
   return (
     <aside className="flex h-full w-64 shrink-0 flex-col border-r border-black/[0.06] bg-[#FAFAFA] dark:border-white/[0.06] dark:bg-[#0F0F12]">
-      {/* Quiet "+ New Bot" CTA */}
-      <div className="p-2.5 pb-2">
+      {/* Unified Column Top Strip (Cursor-style: PanelLeft + Search, aligned with Center & Right h-10 headers) */}
+      <div
+        className={`titlebar-drag flex h-10 shrink-0 items-center justify-between gap-1.5 pr-2.5 ${
+          isMacDesktop ? 'pl-[76px]' : 'pl-2.5'
+        }`}
+      >
+        <div className="titlebar-no-drag flex items-center gap-1">
+          <button
+            type="button"
+            onClick={onToggleLeftSidebar}
+            className="flex h-6 w-6 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+            title="Collapse Left Sidebar (⌘B)"
+          >
+            <PanelLeft className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={onOpenPalette}
+            className="flex h-6 w-6 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+            title="Search / Command Palette (⌘K)"
+          >
+            <Search className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        <span className="pointer-events-none text-[11px] font-semibold tracking-tight text-neutral-400 dark:text-neutral-500">
+          Flock
+        </span>
+      </div>
+
+      {/* Quiet "+ New Bot" & Automations navigation */}
+      <div className="flex flex-col gap-0.5 px-2 pb-2 pt-0.5">
         <button
           type="button"
           onClick={onNewBot}
@@ -534,6 +586,16 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
             ⌘N
           </kbd>
         </button>
+
+        <button
+          type="button"
+          onClick={onOpenRoutines}
+          className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-neutral-600 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+          title="Scheduled Automations"
+        >
+          <Clock className="h-3.5 w-3.5 opacity-75" />
+          Automations
+        </button>
       </div>
 
       {/* Parallel Bot Roster with Nested Task Trees */}
@@ -555,37 +617,57 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
         )}
       </div>
 
-      {/* Sidebar Footer: Automations & Connection Status */}
-      <div className="flex shrink-0 flex-col gap-1.5 border-t border-black/[0.06] p-2.5 dark:border-white/[0.06]">
-        <button
-          type="button"
-          onClick={onOpenRoutines}
-          className="flex w-full items-center justify-center gap-1.5 rounded-lg px-2 py-1.5 text-[11px] font-medium text-neutral-600 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
-          title="Scheduled Automations"
+      {/* Sidebar Footer: Connection Status & Compact Utility Icons */}
+      <div className="flex shrink-0 items-center justify-between gap-1.5 border-t border-black/[0.06] px-2.5 py-2 dark:border-white/[0.06]">
+        <span
+          className="flex min-w-0 items-center gap-1.5 text-[10px] text-neutral-500 dark:text-neutral-400"
+          title={`${rootBots.length} bots${totalTasks > 0 ? ` · ${totalTasks} tasks` : ''}`}
         >
-          <Clock className="h-3.5 w-3.5 opacity-70" />
-          Automations
-        </button>
+          <Radio
+            className={`h-3 w-3 shrink-0 ${
+              connected
+                ? 'text-emerald-500 dark:text-emerald-400'
+                : 'text-rose-500 dark:text-rose-400'
+            }`}
+          />
+          <span className="truncate">
+            {connected ? 'Connected' : 'Offline'}
+          </span>
+        </span>
 
-        <div className="flex items-center justify-between gap-1.5 px-1.5 pt-0.5">
-          <span className="flex min-w-0 items-center gap-1.5 text-[10px] text-neutral-500 dark:text-neutral-400">
-            <Radio
-              className={`h-3 w-3 shrink-0 ${
-                connected
-                  ? 'text-emerald-500 dark:text-emerald-400'
-                  : 'text-rose-500 dark:text-rose-400'
-              }`}
-            />
-            <span className="truncate">
-              {connected ? 'Core Connected' : 'Daemon Offline'}
-            </span>
-          </span>
-          <span className="font-mono text-[10px] text-neutral-400 dark:text-neutral-500">
-            {rootBots.length} {rootBots.length === 1 ? 'bot' : 'bots'}
-            {totalTasks > 0
-              ? ` · ${totalTasks} ${totalTasks === 1 ? 'task' : 'tasks'}`
-              : ''}
-          </span>
+        <div className="flex shrink-0 items-center gap-0.5">
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            className="flex h-6 w-6 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+            title={theme === 'light' ? 'Switch to Stealth Dark' : 'Switch to Geist Light'}
+          >
+            {theme === 'light' ? (
+              <Moon className="h-3.5 w-3.5" />
+            ) : (
+              <Sun className="h-3.5 w-3.5" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors ${
+              settingsOpen
+                ? 'bg-neutral-950 text-white dark:bg-neutral-100 dark:text-neutral-950'
+                : 'text-neutral-500 hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100'
+            }`}
+            title="Settings (⌘,)"
+          >
+            <Settings className="h-3.5 w-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={onToggleHud}
+            className="flex h-6 w-6 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+            title="Floating HUD Pill mode"
+          >
+            <Minimize2 className="h-3 w-3" />
+          </button>
         </div>
       </div>
     </aside>

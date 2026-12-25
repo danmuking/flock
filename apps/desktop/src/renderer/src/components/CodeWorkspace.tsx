@@ -1,5 +1,5 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
-import CodeMirror from '@uiw/react-codemirror'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import CodeMirror, { EditorView } from '@uiw/react-codemirror'
 import { oneDark } from '@codemirror/theme-one-dark'
 import { javascript } from '@codemirror/lang-javascript'
 import { rust } from '@codemirror/lang-rust'
@@ -13,9 +13,13 @@ import {
   ChevronDown,
   ChevronRight,
   FileCode2,
+  FileJson,
   FilePlus2,
+  FileText,
   Folder,
   FolderOpen,
+  PanelLeft,
+  PanelRightClose,
   RefreshCw,
   Save,
   Search,
@@ -31,7 +35,134 @@ interface CodeWorkspaceProps {
   onReadFile: (path: string) => Promise<FileContentResponse>
   onWriteFile: (path: string, content: string) => Promise<void>
   onDeleteFile: (path: string) => Promise<void>
+  onClose?: () => void
 }
+
+const MONO_FONT =
+  '"Geist Mono", "JetBrains Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace'
+
+const flockLightEditorTheme = EditorView.theme(
+  {
+    '&': {
+      backgroundColor: '#FFFFFF',
+      color: '#171717',
+      fontFamily: MONO_FONT,
+      fontSize: '12.5px',
+      height: '100%'
+    },
+    '&.cm-focused': {
+      outline: 'none'
+    },
+    '.cm-scroller': {
+      fontFamily: MONO_FONT,
+      lineHeight: '1.65',
+      paddingTop: '8px',
+      paddingBottom: '16px'
+    },
+    '.cm-content': {
+      caretColor: '#0A0A0A',
+      paddingLeft: '4px',
+      paddingRight: '16px'
+    },
+    '.cm-cursor, .cm-dropCursor': {
+      borderLeftColor: '#0A0A0A',
+      borderLeftWidth: '1.5px'
+    },
+    '.cm-gutters': {
+      backgroundColor: '#FAFAFA',
+      color: '#A3A3A3',
+      borderRight: '1px solid rgba(0, 0, 0, 0.06)',
+      paddingLeft: '4px',
+      paddingRight: '4px',
+      userSelect: 'none'
+    },
+    '.cm-lineNumbers .cm-gutterElement': {
+      minWidth: '28px',
+      padding: '0 8px 0 4px',
+      fontSize: '11px'
+    },
+    '.cm-activeLine': {
+      backgroundColor: 'rgba(0, 0, 0, 0.028)'
+    },
+    '.cm-activeLineGutter': {
+      backgroundColor: 'rgba(0, 0, 0, 0.04)',
+      color: '#525252'
+    },
+    '.cm-selectionBackground, &.cm-focused .cm-selectionBackground, ::selection':
+      {
+        backgroundColor: 'rgba(0, 0, 0, 0.09) !important'
+      },
+    '.cm-foldGutter .cm-gutterElement': {
+      color: '#A3A3A3',
+      padding: '0 2px'
+    },
+    '.cm-matchingBracket': {
+      backgroundColor: 'rgba(0, 0, 0, 0.08)',
+      outline: '1px solid rgba(0, 0, 0, 0.16)',
+      borderRadius: '2px'
+    }
+  },
+  { dark: false }
+)
+
+const flockDarkEditorTheme = EditorView.theme(
+  {
+    '&': {
+      backgroundColor: '#09090B',
+      color: '#E5E5E5',
+      fontFamily: MONO_FONT,
+      fontSize: '12.5px',
+      height: '100%'
+    },
+    '&.cm-focused': {
+      outline: 'none'
+    },
+    '.cm-scroller': {
+      fontFamily: MONO_FONT,
+      lineHeight: '1.65',
+      paddingTop: '8px',
+      paddingBottom: '16px'
+    },
+    '.cm-content': {
+      caretColor: '#FAFAFA',
+      paddingLeft: '4px',
+      paddingRight: '16px'
+    },
+    '.cm-cursor, .cm-dropCursor': {
+      borderLeftColor: '#FAFAFA',
+      borderLeftWidth: '1.5px'
+    },
+    '.cm-gutters': {
+      backgroundColor: '#0F0F12',
+      color: '#52525B',
+      borderRight: '1px solid rgba(255, 255, 255, 0.06)',
+      paddingLeft: '4px',
+      paddingRight: '4px',
+      userSelect: 'none'
+    },
+    '.cm-lineNumbers .cm-gutterElement': {
+      minWidth: '28px',
+      padding: '0 8px 0 4px',
+      fontSize: '11px'
+    },
+    '.cm-activeLine': {
+      backgroundColor: 'rgba(255, 255, 255, 0.035)'
+    },
+    '.cm-activeLineGutter': {
+      backgroundColor: 'rgba(255, 255, 255, 0.05)',
+      color: '#A1A1AA'
+    },
+    '.cm-selectionBackground, &.cm-focused .cm-selectionBackground, ::selection':
+      {
+        backgroundColor: 'rgba(255, 255, 255, 0.12) !important'
+      },
+    '.cm-foldGutter .cm-gutterElement': {
+      color: '#52525B',
+      padding: '0 2px'
+    }
+  },
+  { dark: true }
+)
 
 function getLanguageExtension(path: string) {
   const ext = path.split('.').pop()?.toLowerCase() ?? ''
@@ -66,6 +197,57 @@ function getLanguageExtension(path: string) {
   }
 }
 
+function getLanguageLabel(path: string): string {
+  const ext = path.split('.').pop()?.toLowerCase() ?? ''
+  switch (ext) {
+    case 'ts':
+      return 'TypeScript'
+    case 'tsx':
+      return 'TSX'
+    case 'js':
+    case 'mjs':
+    case 'cjs':
+      return 'JavaScript'
+    case 'jsx':
+      return 'JSX'
+    case 'rs':
+      return 'Rust'
+    case 'json':
+      return 'JSON'
+    case 'css':
+    case 'scss':
+      return 'CSS'
+    case 'html':
+    case 'htm':
+      return 'HTML'
+    case 'md':
+    case 'mdx':
+      return 'Markdown'
+    case 'py':
+      return 'Python'
+    case 'toml':
+      return 'TOML'
+    case 'yml':
+    case 'yaml':
+      return 'YAML'
+    case 'sh':
+      return 'Shell'
+    default:
+      return ext ? ext.toUpperCase() : 'Plain Text'
+  }
+}
+
+function renderFileIcon(name: string) {
+  const ext = name.split('.').pop()?.toLowerCase() ?? ''
+  if (ext === 'json') {
+    return <FileJson className="h-3.5 w-3.5 shrink-0 opacity-60" />
+  }
+  if (ext === 'md' || ext === 'mdx' || ext === 'txt') {
+    return <FileText className="h-3.5 w-3.5 shrink-0 opacity-60" />
+  }
+  return <FileCode2 className="h-3.5 w-3.5 shrink-0 opacity-60" />
+}
+
 function flattenFiles(nodes: FileTreeNode[]): FileTreeNode[] {
   const out: FileTreeNode[] = []
   for (const n of nodes) {
@@ -90,10 +272,12 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
   onFetchTree,
   onReadFile,
   onWriteFile,
-  onDeleteFile
+  onDeleteFile,
+  onClose
 }) => {
   const [tree, setTree] = useState<FileTreeNode[]>([])
   const [loadingTree, setLoadingTree] = useState(false)
+  const [treeVisible, setTreeVisible] = useState(true)
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({})
   const [activePath, setActivePath] = useState<string | null>(null)
   const [content, setContent] = useState('')
@@ -111,6 +295,11 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
   const isDirty = activePath !== null && content !== savedContent
   const flatFiles = useMemo(() => flattenFiles(tree), [tree])
 
+  const lineCount = useMemo(
+    () => (activePath ? content.split('\n').length : 0),
+    [activePath, content]
+  )
+
   const filteredQuickFiles = useMemo(() => {
     const q = quickQuery.trim().toLowerCase()
     if (!q) return flatFiles.slice(0, 12)
@@ -119,10 +308,13 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
       .slice(0, 12)
   }, [flatFiles, quickQuery])
 
+  const fetchTreeRef = useRef(onFetchTree)
+  fetchTreeRef.current = onFetchTree
+
   const loadTree = useCallback(async () => {
     setLoadingTree(true)
     try {
-      const nodes = await onFetchTree()
+      const nodes = await fetchTreeRef.current()
       setTree(nodes)
       setExpandedDirs((prev) => {
         if (Object.keys(prev).length > 0) return prev
@@ -137,7 +329,7 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
     } finally {
       setLoadingTree(false)
     }
-  }, [onFetchTree])
+  }, [])
 
   useEffect(() => {
     setActivePath(null)
@@ -238,17 +430,21 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [activePath, handleSave, quickOpen])
 
-  const extensions = useMemo(
-    () => (activePath ? getLanguageExtension(activePath) : []),
-    [activePath]
-  )
+  const extensions = useMemo(() => {
+    const lang = activePath ? getLanguageExtension(activePath) : []
+    const surface =
+      theme === 'dark' ? flockDarkEditorTheme : flockLightEditorTheme
+    return [...lang, surface]
+  }, [activePath, theme])
+
+  const pathParts = activePath ? activePath.split('/') : []
 
   const renderNodes = (nodes: FileTreeNode[], depth = 0) =>
     nodes.map((node) => {
       const isExpanded = Boolean(expandedDirs[node.path])
       const isSelected = activePath === node.path
       const badgeColor = node.git_status
-        ? GIT_BADGE_CLASS[node.git_status] ?? 'text-zinc-500'
+        ? GIT_BADGE_CLASS[node.git_status] ?? 'text-neutral-500'
         : ''
 
       if (node.is_dir) {
@@ -262,24 +458,24 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
                   [node.path]: !prev[node.path]
                 }))
               }
-              style={{ paddingLeft: `${depth * 12 + 8}px` }}
-              className="flex w-full items-center justify-between gap-1.5 py-1 pr-2 text-left text-xs text-zinc-700 hover:bg-zinc-200/60 dark:text-zinc-300 dark:hover:bg-white/5"
+              style={{ paddingLeft: `${depth * 11 + 8}px` }}
+              className="flex w-full items-center justify-between gap-1 rounded-md py-1 pr-2 text-left text-[11.5px] text-neutral-600 transition-colors hover:bg-black/[0.04] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100"
             >
               <span className="flex min-w-0 items-center gap-1.5">
                 {isExpanded ? (
-                  <ChevronDown className="h-3.5 w-3.5 shrink-0 text-zinc-400 dark:text-zinc-500" />
+                  <ChevronDown className="h-3 w-3 shrink-0 text-neutral-400 dark:text-neutral-500" />
                 ) : (
-                  <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-400 dark:text-zinc-500" />
+                  <ChevronRight className="h-3 w-3 shrink-0 text-neutral-400 dark:text-neutral-500" />
                 )}
                 {isExpanded ? (
-                  <FolderOpen className="h-3.5 w-3.5 shrink-0 text-indigo-500 dark:text-indigo-400/80" />
+                  <FolderOpen className="h-3.5 w-3.5 shrink-0 text-neutral-600 dark:text-neutral-300" />
                 ) : (
-                  <Folder className="h-3.5 w-3.5 shrink-0 text-zinc-400 dark:text-zinc-500" />
+                  <Folder className="h-3.5 w-3.5 shrink-0 text-neutral-400 dark:text-neutral-500" />
                 )}
                 <span className="truncate">{node.name}</span>
               </span>
               {node.git_status && (
-                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500 dark:bg-amber-400/80" />
+                <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500/80" />
               )}
             </button>
             {isExpanded &&
@@ -293,21 +489,24 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
         <div
           key={node.path}
           onClick={() => void openFile(node.path)}
-          style={{ paddingLeft: `${depth * 12 + 24}px` }}
-          className={`group flex w-full cursor-pointer items-center justify-between gap-1.5 py-1 pr-2 text-left text-xs transition-colors ${
+          style={{ paddingLeft: `${depth * 11 + 22}px` }}
+          className={`group flex w-full cursor-pointer items-center justify-between gap-1 rounded-md py-1 pr-1.5 text-left text-[11.5px] transition-colors ${
             isSelected
-              ? 'bg-indigo-50 font-medium text-indigo-700 dark:bg-indigo-500/15 dark:text-indigo-200'
-              : 'text-zinc-600 hover:bg-zinc-200/60 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-white/5 dark:hover:text-zinc-200'
+              ? 'bg-black/[0.06] font-medium text-neutral-950 dark:bg-white/[0.09] dark:text-neutral-50'
+              : 'text-neutral-600 hover:bg-black/[0.035] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100'
           }`}
         >
           <span className="flex min-w-0 items-center gap-1.5">
-            <FileCode2 className="h-3.5 w-3.5 shrink-0 opacity-70" />
+            {renderFileIcon(node.name)}
             <span className={`truncate ${badgeColor}`}>{node.name}</span>
           </span>
 
           <span className="flex shrink-0 items-center gap-1">
             {isSelected && isDirty && (
-              <span className="h-1.5 w-1.5 rounded-full bg-indigo-500 dark:bg-indigo-400" />
+              <span
+                className="h-1.5 w-1.5 rounded-full bg-neutral-900 dark:bg-neutral-100"
+                title="Unsaved changes"
+              />
             )}
             {node.git_status && (
               <span
@@ -319,7 +518,7 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
             <button
               type="button"
               onClick={(e) => void handleDeleteFile(e, node.path)}
-              className="hidden rounded p-0.5 text-zinc-400 hover:text-rose-600 group-hover:inline-flex dark:text-zinc-500 dark:hover:text-rose-400"
+              className="hidden rounded p-0.5 text-neutral-400 hover:bg-black/[0.06] hover:text-rose-500 group-hover:inline-flex dark:text-neutral-500 dark:hover:bg-white/[0.08] dark:hover:text-rose-400"
               title={`Delete ${node.path}`}
             >
               <Trash2 className="h-3 w-3" />
@@ -330,160 +529,245 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
     })
 
   return (
-    <div className="relative flex h-full w-full min-w-0 bg-white dark:bg-zinc-950">
-      {/* Left compact file tree */}
-      <div className="flex w-56 shrink-0 flex-col border-r border-zinc-200 bg-zinc-50/90 dark:border-white/10 dark:bg-zinc-950/80">
-        <div className="flex h-10 items-center justify-between border-b border-zinc-200/80 px-3 dark:border-white/5">
-          <span className="text-[11px] font-medium uppercase tracking-wider text-zinc-500">
-            Files
-          </span>
-          <div className="flex items-center gap-0.5">
-            <button
-              type="button"
-              onClick={() => setQuickOpen(true)}
-              className="rounded-md p-1 text-zinc-500 hover:bg-zinc-200/70 hover:text-zinc-800 dark:hover:bg-white/5 dark:hover:text-zinc-200"
-              title="Quick Open file (⌘P)"
+    <div className="relative flex h-full w-full min-w-0 bg-white dark:bg-[#09090B]">
+      {/* Left collapsible file tree */}
+      {treeVisible && (
+        <div className="flex w-44 shrink-0 flex-col border-r border-black/[0.06] bg-[#FAFAFA] dark:border-white/[0.08] dark:bg-[#0F0F12]">
+          <div className="flex h-10 shrink-0 items-center justify-between border-b border-black/[0.06] px-2.5 dark:border-white/[0.08]">
+            <span className="text-[10px] font-medium uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
+              Files
+            </span>
+            <div className="flex items-center gap-0.5">
+              <button
+                type="button"
+                onClick={() => setQuickOpen(true)}
+                className="rounded-md p-1 text-neutral-400 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-500 dark:hover:bg-white/[0.07] dark:hover:text-neutral-200"
+                title="Quick Open file (⌘P)"
+              >
+                <Search className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setCreatingFile((v) => !v)}
+                className="rounded-md p-1 text-neutral-400 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-500 dark:hover:bg-white/[0.07] dark:hover:text-neutral-200"
+                title="New file"
+              >
+                <FilePlus2 className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
+                onClick={() => void loadTree()}
+                className="rounded-md p-1 text-neutral-400 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-500 dark:hover:bg-white/[0.07] dark:hover:text-neutral-200"
+                title="Refresh file tree"
+              >
+                <RefreshCw
+                  className={`h-3 w-3 ${loadingTree ? 'animate-spin' : ''}`}
+                />
+              </button>
+            </div>
+          </div>
+
+          {creatingFile && (
+            <form
+              onSubmit={(e) => void handleCreateFile(e)}
+              className="flex items-center gap-1 border-b border-black/[0.06] bg-white px-2.5 py-1.5 dark:border-white/[0.08] dark:bg-[#09090B]"
             >
-              <Search className="h-3 w-3" />
-            </button>
-            <button
-              type="button"
-              onClick={() => setCreatingFile((v) => !v)}
-              className="rounded-md p-1 text-zinc-500 hover:bg-zinc-200/70 hover:text-zinc-800 dark:hover:bg-white/5 dark:hover:text-zinc-200"
-              title="New file"
-            >
-              <FilePlus2 className="h-3 w-3" />
-            </button>
-            <button
-              type="button"
-              onClick={() => void loadTree()}
-              className="rounded-md p-1 text-zinc-500 hover:bg-zinc-200/70 hover:text-zinc-800 dark:hover:bg-white/5 dark:hover:text-zinc-200"
-              title="Refresh file tree"
-            >
-              <RefreshCw
-                className={`h-3 w-3 ${loadingTree ? 'animate-spin' : ''}`}
+              <input
+                autoFocus
+                value={newFilePath}
+                onChange={(e) => setNewFilePath(e.target.value)}
+                placeholder="src/newFile.ts"
+                className="min-w-0 flex-1 bg-transparent font-mono text-[11px] text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:text-neutral-100 dark:placeholder:text-neutral-600"
               />
+              <button
+                type="button"
+                onClick={() => {
+                  setCreatingFile(false)
+                  setNewFilePath('')
+                }}
+                className="text-neutral-400 hover:text-neutral-700 dark:text-neutral-500 dark:hover:text-neutral-200"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </form>
+          )}
+
+          <div className="flex-1 overflow-y-auto px-1.5 py-1.5">
+            {tree.length === 0 && !loadingTree ? (
+              <p className="px-2 py-3 text-[11px] text-neutral-400 dark:text-neutral-600">
+                No files in workspace.
+              </p>
+            ) : (
+              renderNodes(tree)
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Right CodeMirror 6 editor */}
+      <div className="flex min-w-0 flex-1 flex-col bg-white dark:bg-[#09090B]">
+        {/* Editor Header: Tree Toggle + Breadcrumb + Save + Close */}
+        <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] bg-white px-2.5 dark:border-white/[0.08] dark:bg-[#0F0F12]">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setTreeVisible((v) => !v)}
+              className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md transition-colors ${
+                treeVisible
+                  ? 'bg-black/[0.05] text-neutral-900 dark:bg-white/[0.08] dark:text-neutral-100'
+                  : 'text-neutral-400 hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-500 dark:hover:bg-white/[0.07] dark:hover:text-neutral-200'
+              }`}
+              title={treeVisible ? 'Hide file tree' : 'Show file tree'}
+            >
+              <PanelLeft className="h-3.5 w-3.5" />
             </button>
+
+            {activePath ? (
+              <div
+                className="flex min-w-0 items-center gap-1 font-mono text-[11.5px]"
+                title={activePath}
+              >
+                {pathParts.length > 1 && (
+                  <span className="hidden truncate text-neutral-400 xl:inline dark:text-neutral-500">
+                    {pathParts.slice(0, -1).join('/')}
+                    <span className="mx-0.5 text-neutral-300 dark:text-neutral-600">
+                      /
+                    </span>
+                  </span>
+                )}
+                <span className="truncate font-medium text-neutral-900 dark:text-neutral-100">
+                  {pathParts[pathParts.length - 1]}
+                </span>
+                {isDirty && (
+                  <span
+                    className="ml-0.5 h-1.5 w-1.5 shrink-0 rounded-full bg-neutral-900 dark:bg-neutral-100"
+                    title="Unsaved changes"
+                  />
+                )}
+              </div>
+            ) : (
+              <span className="truncate text-[11.5px] text-neutral-400 dark:text-neutral-500">
+                Select a file or press ⌘P
+              </span>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-1">
+            {activePath && (
+              <button
+                type="button"
+                disabled={!isDirty || saving}
+                onClick={() => void handleSave()}
+                className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${
+                  justSaved
+                    ? 'bg-emerald-500/12 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                    : isDirty
+                      ? 'bg-neutral-950 text-white hover:bg-neutral-800 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white'
+                      : 'border border-black/[0.06] bg-[#FAFAFA] text-neutral-400 dark:border-white/[0.08] dark:bg-white/[0.03] dark:text-neutral-500'
+                }`}
+              >
+                {justSaved ? (
+                  <>
+                    <Check className="h-3 w-3" />
+                    Saved
+                  </>
+                ) : (
+                  <>
+                    <Save className="h-3 w-3" />
+                    {saving ? 'Saving…' : 'Save'}
+                  </>
+                )}
+              </button>
+            )}
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                className="flex h-6 w-6 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-black/[0.05] hover:text-neutral-700 dark:text-neutral-500 dark:hover:bg-white/[0.07] dark:hover:text-neutral-200"
+                title="Close code editor"
+              >
+                <PanelRightClose className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
         </div>
 
-        {creatingFile && (
-          <form
-            onSubmit={(e) => void handleCreateFile(e)}
-            className="flex items-center gap-1 border-b border-zinc-200 bg-white px-2 py-1.5 dark:border-white/10 dark:bg-zinc-900/90"
-          >
-            <input
-              autoFocus
-              value={newFilePath}
-              onChange={(e) => setNewFilePath(e.target.value)}
-              placeholder="src/newFile.ts"
-              className="min-w-0 flex-1 bg-transparent font-mono text-[11px] text-zinc-900 placeholder:text-zinc-400 focus:outline-none dark:text-zinc-100 dark:placeholder:text-zinc-600"
-            />
-            <button
-              type="button"
-              onClick={() => {
-                setCreatingFile(false)
-                setNewFilePath('')
-              }}
-              className="text-zinc-400 hover:text-zinc-700 dark:text-zinc-500 dark:hover:text-zinc-200"
-            >
-              <X className="h-3 w-3" />
-            </button>
-          </form>
-        )}
-
-        <div className="flex-1 overflow-y-auto py-1.5">
-          {tree.length === 0 && !loadingTree ? (
-            <p className="px-3 py-2 text-xs text-zinc-400 dark:text-zinc-600">
-              No files found in workspace.
-            </p>
-          ) : (
-            renderNodes(tree)
-          )}
-        </div>
-      </div>
-
-      {/* Right CodeMirror 6 editor */}
-      <div className="flex min-w-0 flex-1 flex-col bg-white dark:bg-[#282c34]">
-        <div className="flex h-10 shrink-0 items-center justify-between border-b border-zinc-200 bg-zinc-50/70 px-3 dark:border-white/10 dark:bg-zinc-950">
-          <span className="truncate font-mono text-xs text-zinc-700 dark:text-zinc-300">
-            {activePath || 'Select a file or press ⌘P to search'}
-          </span>
-
-          {activePath && (
-            <button
-              type="button"
-              disabled={!isDirty || saving}
-              onClick={() => void handleSave()}
-              className={`flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
-                justSaved
-                  ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/20 dark:text-emerald-300'
-                  : isDirty
-                    ? 'bg-indigo-600 text-white hover:bg-indigo-500'
-                    : 'bg-zinc-200/70 text-zinc-500 dark:bg-white/5 dark:text-zinc-500'
-              }`}
-            >
-              {justSaved ? (
-                <>
-                  <Check className="h-3 w-3" />
-                  Saved
-                </>
-              ) : (
-                <>
-                  <Save className="h-3 w-3" />
-                  {saving ? 'Saving…' : 'Save (⌘S)'}
-                </>
-              )}
-            </button>
-          )}
-        </div>
-
         {fileError && (
-          <div className="border-b border-rose-200 bg-rose-50 px-3 py-1.5 text-xs text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200">
+          <div className="border-b border-rose-200/80 bg-rose-50 px-3 py-1.5 text-[11px] text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200">
             {fileError}
           </div>
         )}
 
-        <div className="min-h-0 flex-1 overflow-auto">
+        <div className="min-h-0 flex-1 overflow-hidden">
           {activePath ? (
             <CodeMirror
               value={content}
               height="100%"
-              theme={theme === 'dark' ? oneDark : 'light'}
+              theme={theme === 'dark' ? oneDark : 'none'}
               extensions={extensions}
               onChange={(val) => setContent(val)}
               basicSetup={{
                 lineNumbers: true,
                 highlightActiveLine: true,
+                highlightActiveLineGutter: true,
                 bracketMatching: true,
-                autocompletion: true
+                autocompletion: true,
+                foldGutter: true
               }}
-              className="h-full text-[13px]"
+              className="h-full"
             />
           ) : (
-            <div className="flex h-full flex-col items-center justify-center gap-2 bg-white text-zinc-400 dark:bg-zinc-950 dark:text-zinc-600">
-              <FileCode2 className="h-8 w-8 opacity-30" />
-              <p className="text-xs">
-                Pick any file or press ⌘P to quick-open inside this Bot&apos;s
-                workspace
+            <div className="flex h-full flex-col items-center justify-center gap-2.5 bg-white px-6 text-center dark:bg-[#09090B]">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-black/[0.07] bg-[#FAFAFA] text-neutral-400 dark:border-white/[0.08] dark:bg-[#141417] dark:text-neutral-500">
+                <FileCode2 className="h-4 w-4" />
+              </div>
+              <p className="text-xs font-medium text-neutral-700 dark:text-neutral-300">
+                No file open
+              </p>
+              <p className="max-w-xs text-[11px] text-neutral-400 dark:text-neutral-500">
+                Select a file from the workspace tree or press{' '}
+                <kbd className="rounded border border-black/[0.08] bg-[#FAFAFA] px-1 py-0.5 font-mono text-[10px] text-neutral-600 dark:border-white/[0.1] dark:bg-[#141417] dark:text-neutral-300">
+                  ⌘P
+                </kbd>{' '}
+                to quick-open.
               </p>
             </div>
           )}
         </div>
+
+        {/* Subtle Editor Status Footer */}
+        {activePath && (
+          <div className="flex h-6 shrink-0 items-center justify-between border-t border-black/[0.06] bg-[#FAFAFA] px-3 font-mono text-[10px] text-neutral-400 dark:border-white/[0.06] dark:bg-[#0F0F12] dark:text-neutral-500">
+            <div className="flex items-center gap-2.5">
+              <span>{getLanguageLabel(activePath)}</span>
+              <span>{lineCount} lines</span>
+            </div>
+            <div className="flex items-center gap-2.5">
+              <span>UTF-8</span>
+              {isDirty ? (
+                <span className="text-neutral-700 dark:text-neutral-300">
+                  Unsaved · ⌘S
+                </span>
+              ) : (
+                <span>Saved</span>
+              )}
+            </div>
+          </div>
+        )}
       </div>
 
       {/* ⌘P Quick Open fuzzy search palette */}
       {quickOpen && (
         <div
           onClick={() => setQuickOpen(false)}
-          className="absolute inset-0 z-30 flex items-start justify-center bg-zinc-900/25 pt-14 backdrop-blur-xs dark:bg-black/50"
+          className="absolute inset-0 z-30 flex items-start justify-center bg-black/20 pt-14 backdrop-blur-xs dark:bg-black/55"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-2xl dark:border-white/15 dark:bg-zinc-900/95"
+            className="w-full max-w-md overflow-hidden rounded-xl border border-black/[0.08] bg-white shadow-2xl dark:border-white/[0.1] dark:bg-[#141417]"
           >
-            <div className="flex items-center gap-2 border-b border-zinc-200 px-3 py-2.5 dark:border-white/10">
-              <Search className="h-4 w-4 text-zinc-400 dark:text-zinc-500" />
+            <div className="flex items-center gap-2 border-b border-black/[0.06] px-3 py-2.5 dark:border-white/[0.08]">
+              <Search className="h-3.5 w-3.5 text-neutral-400 dark:text-neutral-500" />
               <input
                 autoFocus
                 value={quickQuery}
@@ -495,16 +779,16 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
                   }
                 }}
                 placeholder="Jump to file in Bot workspace…"
-                className="flex-1 bg-transparent text-xs text-zinc-900 placeholder:text-zinc-400 focus:outline-none dark:text-zinc-100 dark:placeholder:text-zinc-500"
+                className="flex-1 bg-transparent text-xs text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:text-neutral-100 dark:placeholder:text-neutral-500"
               />
-              <span className="rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] text-zinc-500 dark:bg-white/5">
+              <span className="rounded border border-black/[0.06] bg-[#FAFAFA] px-1.5 py-0.5 font-mono text-[10px] text-neutral-400 dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-neutral-500">
                 ESC
               </span>
             </div>
 
-            <div className="max-h-64 overflow-y-auto py-1">
+            <div className="max-h-64 overflow-y-auto p-1">
               {filteredQuickFiles.length === 0 ? (
-                <p className="px-3 py-3 text-center text-xs text-zinc-400 dark:text-zinc-500">
+                <p className="px-3 py-4 text-center text-xs text-neutral-400 dark:text-neutral-500">
                   No matching files
                 </p>
               ) : (
@@ -513,9 +797,11 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
                     key={f.path}
                     type="button"
                     onClick={() => void openFile(f.path)}
-                    className="flex w-full items-center justify-between px-3 py-1.5 text-left text-xs text-zinc-700 hover:bg-indigo-50 hover:text-indigo-700 dark:text-zinc-300 dark:hover:bg-indigo-500/20 dark:hover:text-white"
+                    className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs text-neutral-700 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-300 dark:hover:bg-white/[0.07] dark:hover:text-neutral-50"
                   >
-                    <span className="truncate font-mono">{f.path}</span>
+                    <span className="truncate font-mono text-[11.5px]">
+                      {f.path}
+                    </span>
                     {f.git_status && (
                       <span
                         className={`ml-2 font-mono text-[10px] font-semibold ${

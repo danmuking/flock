@@ -1006,7 +1006,13 @@ export const BotStage: React.FC<BotStageProps> = ({
 
         {/* RIGHT COLLAPSIBLE INSPECTOR: Delegated Tasks, Skydive Live Preview, or Code Editor */}
         {rightPane !== 'hidden' && (
-          <aside className="flex w-[44%] min-w-[380px] max-w-[660px] shrink-0 flex-col border-l border-slate-200/90 bg-[#FAFAFA] dark:border-white/10 dark:bg-[#09090B]">
+          <aside
+            className={`flex shrink-0 flex-col border-l border-black/[0.06] bg-[#FAFAFA] dark:border-white/[0.08] dark:bg-[#09090B] ${
+              rightPane === 'code'
+                ? 'w-[50%] min-w-[420px] max-w-[780px]'
+                : 'w-[44%] min-w-[380px] max-w-[660px]'
+            }`}
+          >
             {rightPane === 'tasks' ? (
               <TasksInspectorPane
                 parentBot={bot}
@@ -1165,6 +1171,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                   onReadFile={onReadFile}
                   onWriteFile={onWriteFile}
                   onDeleteFile={onDeleteFile}
+                  onClose={() => setRightPane('hidden')}
                 />
               </div>
             )}

@@ -90,3 +90,25 @@
 点击顶栏月亮图标一键切换至 **Stealth Dark**（`#09090B` 主画布 + `#0F0F12` 侧边栏 + 极细 1px 描边），高对比且克制，适合长时间并行编排多个 Bot。
 
 ![Stealth Dark Mode Workspace](./screenshots/07-stealth-dark-workspace.png)
+
+---
+
+## 8. 主 Bot 派发任务管理（Cursor 风格 Tasks 栏 + 分屏面板）
+
+主 Agent 派发子任务（支持指定任意 CLI 与模型）后：
+- **底部常驻 `Tasks` 进度条**锚定在输入框上方，实时展示 `done/total`、各任务的 CLI/模型与进入会话快捷入口；
+- **右侧 `Tasks` 分屏面板**可同时浏览全部子任务、手动 `+ New Task` 派发、查看实时步骤流并直接内联回复，无需离开主对话；
+- **左侧边栏保持克制**：未点入的子任务不会平铺到侧边栏，只在父 Bot 行上显示总进度角标（如 `2/2`）与底部 `N bots · M tasks`。
+
+![Delegated Tasks Panel and Pinned Tasks Bar](./screenshots/08-delegated-tasks-panel.png)
+
+---
+
+## 9. 点入子任务会话（按需挂载左侧树形结构）
+
+仅当用户点击进入某个 Task 的完整会话（点 `Full View` 或进入会话图标）后：
+- **左侧边栏树形结构**才会在父 Bot 下方嵌套展示该已进入的 Task（未点入的其他任务仍隐藏不打扰），并明确展示动态状态图标与运行状态徽章（`Thinking` / `Coding` / `Waiting` / `Done` / `Error`），悬浮支持一键 `×` 从侧边栏收起；
+- **顶栏面包屑**清晰标识 `父 Bot > [Task] 任务名`，点击父 Bot 名称即可一键返回主对话。
+
+![Entered Task Session in Sidebar Tree](./screenshots/09-entered-task-tree.png)
+

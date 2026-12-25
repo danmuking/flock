@@ -2923,7 +2923,34 @@ fn is_subagent_tool_name(raw: &str) -> bool {
         .trim_end_matches("ToolCall")
         .trim_end_matches("tool_call")
         .to_ascii_lowercase();
-    matches!(lower.as_str(), "task" | "subagent" | "agent" | "dispatch_subagent")
+    lower == "task"
+        || lower == "agent"
+        || lower.contains("subagent")
+        || lower == "dispatch_task"
+        || lower == "flock_spawn_bot"
+}
+
+fn select_cursor_tool_call(
+    tc_obj: &serde_json::Map<String, serde_json::Value>,
+) -> Option<(&String, &serde_json::Value)> {
+    // Prefer keys explicitly ending in `ToolCall` / `tool_call` (e.g. `taskToolCall`, `shellToolCall`)
+    // so metadata fields like `hookAdditionalContexts` (alphabetically earlier) are never picked instead.
+    tc_obj
+        .iter()
+        .find(|(k, v)| {
+            v.is_object()
+                && (k.ends_with("ToolCall")
+                    || k.ends_with("tool_call")
+                    || v.get("args").is_some()
+                    || v.get("result").is_some())
+        })
+        .or_else(|| {
+            tc_obj.iter().find(|(k, v)| {
+                v.is_object()
+                    && !k.eq_ignore_ascii_case("hookAdditionalContexts")
+                    && !k.starts_with("hook")
+            })
+        })
 }
 
 fn extract_content_text(val: &serde_json::Value) -> Option<String> {
@@ -3086,8 +3113,9 @@ fn parse_structured_cli_line(line: &str) -> ParsedStructuredLine {
                 .to_string();
 
             // Cursor CLI wraps tool details under `tool_call: { <toolName>ToolCall: { args, result } }`
+            // alongside metadata keys such as `hookAdditionalContexts`.
             if let Some(tc_obj) = val.get("tool_call").and_then(|v| v.as_object()) {
-                if let Some((tc_key, tc_val)) = tc_obj.iter().next() {
+                if let Some((tc_key, tc_val)) = select_cursor_tool_call(tc_obj) {
                     let args = tc_val.get("args");
                     if !is_completed {
                         out.tool_activity = Some(format_tool_label(tc_key, args));
@@ -3715,7 +3743,7 @@ mod tests {
         );
 
         let parsed_subagent = parse_structured_cli_line(
-            r#"{"type":"tool_call","subtype":"started","call_id":"t1","tool_call":{"taskToolCall":{"args":{"description":"Check env","prompt":"Inspect node & npm"}}}}"#,
+            r#"{"type":"tool_call","subtype":"started","call_id":"t1","tool_call":{"hookAdditionalContexts":[{"source":"hook"}],"taskToolCall":{"args":{"description":"Check env","prompt":"Inspect node & npm"}}}}"#,
         );
         assert_eq!(
             parsed_subagent.tool_activity.as_deref(),

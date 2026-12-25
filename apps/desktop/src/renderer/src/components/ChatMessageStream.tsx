@@ -266,7 +266,10 @@ const ThinkingBlock: React.FC<{
   isStreaming: boolean
 }> = ({ step, isStreaming }) => {
   const [expanded, setExpanded] = useState(false)
-  const preview = step.text.replace(/\s+/g, ' ').trim()
+  const preview = step.text
+    .replace(/\*\*|__|`/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
 
   return (
     <div className="ml-10 min-w-0">

@@ -456,8 +456,12 @@ impl BotManager {
             return;
         }
 
-        let (program, args) =
-            resolve_runtime_binary_and_args(&runtime, model.as_deref(), custom_cmd.as_deref());
+        let (program, args) = resolve_runtime_binary_and_args(
+            &runtime,
+            model.as_deref(),
+            custom_cmd.as_deref(),
+            sandbox_mode,
+        );
         match self.spawn_pty_process(bot_id, &runtime, sandbox_mode, &workdir, &program, &args) {
             Ok(handle) => {
                 let writer = handle.writer.clone();
@@ -684,8 +688,12 @@ impl BotManager {
         };
 
         let (runtime, model, sandbox_mode, workdir, custom_cmd) = need_spawn;
-        let (program, args) =
-            resolve_runtime_binary_and_args(&runtime, model.as_deref(), custom_cmd.as_deref());
+        let (program, args) = resolve_runtime_binary_and_args(
+            &runtime,
+            model.as_deref(),
+            custom_cmd.as_deref(),
+            sandbox_mode,
+        );
         match self.spawn_pty_process(bot_id, &runtime, sandbox_mode, &workdir, &program, &args) {
             Ok(handle) => {
                 let writer = handle.writer.clone();
@@ -2817,7 +2825,7 @@ fn build_structured_cli_invocation(
             }
             args.push("--json".into());
             if auto_approve {
-                args.push("--full-auto".into());
+                args.push("--dangerously-bypass-approvals-and-sandbox".into());
             }
             if let Some(m) = clean_model {
                 args.push("--model".into());
@@ -3193,6 +3201,7 @@ fn resolve_runtime_binary_and_args(
     runtime: &AgentRuntime,
     model: Option<&str>,
     custom: Option<&str>,
+    sandbox_mode: SandboxMode,
 ) -> (String, Vec<String>) {
     if let Some(c) = custom.filter(|s| !s.trim().is_empty()) {
         let mut parts = c.split_whitespace();
@@ -3244,6 +3253,28 @@ fn resolve_runtime_binary_and_args(
     }
 
     let mut args = Vec::new();
+    // Mirror Orca's YOLO_TUI_AGENT_ARGS permission flags when AutoApprove is enabled
+    if sandbox_mode == SandboxMode::AutoApprove {
+        match runtime {
+            AgentRuntime::ClaudeCode | AgentRuntime::CodeBuddy | AgentRuntime::Antigravity => {
+                args.push("--dangerously-skip-permissions".into());
+            }
+            AgentRuntime::Codex => {
+                args.push("--dangerously-bypass-approvals-and-sandbox".into());
+            }
+            AgentRuntime::CursorCli => {
+                args.push("--force".into());
+            }
+            AgentRuntime::GeminiCli => {
+                args.push("--yolo".into());
+            }
+            AgentRuntime::Aider => {
+                args.push("--yes-always".into());
+            }
+            AgentRuntime::OpenCode | AgentRuntime::Shell | AgentRuntime::Simulated => {}
+        }
+    }
+
     if let Some(m) = model
         .map(str::trim)
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"))
@@ -3261,7 +3292,8 @@ fn resolve_runtime_command(
     model: Option<&str>,
     custom: Option<&str>,
 ) -> String {
-    let (prog, args) = resolve_runtime_binary_and_args(runtime, model, custom);
+    let (prog, args) =
+        resolve_runtime_binary_and_args(runtime, model, custom, SandboxMode::AutoApprove);
     if args.is_empty() {
         prog
     } else {

@@ -53,6 +53,9 @@ pub fn build_sandboxed_command(
     };
 
     cmd.cwd(workdir);
+    if let Ok(joined) = std::env::join_paths(crate::runtimes::hydrated_search_paths()) {
+        cmd.env("PATH", joined.to_string_lossy().to_string());
+    }
     cmd.env("FLOCK_BOT_ID", bot_id);
     cmd.env(
         "FLOCK_API_URL",
@@ -61,6 +64,103 @@ pub fn build_sandboxed_command(
     cmd.env("FLOCK_MCP_URL", format!("http://127.0.0.1:{daemon_port}/mcp"));
     cmd.env("FLOCK_WORKDIR", workdir.to_string_lossy().to_string());
     cmd
+}
+
+/// Builds a `std::process::Command` for structured non-interactive CLI turns (`stream-json` / `--json`)
+/// with hydrated PATH, Flock environment variables, and optional `Strict` OS sandbox confinement.
+pub fn build_std_command(
+    program: &str,
+    args: &[String],
+    workdir: &Path,
+    mode: SandboxMode,
+    bot_id: &str,
+    daemon_port: u16,
+) -> std::process::Command {
+    let mut cmd = if mode == SandboxMode::Strict {
+        try_build_strict_std_command(program, args, workdir).unwrap_or_else(|| {
+            let mut c = std::process::Command::new(program);
+            c.args(args);
+            c
+        })
+    } else {
+        let mut c = std::process::Command::new(program);
+        c.args(args);
+        c
+    };
+
+    cmd.current_dir(workdir);
+    if let Ok(joined) = std::env::join_paths(crate::runtimes::hydrated_search_paths()) {
+        cmd.env("PATH", joined);
+    }
+    cmd.env("NO_COLOR", "1");
+    cmd.env("CLICOLOR", "0");
+    cmd.env("FLOCK_BOT_ID", bot_id);
+    cmd.env(
+        "FLOCK_API_URL",
+        format!("http://127.0.0.1:{daemon_port}/api/bots/{bot_id}"),
+    );
+    cmd.env("FLOCK_MCP_URL", format!("http://127.0.0.1:{daemon_port}/mcp"));
+    cmd.env("FLOCK_WORKDIR", workdir.to_string_lossy().to_string());
+    cmd
+}
+
+fn try_build_strict_std_command(
+    program: &str,
+    args: &[String],
+    workdir: &Path,
+) -> Option<std::process::Command> {
+    #[cfg(target_os = "macos")]
+    {
+        if Path::new("/usr/bin/sandbox-exec").exists() {
+            let profile = generate_macos_seatbelt_profile(workdir);
+            let mut cmd = std::process::Command::new("/usr/bin/sandbox-exec");
+            cmd.arg("-p").arg(profile).arg(program).args(args);
+            return Some(cmd);
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        if binary_exists("bwrap") {
+            let wd = workdir.to_string_lossy().to_string();
+            let mut cmd = std::process::Command::new("bwrap");
+            cmd.args([
+                "--ro-bind",
+                "/",
+                "/",
+                "--dev",
+                "/dev",
+                "--proc",
+                "/proc",
+                "--tmpfs",
+                "/tmp",
+                "--bind",
+                &wd,
+                &wd,
+            ]);
+            if let Some(git_common) = resolve_worktree_git_common_dir(workdir) {
+                if git_common.exists() {
+                    let g = git_common.to_string_lossy().to_string();
+                    cmd.args(["--bind", &g, &g]);
+                }
+            }
+            if let Some(home) = dirs::home_dir() {
+                for rel in CLI_HOME_WRITE_SUBPATHS {
+                    let p = home.join(rel);
+                    if p.exists() {
+                        let s = p.to_string_lossy().to_string();
+                        cmd.args(["--bind", &s, &s]);
+                    }
+                }
+            }
+            cmd.args(["--chdir", &wd, "--die-with-parent", "--", program]);
+            cmd.args(args);
+            return Some(cmd);
+        }
+    }
+
+    let _ = (program, args, workdir);
+    None
 }
 
 fn build_plain_command(program: &str, args: &[String]) -> CommandBuilder {

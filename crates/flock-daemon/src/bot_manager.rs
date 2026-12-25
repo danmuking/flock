@@ -1,6 +1,7 @@
 use std::collections::{HashMap, VecDeque};
-use std::io::{Read, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
+use std::process::Stdio;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 
@@ -22,7 +23,7 @@ use crate::protocol::{
     StepAttachment, UploadAttachmentRequest, UploadAttachmentResponse, VisualAnnotation,
     VisualTraceFrame,
 };
-use crate::sandbox::build_sandboxed_command;
+use crate::sandbox::{build_sandboxed_command, build_std_command};
 use crate::storage::Storage;
 use crate::vision::format_annotation_prompt;
 use crate::workspace::{
@@ -40,6 +41,7 @@ struct LiveBotEntry {
     custom_command: Option<String>,
     enable_cdp: Option<bool>,
     pty: Option<PtyHandle>,
+    cli_session_id: Option<String>,
     cdp: Option<Arc<CdpSession>>,
     trace: VecDeque<VisualTraceFrame>,
     verify_attempts: u8,
@@ -89,6 +91,7 @@ impl BotManager {
                             custom_command: None,
                             enable_cdp: None,
                             pty: None,
+                            cli_session_id: None,
                             cdp: None,
                             trace: VecDeque::with_capacity(12),
                             verify_attempts: 0,
@@ -293,6 +296,7 @@ impl BotManager {
                     custom_command: req.command.clone(),
                     enable_cdp: req.enable_cdp,
                     pty: None,
+                    cli_session_id: None,
                     cdp: None,
                     trace: VecDeque::with_capacity(12),
                     verify_attempts: 0,
@@ -423,35 +427,6 @@ impl BotManager {
             None => expanded_goal,
         };
 
-        let pty_writer = match runtime {
-            AgentRuntime::Simulated => None,
-            AgentRuntime::Antigravity
-            | AgentRuntime::CodeBuddy
-            | AgentRuntime::CursorCli
-            | AgentRuntime::ClaudeCode
-            | AgentRuntime::Codex
-            | AgentRuntime::GeminiCli
-            | AgentRuntime::OpenCode
-            | AgentRuntime::Aider
-            | AgentRuntime::Shell => {
-                let cmd_line =
-                    resolve_runtime_command(&runtime, model.as_deref(), custom_cmd.as_deref());
-                match self.spawn_pty_process(bot_id, &runtime, sandbox_mode, &workdir, &cmd_line) {
-                    Ok(handle) => {
-                        let w = handle.writer.clone();
-                        if let Some(entry) = self.bots.write().await.get_mut(bot_id) {
-                            entry.pty = Some(handle);
-                        }
-                        Some(w)
-                    }
-                    Err(err) => {
-                        warn!("PTY spawn failed for {bot_id}: {err}; falling back to simulated");
-                        None
-                    }
-                }
-            }
-        };
-
         let should_attach_cdp = enable_cdp
             .unwrap_or_else(|| preview_url.starts_with("http://") || preview_url.starts_with("https://"));
 
@@ -464,13 +439,49 @@ impl BotManager {
             });
         }
 
-        if let Some(writer) = pty_writer {
-            if let Ok(mut guard) = writer.lock() {
-                let _ = writeln!(guard, "{effective_prompt}");
-                let _ = guard.flush();
-            }
-        } else {
+        if runtime == AgentRuntime::Simulated {
             self.spawn_simulated_turn(bot_id.to_string(), goal);
+            return;
+        }
+
+        if supports_structured_headless(&runtime, custom_cmd.as_deref()) {
+            self.spawn_structured_turn(
+                bot_id.to_string(),
+                runtime,
+                model,
+                sandbox_mode,
+                workdir,
+                effective_prompt,
+            );
+            return;
+        }
+
+        let (program, args) =
+            resolve_runtime_binary_and_args(&runtime, model.as_deref(), custom_cmd.as_deref());
+        match self.spawn_pty_process(bot_id, &runtime, sandbox_mode, &workdir, &program, &args) {
+            Ok(handle) => {
+                let writer = handle.writer.clone();
+                if let Some(entry) = self.bots.write().await.get_mut(bot_id) {
+                    entry.pty = Some(handle);
+                }
+                // Give interactive CLIs a brief moment to attach stdin before submitting the initial prompt
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                if let Ok(mut guard) = writer.lock() {
+                    let _ = write!(guard, "{effective_prompt}\r");
+                    let _ = guard.flush();
+                };
+            }
+            Err(err) => {
+                warn!("PTY spawn failed for {bot_id}: {err}");
+                self.push_step(
+                    bot_id,
+                    "error",
+                    format!("Failed to start {program}: {err}"),
+                    Some(BotStatus::Error),
+                    Some(format!("Launch failed: {err}")),
+                )
+                .await;
+            }
         }
     }
 
@@ -658,7 +669,9 @@ impl BotManager {
             if let Some(pty) = &entry.pty {
                 return Ok(Some(pty.writer.clone()));
             }
-            if entry.state.runtime == AgentRuntime::Simulated {
+            if entry.state.runtime == AgentRuntime::Simulated
+                || supports_structured_headless(&entry.state.runtime, entry.custom_command.as_deref())
+            {
                 return Ok(None);
             }
             (
@@ -671,8 +684,9 @@ impl BotManager {
         };
 
         let (runtime, model, sandbox_mode, workdir, custom_cmd) = need_spawn;
-        let cmd_line = resolve_runtime_command(&runtime, model.as_deref(), custom_cmd.as_deref());
-        match self.spawn_pty_process(bot_id, &runtime, sandbox_mode, &workdir, &cmd_line) {
+        let (program, args) =
+            resolve_runtime_binary_and_args(&runtime, model.as_deref(), custom_cmd.as_deref());
+        match self.spawn_pty_process(bot_id, &runtime, sandbox_mode, &workdir, &program, &args) {
             Ok(handle) => {
                 let writer = handle.writer.clone();
                 let mut map = self.bots.write().await;
@@ -680,11 +694,12 @@ impl BotManager {
                     entry.pty = Some(handle);
                 }
                 info!("Auto-resumed real PTY session for persisted bot {bot_id}");
+                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
                 Ok(Some(writer))
             }
             Err(err) => {
-                warn!("Could not auto-resume PTY for {bot_id}: {err}");
-                Ok(None)
+                warn!("Could not spawn PTY for {bot_id}: {err}");
+                Err(format!("Failed to start {program}: {err}"))
             }
         }
     }
@@ -712,8 +727,6 @@ impl BotManager {
             .await;
             return Err(reason);
         }
-
-        let writer = self.ensure_pty_writer(bot_id).await?;
 
         let now = Utc::now();
         let step_id = Uuid::new_v4().to_string();
@@ -749,7 +762,7 @@ impl BotManager {
             timestamp: now,
         };
 
-        let (repo_path, workdir) = {
+        let (repo_path, workdir, runtime, model, sandbox_mode, custom_cmd) = {
             let mut map = self.bots.write().await;
             let entry = map
                 .get_mut(bot_id)
@@ -780,6 +793,10 @@ impl BotManager {
             (
                 PathBuf::from(&entry.state.repo_path),
                 PathBuf::from(&entry.state.workdir),
+                entry.state.runtime.clone(),
+                entry.state.model.clone(),
+                entry.state.sandbox_mode,
+                entry.custom_command.clone(),
             )
         };
 
@@ -798,13 +815,43 @@ impl BotManager {
             expanded.push_str(&att_lines.join("\n"));
         }
 
-        if let Some(writer) = writer {
-            if let Ok(mut guard) = writer.lock() {
-                let _ = writeln!(guard, "{expanded}");
-                let _ = guard.flush();
-            }
-        } else {
+        if runtime == AgentRuntime::Simulated {
             self.spawn_simulated_turn(bot_id.to_string(), text);
+            return Ok(());
+        }
+
+        if supports_structured_headless(&runtime, custom_cmd.as_deref()) {
+            self.spawn_structured_turn(
+                bot_id.to_string(),
+                runtime,
+                model,
+                sandbox_mode,
+                workdir,
+                expanded,
+            );
+            return Ok(());
+        }
+
+        match self.ensure_pty_writer(bot_id).await {
+            Ok(Some(writer)) => {
+                if let Ok(mut guard) = writer.lock() {
+                    let _ = write!(guard, "{expanded}\r");
+                    let _ = guard.flush();
+                }
+            }
+            Ok(None) => {
+                self.spawn_simulated_turn(bot_id.to_string(), text);
+            }
+            Err(err) => {
+                self.push_step(
+                    bot_id,
+                    "error",
+                    err.clone(),
+                    Some(BotStatus::Error),
+                    Some(err),
+                )
+                .await;
+            }
         }
 
         Ok(())
@@ -1862,7 +1909,8 @@ impl BotManager {
         runtime: &AgentRuntime,
         sandbox_mode: SandboxMode,
         workdir: &Path,
-        command_line: &str,
+        program: &str,
+        args: &[String],
     ) -> Result<PtyHandle, String> {
         let pty_system = native_pty_system();
         let pair = pty_system
@@ -1874,13 +1922,9 @@ impl BotManager {
             })
             .map_err(|e| e.to_string())?;
 
-        let mut parts = command_line.split_whitespace();
-        let program = parts.next().ok_or_else(|| "Empty command".to_string())?;
-        let args: Vec<String> = parts.map(String::from).collect();
-
         let cmd = build_sandboxed_command(
             program,
-            &args,
+            args,
             workdir,
             sandbox_mode,
             bot_id,
@@ -1931,12 +1975,283 @@ impl BotManager {
                     }
                 }
             }
+
+            // Clear dead PTY handle so subsequent turns spawn a fresh process cleanly
+            let bot_id_c = bot_id_owned.clone();
+            let mgr_c = manager.clone();
+            rt_handle.spawn(async move {
+                let mut should_schedule = false;
+                {
+                    let mut map = mgr_c.bots.write().await;
+                    if let Some(entry) = map.get_mut(&bot_id_c) {
+                        entry.pty = None;
+                        if entry.state.status.is_active() {
+                            entry.state.status = BotStatus::Done;
+                            entry.state.updated_at = Utc::now();
+                            let snapshot = entry.state.clone();
+                            let _ = mgr_c.storage.upsert_bot(&snapshot);
+                            let _ = mgr_c
+                                .events
+                                .send(ServerEvent::BotUpdated { bot: snapshot });
+                            should_schedule = true;
+                        }
+                    }
+                }
+                if should_schedule {
+                    mgr_c.schedule_queued_bots().await;
+                }
+            });
         });
 
         Ok(PtyHandle {
             writer: writer_arc,
             master: master_arc,
         })
+    }
+
+    /// Executes a single turn for CLIs that support structured JSONL streaming (`cursor-agent`,
+    /// `claude`, `codex`), automatically capturing and resuming the CLI's session/thread ID
+    /// across multi-turn conversations.
+    fn spawn_structured_turn(
+        &self,
+        bot_id: String,
+        runtime: AgentRuntime,
+        model: Option<String>,
+        sandbox_mode: SandboxMode,
+        workdir: PathBuf,
+        prompt: String,
+    ) {
+        let manager = self.clone();
+        tokio::spawn(async move {
+            let existing_session_id = {
+                let map = manager.bots.read().await;
+                map.get(&bot_id).and_then(|e| e.cli_session_id.clone())
+            };
+
+            let (program, args) = build_structured_cli_invocation(
+                &runtime,
+                model.as_deref(),
+                existing_session_id.as_deref(),
+                &prompt,
+            );
+
+            let resolved = crate::runtimes::find_binary(&program);
+            let exec_bin = match resolved {
+                Some(p) => p.display().to_string(),
+                None => {
+                    manager
+                        .push_step(
+                            &bot_id,
+                            "error",
+                            format!(
+                                "CLI `{program}` was not found on PATH. Install it from Settings → Agent CLIs and click Refresh."
+                            ),
+                            Some(BotStatus::Error),
+                            Some(format!("CLI `{program}` not installed")),
+                        )
+                        .await;
+                    return;
+                }
+            };
+
+            let mut cmd = build_std_command(
+                &exec_bin,
+                &args,
+                &workdir,
+                sandbox_mode,
+                &bot_id,
+                manager.daemon_port,
+            );
+            cmd.stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+
+            let rt_handle = tokio::runtime::Handle::current();
+            let bot_id_bg = bot_id.clone();
+            let mgr_bg = manager.clone();
+
+            let result = tokio::task::spawn_blocking(move || -> Result<(bool, String, bool), String> {
+                let mut child = cmd
+                    .spawn()
+                    .map_err(|e| format!("Failed to spawn `{exec_bin}`: {e}"))?;
+
+                let stdout = child
+                    .stdout
+                    .take()
+                    .ok_or_else(|| "Failed to capture CLI stdout".to_string())?;
+                let mut stderr = child.stderr.take();
+
+                let stderr_handle = std::thread::spawn(move || {
+                    let mut buf = String::new();
+                    if let Some(mut pipe) = stderr.take() {
+                        let _ = pipe.read_to_string(&mut buf);
+                    }
+                    buf
+                });
+
+                let reader = BufReader::new(stdout);
+                let mut emitted_bot_reply = false;
+                let mut last_assistant_text = String::new();
+
+                for line_res in reader.lines() {
+                    let Ok(line) = line_res else { break };
+                    let trimmed = line.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+
+                    let _ = mgr_bg.events.send(ServerEvent::BotTerminalChunk {
+                        bot_id: bot_id_bg.clone(),
+                        chunk: format!("{line}\r\n"),
+                    });
+
+                    let parsed = parse_structured_cli_line(trimmed);
+
+                    if let Some(sid) = parsed.session_id {
+                        let mgr_c = mgr_bg.clone();
+                        let id_c = bot_id_bg.clone();
+                        rt_handle.spawn(async move {
+                            let mut map = mgr_c.bots.write().await;
+                            if let Some(entry) = map.get_mut(&id_c) {
+                                entry.cli_session_id = Some(sid);
+                            }
+                        });
+                    }
+
+                    if let Some(tool_msg) = parsed.tool_activity {
+                        let mgr_c = mgr_bg.clone();
+                        let id_c = bot_id_bg.clone();
+                        rt_handle.spawn(async move {
+                            mgr_c
+                                .push_step(
+                                    &id_c,
+                                    "tool",
+                                    tool_msg.clone(),
+                                    Some(BotStatus::Coding),
+                                    Some(truncate(&tool_msg, 80)),
+                                )
+                                .await;
+                        });
+                    }
+
+                    if let Some(err_msg) = parsed.error_text {
+                        emitted_bot_reply = true;
+                        let mgr_c = mgr_bg.clone();
+                        let id_c = bot_id_bg.clone();
+                        rt_handle.spawn(async move {
+                            mgr_c
+                                .push_step(
+                                    &id_c,
+                                    "error",
+                                    err_msg.clone(),
+                                    Some(BotStatus::Error),
+                                    Some(truncate(&err_msg, 80)),
+                                )
+                                .await;
+                        });
+                    }
+
+                    if let Some(reply_text) = parsed.assistant_text {
+                        let clean = reply_text.trim().to_string();
+                        if !clean.is_empty() && clean != last_assistant_text {
+                            last_assistant_text = clean.clone();
+                            emitted_bot_reply = true;
+                            let mgr_c = mgr_bg.clone();
+                            let id_c = bot_id_bg.clone();
+                            rt_handle.spawn(async move {
+                                mgr_c
+                                    .push_step(
+                                        &id_c,
+                                        "bot",
+                                        clean.clone(),
+                                        Some(BotStatus::Thinking),
+                                        Some(truncate(&clean, 80)),
+                                    )
+                                    .await;
+                            });
+                        }
+                    }
+                }
+
+                let status = child
+                    .wait()
+                    .map_err(|e| format!("Failed waiting for CLI exit: {e}"))?;
+                let stderr_text = stderr_handle.join().unwrap_or_default();
+                Ok((status.success(), strip_ansi_basic(&stderr_text), emitted_bot_reply))
+            })
+            .await;
+
+            match result {
+                Ok(Ok((ok, stderr_text, emitted_reply))) => {
+                    if !stderr_text.trim().is_empty() {
+                        let _ = manager.events.send(ServerEvent::BotTerminalChunk {
+                            bot_id: bot_id.clone(),
+                            chunk: format!("{stderr_text}\r\n"),
+                        });
+                    }
+                    if !ok && !emitted_reply {
+                        let msg = if stderr_text.trim().is_empty() {
+                            "CLI exited with a non-zero status without output.".to_string()
+                        } else {
+                            stderr_text.trim().to_string()
+                        };
+                        manager
+                            .push_step(
+                                &bot_id,
+                                "error",
+                                msg.clone(),
+                                Some(BotStatus::Error),
+                                Some(truncate(&msg, 80)),
+                            )
+                            .await;
+                    } else if ok {
+                        let mut should_schedule = false;
+                        {
+                            let mut map = manager.bots.write().await;
+                            if let Some(entry) = map.get_mut(&bot_id) {
+                                if entry.state.status != BotStatus::Error {
+                                    entry.state.status = BotStatus::Done;
+                                    entry.state.updated_at = Utc::now();
+                                    let snapshot = entry.state.clone();
+                                    let _ = manager.storage.upsert_bot(&snapshot);
+                                    let _ = manager
+                                        .events
+                                        .send(ServerEvent::BotUpdated { bot: snapshot });
+                                    should_schedule = true;
+                                }
+                            }
+                        }
+                        let _ = manager.get_diff(&bot_id).await;
+                        manager.notify_parent_on_done(&bot_id).await;
+                        if should_schedule {
+                            manager.schedule_queued_bots().await;
+                        }
+                    }
+                }
+                Ok(Err(err)) => {
+                    manager
+                        .push_step(
+                            &bot_id,
+                            "error",
+                            err.clone(),
+                            Some(BotStatus::Error),
+                            Some(truncate(&err, 80)),
+                        )
+                        .await;
+                }
+                Err(join_err) => {
+                    manager
+                        .push_step(
+                            &bot_id,
+                            "error",
+                            format!("CLI runner task panicked: {join_err}"),
+                            Some(BotStatus::Error),
+                            Some("CLI runner failed".into()),
+                        )
+                        .await;
+                }
+            }
+        });
     }
 
     async fn apply_cli_signal(&self, bot_id: &str, signal: crate::cli_parser::ParsedCliSignal) {
@@ -2201,54 +2516,313 @@ impl BotManager {
     }
 }
 
+fn supports_structured_headless(runtime: &AgentRuntime, custom: Option<&str>) -> bool {
+    if custom.map(str::trim).is_some_and(|s| !s.is_empty()) {
+        return false;
+    }
+    matches!(
+        runtime,
+        AgentRuntime::CursorCli | AgentRuntime::ClaudeCode | AgentRuntime::Codex
+    )
+}
+
+fn build_structured_cli_invocation(
+    runtime: &AgentRuntime,
+    model: Option<&str>,
+    session_id: Option<&str>,
+    prompt: &str,
+) -> (String, Vec<String>) {
+    let clean_model = model
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
+
+    let candidates: &[&str] = match runtime {
+        AgentRuntime::CursorCli => &["cursor-agent", "agent"],
+        AgentRuntime::ClaudeCode => &["claude"],
+        AgentRuntime::Codex => &["codex"],
+        _ => &["claude"],
+    };
+    let program = candidates
+        .iter()
+        .find(|b| crate::runtimes::find_binary(b).is_some())
+        .copied()
+        .unwrap_or(candidates[0])
+        .to_string();
+
+    let mut args = Vec::new();
+    match runtime {
+        AgentRuntime::CursorCli => {
+            args.push("-p".into());
+            args.push("--output-format".into());
+            args.push("stream-json".into());
+            args.push("--trust".into());
+            if let Some(m) = clean_model {
+                args.push("--model".into());
+                args.push(m.into());
+            }
+            if let Some(sid) = session_id {
+                args.push("--resume".into());
+                args.push(sid.into());
+            }
+            args.push(prompt.into());
+        }
+        AgentRuntime::ClaudeCode => {
+            args.push("-p".into());
+            args.push("--output-format".into());
+            args.push("stream-json".into());
+            args.push("--verbose".into());
+            if let Some(m) = clean_model {
+                args.push("--model".into());
+                args.push(m.into());
+            }
+            if let Some(sid) = session_id {
+                args.push("--resume".into());
+                args.push(sid.into());
+            }
+            args.push(prompt.into());
+        }
+        AgentRuntime::Codex => {
+            args.push("exec".into());
+            if let Some(sid) = session_id {
+                args.push("resume".into());
+                args.push(sid.into());
+            }
+            args.push("--json".into());
+            if let Some(m) = clean_model {
+                args.push("--model".into());
+                args.push(m.into());
+            }
+            args.push(prompt.into());
+        }
+        _ => {
+            args.push(prompt.into());
+        }
+    }
+
+    (program, args)
+}
+
+#[derive(Default, Debug, PartialEq, Eq)]
+struct ParsedStructuredLine {
+    session_id: Option<String>,
+    assistant_text: Option<String>,
+    tool_activity: Option<String>,
+    error_text: Option<String>,
+}
+
+fn extract_content_text(val: &serde_json::Value) -> Option<String> {
+    if let Some(s) = val.as_str() {
+        let t = s.trim();
+        return if t.is_empty() {
+            None
+        } else {
+            Some(t.to_string())
+        };
+    }
+    if let Some(arr) = val.as_array() {
+        let mut parts = Vec::new();
+        for item in arr {
+            if let Some(s) = item.as_str() {
+                if !s.trim().is_empty() {
+                    parts.push(s.trim().to_string());
+                }
+            } else if let Some(obj) = item.as_object() {
+                if obj.get("type").and_then(|v| v.as_str()) == Some("text") {
+                    if let Some(t) = obj.get("text").and_then(|v| v.as_str()) {
+                        if !t.trim().is_empty() {
+                            parts.push(t.trim().to_string());
+                        }
+                    }
+                }
+            }
+        }
+        if !parts.is_empty() {
+            return Some(parts.join("\n\n"));
+        }
+    }
+    None
+}
+
+fn parse_structured_cli_line(line: &str) -> ParsedStructuredLine {
+    let trimmed = line.trim();
+    if trimmed.is_empty() {
+        return ParsedStructuredLine::default();
+    }
+
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) else {
+        let clean = strip_ansi_basic(trimmed);
+        if clean.trim().is_empty() {
+            return ParsedStructuredLine::default();
+        }
+        return ParsedStructuredLine {
+            assistant_text: Some(clean.trim().to_string()),
+            ..Default::default()
+        };
+    };
+
+    let mut out = ParsedStructuredLine::default();
+
+    // Capture session_id / thread_id for multi-turn --resume
+    for key in ["session_id", "sessionId", "thread_id", "threadId", "chatId"] {
+        if let Some(sid) = val.get(key).and_then(|v| v.as_str()) {
+            if !sid.trim().is_empty() {
+                out.session_id = Some(sid.trim().to_string());
+                break;
+            }
+        }
+    }
+
+    let event_type = val.get("type").and_then(|v| v.as_str()).unwrap_or("");
+
+    match event_type {
+        "error" => {
+            if let Some(msg) = val
+                .get("message")
+                .or_else(|| val.get("error"))
+                .and_then(|v| v.as_str())
+            {
+                out.error_text = Some(msg.to_string());
+            }
+        }
+        "assistant" => {
+            if let Some(msg) = val.get("message") {
+                if let Some(content) = msg.get("content") {
+                    if let Some(arr) = content.as_array() {
+                        for item in arr {
+                            if item.get("type").and_then(|v| v.as_str()) == Some("tool_use") {
+                                if let Some(name) = item.get("name").and_then(|v| v.as_str()) {
+                                    out.tool_activity = Some(format!("Running tool: {name}"));
+                                }
+                            }
+                        }
+                    }
+                    out.assistant_text = extract_content_text(content);
+                }
+            } else if let Some(text) = val
+                .get("text")
+                .or_else(|| val.get("content"))
+                .and_then(extract_content_text)
+            {
+                out.assistant_text = Some(text);
+            }
+        }
+        "tool_call" | "tool_use" => {
+            let name = val
+                .get("name")
+                .or_else(|| val.get("tool_name"))
+                .or_else(|| val.get("subtype"))
+                .and_then(|v| v.as_str())
+                .unwrap_or("tool");
+            out.tool_activity = Some(format!("Running tool: {name}"));
+        }
+        "result" => {
+            if val.get("is_error").and_then(|v| v.as_bool()) == Some(true) {
+                if let Some(res) = val.get("result").and_then(|v| v.as_str()) {
+                    out.error_text = Some(res.to_string());
+                }
+            } else if let Some(res) = val.get("result").and_then(extract_content_text) {
+                out.assistant_text = Some(res);
+            }
+        }
+        "item.completed" | "item.created" => {
+            if let Some(item) = val.get("item") {
+                let item_type = item.get("type").and_then(|v| v.as_str()).unwrap_or("");
+                if item_type == "agent_message" || item_type == "message" {
+                    out.assistant_text = item
+                        .get("text")
+                        .or_else(|| item.get("content"))
+                        .and_then(extract_content_text);
+                } else if item_type == "command_execution" {
+                    if let Some(cmd) = item.get("command").and_then(|v| v.as_str()) {
+                        out.tool_activity = Some(format!("Ran: {}", truncate(cmd, 70)));
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+
+    out
+}
+
+fn resolve_runtime_binary_and_args(
+    runtime: &AgentRuntime,
+    model: Option<&str>,
+    custom: Option<&str>,
+) -> (String, Vec<String>) {
+    if let Some(c) = custom.filter(|s| !s.trim().is_empty()) {
+        let mut parts = c.split_whitespace();
+        let prog = parts.next().unwrap_or("").to_string();
+        let mut args: Vec<String> = parts.map(String::from).collect();
+        if !matches!(runtime, AgentRuntime::Shell | AgentRuntime::Simulated) {
+            if let Some(m) = model
+                .map(str::trim)
+                .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"))
+            {
+                if !args.iter().any(|a| a == "--model" || a == "-m") {
+                    args.push("--model".into());
+                    args.push(m.into());
+                }
+            }
+        }
+        return (prog, args);
+    }
+
+    if *runtime == AgentRuntime::Shell {
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "bash".into());
+        let prog = crate::runtimes::find_binary(&shell)
+            .map(|p| p.display().to_string())
+            .unwrap_or(shell);
+        return (prog, vec![]);
+    }
+    if *runtime == AgentRuntime::Simulated {
+        return (String::new(), vec![]);
+    }
+
+    let candidates: &[&str] = match runtime {
+        AgentRuntime::Antigravity => &["agy"],
+        AgentRuntime::CodeBuddy => &["codebuddy", "cbc"],
+        AgentRuntime::CursorCli => &["cursor-agent", "agent"],
+        AgentRuntime::ClaudeCode => &["claude"],
+        AgentRuntime::Codex => &["codex"],
+        AgentRuntime::GeminiCli => &["gemini"],
+        AgentRuntime::OpenCode => &["opencode"],
+        AgentRuntime::Aider => &["aider"],
+        AgentRuntime::Shell | AgentRuntime::Simulated => &[],
+    };
+
+    let mut prog = candidates.first().copied().unwrap_or("").to_string();
+    for bin in candidates {
+        if let Some(path) = crate::runtimes::find_binary(bin) {
+            prog = path.display().to_string();
+            break;
+        }
+    }
+
+    let mut args = Vec::new();
+    if let Some(m) = model
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"))
+    {
+        args.push("--model".into());
+        args.push(m.into());
+    }
+
+    (prog, args)
+}
+
+#[allow(dead_code)]
 fn resolve_runtime_command(
     runtime: &AgentRuntime,
     model: Option<&str>,
     custom: Option<&str>,
 ) -> String {
-    let base = if let Some(c) = custom.filter(|s| !s.trim().is_empty()) {
-        c.trim().to_string()
+    let (prog, args) = resolve_runtime_binary_and_args(runtime, model, custom);
+    if args.is_empty() {
+        prog
     } else {
-        let candidates: Vec<&str> = match runtime {
-            AgentRuntime::Antigravity => vec!["agy"],
-            AgentRuntime::CodeBuddy => vec!["codebuddy", "cbc"],
-            AgentRuntime::CursorCli => vec!["cursor-agent", "agent"],
-            AgentRuntime::ClaudeCode => vec!["claude"],
-            AgentRuntime::Codex => vec!["codex"],
-            AgentRuntime::GeminiCli => vec!["gemini"],
-            AgentRuntime::OpenCode => vec!["opencode"],
-            AgentRuntime::Aider => vec!["aider"],
-            AgentRuntime::Shell => {
-                let shell = std::env::var("SHELL").unwrap_or_else(|_| "bash".into());
-                return crate::runtimes::find_binary(&shell)
-                    .map(|p| p.display().to_string())
-                    .unwrap_or(shell);
-            }
-            AgentRuntime::Simulated => return String::new(),
-        };
-        let mut found = candidates[0].to_string();
-        for bin in &candidates {
-            if let Some(path) = crate::runtimes::find_binary(bin) {
-                found = path.display().to_string();
-                break;
-            }
-        }
-        found
-    };
-
-    if matches!(runtime, AgentRuntime::Shell | AgentRuntime::Simulated) {
-        return base;
+        format!("{prog} {}", args.join(" "))
     }
-
-    if let Some(m) = model
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"))
-    {
-        if !base.contains("--model") && !base.contains(" -m ") {
-            return format!("{base} --model {m}");
-        }
-    }
-    base
 }
 
 fn truncate(s: &str, max_chars: usize) -> String {
@@ -2604,5 +3178,44 @@ mod tests {
 
         let _ = mgr.remove_bot(&bot.id).await;
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn structured_cli_invocation_and_stream_json_parsing() {
+        let (_, args_t1) = build_structured_cli_invocation(
+            &AgentRuntime::CursorCli,
+            Some("claude-4.6-sonnet"),
+            None,
+            "Explain main.rs",
+        );
+        assert!(args_t1.contains(&"-p".to_string()));
+        assert!(args_t1.contains(&"stream-json".to_string()));
+        assert!(args_t1.contains(&"--model".to_string()));
+        assert!(args_t1.contains(&"claude-4.6-sonnet".to_string()));
+        assert!(!args_t1.contains(&"--resume".to_string()));
+
+        let (_, args_t2) = build_structured_cli_invocation(
+            &AgentRuntime::CursorCli,
+            None,
+            Some("sess-abc-123"),
+            "Now add unit tests",
+        );
+        assert!(args_t2.contains(&"--resume".to_string()));
+        assert!(args_t2.contains(&"sess-abc-123".to_string()));
+
+        let parsed = parse_structured_cli_line(
+            r#"{"type":"assistant","session_id":"sess-abc-123","message":{"content":[{"type":"text","text":"Hello from Cursor CLI"}]}}"#,
+        );
+        assert_eq!(parsed.session_id.as_deref(), Some("sess-abc-123"));
+        assert_eq!(
+            parsed.assistant_text.as_deref(),
+            Some("Hello from Cursor CLI")
+        );
+
+        let parsed_codex = parse_structured_cli_line(
+            r#"{"type":"item.completed","thread_id":"th-99","item":{"type":"agent_message","text":"Done!"}}"#,
+        );
+        assert_eq!(parsed_codex.session_id.as_deref(), Some("th-99"));
+        assert_eq!(parsed_codex.assistant_text.as_deref(), Some("Done!"));
     }
 }

@@ -200,6 +200,11 @@ export interface BotState {
   diff_files?: number
   diff_additions?: number
   diff_deletions?: number
+  queued_prompts?: string[]
+  streaming_thought?: string | null
+  streaming_reply?: string | null
+  context_tokens?: number
+  context_window?: number
   steps: BotTimelineStep[]
   checkpoints?: BotCheckpoint[]
   annotations: VisualAnnotation[]
@@ -382,6 +387,13 @@ export type ServerEvent =
   | { type: 'pong' }
   | { type: 'snapshot'; bots: BotState[] }
   | { type: 'bot_updated'; bot: BotState }
+  | {
+      type: 'bot_stream_draft'
+      bot_id: string
+      streaming_thought?: string | null
+      streaming_reply?: string | null
+      context_tokens: number
+    }
   | { type: 'bot_terminal_chunk'; bot_id: string; chunk: string }
   | {
       type: 'bot_viewport_frame'

@@ -182,6 +182,20 @@ export function useDaemon() {
               return [msg.bot, ...prev]
             })
             break
+          case 'bot_stream_draft':
+            setBots((prev) =>
+              prev.map((b) =>
+                b.id === msg.bot_id
+                  ? {
+                      ...b,
+                      streaming_thought: msg.streaming_thought,
+                      streaming_reply: msg.streaming_reply,
+                      context_tokens: msg.context_tokens
+                    }
+                  : b
+              )
+            )
+            break
           case 'bot_removed':
             setBots((prev) => prev.filter((b) => b.id !== msg.bot_id))
             setViewportFrames((prev) => {
@@ -792,6 +806,69 @@ export function useDaemon() {
     [apiFetch]
   )
 
+  const steerBot = useCallback(
+    async (botId: string, text: string) => {
+      const res = await apiFetch(`/api/bots/${botId}/steer`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text })
+      })
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string }
+        throw new Error(err.error || 'Failed to steer Bot')
+      }
+    },
+    [apiFetch]
+  )
+
+  const compactBot = useCallback(
+    async (botId: string) => {
+      const res = await apiFetch(`/api/bots/${botId}/compact`, {
+        method: 'POST'
+      })
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string }
+        throw new Error(err.error || 'Failed to compact context')
+      }
+      return (await res.json()) as BotState
+    },
+    [apiFetch]
+  )
+
+  const clearQueue = useCallback(
+    async (botId: string) => {
+      const res = await apiFetch(`/api/bots/${botId}/queue`, {
+        method: 'DELETE'
+      })
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string }
+        throw new Error(err.error || 'Failed to clear queue')
+      }
+      return (await res.json()) as BotState
+    },
+    [apiFetch]
+  )
+
+  const replyOrchestrationMessage = useCallback(
+    async (replyToId: string, body: string, fromBotId?: string) => {
+      const res = await apiFetch('/api/orchestration/reply', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          reply_to_id: replyToId,
+          from_bot_id: fromBotId ?? null,
+          body
+        })
+      })
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string }
+        throw new Error(err.error || 'Failed to reply to orchestration message')
+      }
+      return (await res.json()) as Record<string, unknown>
+    },
+    [apiFetch]
+  )
+
   return {
     connected,
     snapshotLoaded,
@@ -806,6 +883,10 @@ export function useDaemon() {
     viewportFrames,
     createBot,
     sendMessage,
+    steerBot,
+    compactBot,
+    clearQueue,
+    replyOrchestrationMessage,
     uploadAttachment,
     rewindCheckpoint,
     sendTerminalInput,

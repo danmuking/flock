@@ -43,6 +43,10 @@ export const App: React.FC = () => {
     updateBotModel,
     updateBotSandbox,
     fetchDiff,
+    steerBot,
+    compactBot,
+    clearQueue,
+    replyOrchestrationMessage,
     mergeBot,
     createPr,
     verifyBot,
@@ -548,6 +552,14 @@ export const App: React.FC = () => {
                 writeFile(selectedBot.id, path, content)
               }
               onDeleteFile={(path) => deleteFile(selectedBot.id, path)}
+              onSteer={(text) => steerBot(selectedBot.id, text)}
+              onCompact={() => compactBot(selectedBot.id).then(() => undefined)}
+              onClearQueue={() => clearQueue(selectedBot.id).then(() => undefined)}
+              onReplyOrchestration={(replyToId, body) =>
+                replyOrchestrationMessage(replyToId, body, selectedBot.id).then(
+                  () => undefined
+                )
+              }
             />
           ) : (
             <section className="flex h-full w-full flex-col items-center justify-center bg-white px-6 dark:bg-[#09090B]">

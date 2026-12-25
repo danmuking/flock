@@ -266,6 +266,7 @@ impl BotManager {
             BotStatus::Thinking
         };
 
+        let context_window = infer_context_window(&runtime, model.as_deref());
         let bot_state = BotState {
             id: bot_id.clone(),
             name,
@@ -289,6 +290,11 @@ impl BotManager {
             diff_files: 0,
             diff_additions: 0,
             diff_deletions: 0,
+            queued_prompts: vec![],
+            streaming_thought: None,
+            streaming_reply: None,
+            context_tokens: 0,
+            context_window,
             steps: initial_step.iter().cloned().collect(),
             checkpoints: initial_checkpoint.iter().cloned().collect(),
             annotations: vec![],
@@ -734,6 +740,9 @@ impl BotManager {
             let mut thought_buf = String::new();
             let mut message_buf = String::new();
             let mut emitted_any_reply = false;
+            let mut last_draft_emit = std::time::Instant::now()
+                .checked_sub(std::time::Duration::from_millis(200))
+                .unwrap_or_else(std::time::Instant::now);
             let mut turn_result: Option<Result<serde_json::Value, String>> = None;
 
             loop {
@@ -746,6 +755,17 @@ impl BotManager {
                                     bot_id: bot_id.clone(),
                                     chunk,
                                 });
+                                if last_draft_emit.elapsed() >= std::time::Duration::from_millis(120) {
+                                    manager
+                                        .update_stream_draft(
+                                            &bot_id,
+                                            Some(thought_buf.clone()),
+                                            if message_buf.is_empty() { None } else { Some(message_buf.clone()) },
+                                            None,
+                                        )
+                                        .await;
+                                    last_draft_emit = std::time::Instant::now();
+                                }
                             }
                             Some(AcpTurnEvent::MessageChunk(chunk)) => {
                                 if !thought_buf.trim().is_empty() {
@@ -765,6 +785,27 @@ impl BotManager {
                                     bot_id: bot_id.clone(),
                                     chunk,
                                 });
+                                if last_draft_emit.elapsed() >= std::time::Duration::from_millis(120) {
+                                    manager
+                                        .update_stream_draft(
+                                            &bot_id,
+                                            None,
+                                            Some(message_buf.clone()),
+                                            None,
+                                        )
+                                        .await;
+                                    last_draft_emit = std::time::Instant::now();
+                                }
+                            }
+                            Some(AcpTurnEvent::TokenUsage(tokens)) => {
+                                manager
+                                    .update_stream_draft(
+                                        &bot_id,
+                                        if thought_buf.is_empty() { None } else { Some(thought_buf.clone()) },
+                                        if message_buf.is_empty() { None } else { Some(message_buf.clone()) },
+                                        Some(tokens),
+                                    )
+                                    .await;
                             }
                             Some(AcpTurnEvent::ToolCall { tool_call_id, title, kind, status, raw_input }) => {
                                 if !thought_buf.trim().is_empty() {
@@ -826,7 +867,7 @@ impl BotManager {
                                     )
                                     .await;
                             }
-                            Some(AcpTurnEvent::PermissionRequested { summary, .. }) => {
+                            Some(AcpTurnEvent::PermissionRequested { summary }) => {
                                 let mut map = manager.bots.write().await;
                                 if let Some(entry) = map.get_mut(&bot_id) {
                                     entry.state.status = BotStatus::NeedsInput;
@@ -858,6 +899,9 @@ impl BotManager {
                             match ev {
                                 AcpTurnEvent::ThoughtChunk(c) => thought_buf.push_str(&c),
                                 AcpTurnEvent::MessageChunk(c) => message_buf.push_str(&c),
+                                AcpTurnEvent::TokenUsage(t) => {
+                                    manager.update_stream_draft(&bot_id, None, None, Some(t)).await;
+                                }
                                 _ => {}
                             }
                         }
@@ -865,6 +909,9 @@ impl BotManager {
                     }
                 }
             }
+
+            // Clear live streaming draft before persisting final steps
+            manager.update_stream_draft(&bot_id, None, None, None).await;
 
             if !thought_buf.trim().is_empty() {
                 manager
@@ -895,6 +942,8 @@ impl BotManager {
                             if entry.state.status != BotStatus::Error {
                                 entry.state.status = BotStatus::Done;
                                 entry.state.pending_approval = None;
+                                entry.state.streaming_thought = None;
+                                entry.state.streaming_reply = None;
                                 entry.state.updated_at = Utc::now();
                                 let snap = entry.state.clone();
                                 let _ = manager.storage.upsert_bot(&snap);
@@ -908,7 +957,7 @@ impl BotManager {
                     if should_schedule {
                         manager.schedule_queued_bots().await;
                     }
-                    manager.drain_mailbox_if_settled(&bot_id).await;
+                    manager.drain_next_queued_or_mailbox(&bot_id).await;
                 }
                 Err(err) => {
                     manager.finalize_native_subagent_tasks(&bot_id, false).await;
@@ -932,7 +981,7 @@ impl BotManager {
                         .settle_worker_turn_end(&bot_id, false, Some(err))
                         .await;
                     manager.schedule_queued_bots().await;
-                    manager.drain_mailbox_if_settled(&bot_id).await;
+                    manager.drain_next_queued_or_mailbox(&bot_id).await;
                 }
             }
         });
@@ -1529,6 +1578,35 @@ impl BotManager {
         let step_id = Uuid::new_v4().to_string();
 
         // Capture a non-destructive Git checkpoint of the worktree BEFORE this user turn runs
+        // Serial Turn Queue (Orca-aligned): if this Bot is actively running a turn,
+        // queue the prompt FIFO instead of spawning a competing turn.
+        {
+            let mut map = self.bots.write().await;
+            let entry = map
+                .get_mut(bot_id)
+                .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+            if entry.state.status.is_active() {
+                let queued_text = if !attachments.is_empty() {
+                    let att_lines: Vec<String> = attachments
+                        .iter()
+                        .map(|a| format!("[Attached image ({}): {}]", a.filename, a.path))
+                        .collect();
+                    if text.trim().is_empty() {
+                        att_lines.join("\n")
+                    } else {
+                        format!("{text}\n\n{}", att_lines.join("\n"))
+                    }
+                } else {
+                    text
+                };
+                entry.state.queued_prompts.push(queued_text);
+                entry.state.updated_at = Utc::now();
+                let snapshot = entry.state.clone();
+                let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
+                return Ok(());
+            }
+        }
+
         let workdir_for_ckpt = {
             let map = self.bots.read().await;
             map.get(bot_id).map(|e| PathBuf::from(&e.state.workdir))
@@ -1579,6 +1657,8 @@ impl BotManager {
             entry.state.status = BotStatus::Thinking;
             entry.state.pending_approval = None;
             entry.state.rate_limited = false;
+            entry.state.streaming_thought = None;
+            entry.state.streaming_reply = None;
             entry.verify_attempts = 0;
             entry.notified_parent = false;
             entry.state.summary = format!("Processing: {}", truncate(&text, 60));
@@ -1630,6 +1710,190 @@ impl BotManager {
         .await;
 
         Ok(())
+    }
+
+    /// Interrupt & Steer (Orca-aligned): cancels any active turn immediately (`session/cancel`
+    /// or Ctrl+C) and dispatches the steering instruction right away.
+    pub async fn steer_bot(&self, bot_id: &str, text: String) -> Result<(), String> {
+        let trimmed = text.trim().to_string();
+        if trimmed.is_empty() {
+            return Err("Steer message cannot be empty".into());
+        }
+        if let GuardDecision::Block { reason } = evaluate_command(&trimmed) {
+            return Err(reason);
+        }
+
+        {
+            let mut map = self.bots.write().await;
+            let entry = map
+                .get_mut(bot_id)
+                .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+            if let Some(acp) = &entry.acp {
+                acp.cancel();
+            }
+            if let Some(pty) = &entry.pty {
+                if let Ok(mut guard) = pty.writer.lock() {
+                    let _ = guard.write_all(&[0x03]);
+                    let _ = guard.flush();
+                }
+            }
+            entry.state.status = BotStatus::Idle;
+            entry.state.pending_approval = None;
+            entry.state.streaming_thought = None;
+            entry.state.streaming_reply = None;
+        }
+
+        self.send_message(bot_id, format!("[Steer] {trimmed}"))
+            .await
+    }
+
+    /// Clears all pending queued user prompts for a Bot.
+    pub async fn clear_queued_prompts(&self, bot_id: &str) -> Result<BotState, String> {
+        let snapshot = {
+            let mut map = self.bots.write().await;
+            let entry = map
+                .get_mut(bot_id)
+                .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+            entry.state.queued_prompts.clear();
+            entry.state.updated_at = Utc::now();
+            entry.state.clone()
+        };
+        let _ = self.events.send(ServerEvent::BotUpdated {
+            bot: snapshot.clone(),
+        });
+        Ok(snapshot)
+    }
+
+    /// Compacts a Bot's conversation context: resets the live session / token counter and injects
+    /// a distilled summary of recent turns into a fresh context window.
+    pub async fn compact_bot(&self, bot_id: &str) -> Result<BotState, String> {
+        let (summary_prompt, snapshot) = {
+            let mut map = self.bots.write().await;
+            let entry = map
+                .get_mut(bot_id)
+                .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+
+            let recent: Vec<String> = entry
+                .state
+                .steps
+                .iter()
+                .rev()
+                .filter(|s| matches!(s.kind.as_str(), "user" | "bot" | "handoff"))
+                .take(8)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+                .map(|s| format!("[{}] {}", s.kind, truncate(&s.text, 240)))
+                .collect();
+
+            if let Some(acp) = entry.acp.take() {
+                acp.terminate();
+            }
+            entry.cli_session_id = None;
+            entry.pty = None;
+            let prev_tokens = entry.state.context_tokens;
+            entry.state.context_tokens = 0;
+            entry.state.streaming_thought = None;
+            entry.state.streaming_reply = None;
+
+            let now = Utc::now();
+            let step = BotTimelineStep {
+                id: Uuid::new_v4().to_string(),
+                kind: "system".into(),
+                text: format!(
+                    "Compacted context (reset {} tokens -> fresh session with distilled handoff).",
+                    prev_tokens
+                ),
+                attachments: vec![],
+                timestamp: now,
+            };
+            entry.state.steps.push(step.clone());
+            entry.state.updated_at = now;
+            let snap = entry.state.clone();
+            let _ = self.storage.upsert_bot(&snap);
+            let _ = self.storage.insert_step(bot_id, &step);
+            let _ = self.events.send(ServerEvent::BotUpdated { bot: snap.clone() });
+
+            let prompt = format!(
+                "Context compacted. Continue from this distilled state (do not repeat old work, just acknowledge ready):\n{}",
+                recent.join("\n")
+            );
+            (prompt, snap)
+        };
+
+        if !snapshot.steps.is_empty() && snapshot.runtime != AgentRuntime::Shell {
+            let _ = self.send_message(bot_id, summary_prompt).await;
+        }
+        Ok(self.get_bot(bot_id).await.unwrap_or(snapshot))
+    }
+
+    /// Updates the in-memory live streaming draft and cumulative token count for a Bot,
+    /// broadcasting a lightweight `BotStreamDraft` event (and keeping `Snapshot` up to date).
+    async fn update_stream_draft(
+        &self,
+        bot_id: &str,
+        thought: Option<String>,
+        reply: Option<String>,
+        tokens: Option<u64>,
+    ) {
+        let payload = {
+            let mut map = self.bots.write().await;
+            let Some(entry) = map.get_mut(bot_id) else {
+                return;
+            };
+            entry.state.streaming_thought = thought.clone();
+            entry.state.streaming_reply = reply.clone();
+            if let Some(t) = tokens {
+                if t > entry.state.context_tokens {
+                    entry.state.context_tokens = t;
+                }
+            }
+            (
+                entry.state.streaming_thought.clone(),
+                entry.state.streaming_reply.clone(),
+                entry.state.context_tokens,
+            )
+        };
+        let _ = self.events.send(ServerEvent::BotStreamDraft {
+            bot_id: bot_id.to_string(),
+            streaming_thought: payload.0,
+            streaming_reply: payload.1,
+            context_tokens: payload.2,
+        });
+    }
+
+    /// Drains the next queued user prompt (FIFO) if any; otherwise drains parked orchestration mail.
+    fn drain_next_queued_or_mailbox<'a>(
+        &'a self,
+        bot_id: &'a str,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
+        Box::pin(async move {
+            let next_prompt: Option<String> = {
+                let mut map = self.bots.write().await;
+                match map.get_mut(bot_id) {
+                    Some(entry)
+                        if !entry.state.status.is_active()
+                            && !entry.state.queued_prompts.is_empty() =>
+                    {
+                        let p = entry.state.queued_prompts.remove(0);
+                        entry.state.updated_at = Utc::now();
+                        let snap = entry.state.clone();
+                        let _ = self.events.send(ServerEvent::BotUpdated { bot: snap });
+                        Some(p)
+                    }
+                    _ => None,
+                }
+            };
+
+            if let Some(prompt) = next_prompt {
+                if let Err(err) = self.send_message(bot_id, prompt).await {
+                    warn!("Failed to dispatch queued prompt for {bot_id}: {err}");
+                }
+                return;
+            }
+
+            self.drain_mailbox_if_settled(bot_id).await;
+        })
     }
 
     /// Saves an uploaded image attachment into the Bot's gitignored `.flock/attachments/` folder.
@@ -2959,6 +3223,16 @@ impl BotManager {
                         });
                     }
 
+                    if let Some(tokens) = parsed.usage_tokens {
+                        let mgr_c = mgr_bg.clone();
+                        let id_c = bot_id_bg.clone();
+                        rt_handle.spawn(async move {
+                            mgr_c
+                                .update_stream_draft(&id_c, None, None, Some(tokens))
+                                .await;
+                        });
+                    }
+
                     if let Some(reply_text) = parsed.assistant_text {
                         let clean = reply_text.trim().to_string();
                         if !clean.is_empty() && clean != last_assistant_text {
@@ -3018,6 +3292,8 @@ impl BotManager {
                             let mut map = manager.bots.write().await;
                             if let Some(entry) = map.get_mut(&bot_id) {
                                 entry.state.status = BotStatus::Error;
+                                entry.state.streaming_thought = None;
+                                entry.state.streaming_reply = None;
                                 entry.state.updated_at = Utc::now();
                                 let snapshot = entry.state.clone();
                                 let _ = manager.storage.upsert_bot(&snapshot);
@@ -3037,6 +3313,8 @@ impl BotManager {
                             if let Some(entry) = map.get_mut(&bot_id) {
                                 if entry.state.status != BotStatus::Error {
                                     entry.state.status = BotStatus::Done;
+                                    entry.state.streaming_thought = None;
+                                    entry.state.streaming_reply = None;
                                     entry.state.updated_at = Utc::now();
                                     let snapshot = entry.state.clone();
                                     let _ = manager.storage.upsert_bot(&snapshot);
@@ -3053,8 +3331,8 @@ impl BotManager {
                             manager.schedule_queued_bots().await;
                         }
                     }
-                    // Drain any orchestration mail that arrived while this Bot was busy
-                    manager.drain_mailbox_if_settled(&bot_id).await;
+                    // Drain next queued prompt or parked orchestration mail
+                    manager.drain_next_queued_or_mailbox(&bot_id).await;
                 }
                 Ok(Err(err)) => {
                     manager.finalize_native_subagent_tasks(&bot_id, false).await;
@@ -3070,7 +3348,7 @@ impl BotManager {
                     manager
                         .settle_worker_turn_end(&bot_id, false, Some(err))
                         .await;
-                    manager.drain_mailbox_if_settled(&bot_id).await;
+                    manager.drain_next_queued_or_mailbox(&bot_id).await;
                 }
                 Err(join_err) => {
                     let err_msg = format!("CLI runner task panicked: {join_err}");
@@ -3087,7 +3365,7 @@ impl BotManager {
                     manager
                         .settle_worker_turn_end(&bot_id, false, Some(err_msg))
                         .await;
-                    manager.drain_mailbox_if_settled(&bot_id).await;
+                    manager.drain_next_queued_or_mailbox(&bot_id).await;
                 }
             }
         });
@@ -3235,6 +3513,11 @@ impl BotManager {
                     diff_files: 0,
                     diff_additions: 0,
                     diff_deletions: 0,
+                    queued_prompts: vec![],
+                    streaming_thought: None,
+                    streaming_reply: None,
+                    context_tokens: 0,
+                    context_window: crate::protocol::default_context_window(),
                     steps: vec![init_step.clone()],
                     checkpoints: vec![],
                     annotations: vec![],
@@ -3345,7 +3628,7 @@ impl BotManager {
                     }
                 }
                 mgr.settle_worker_turn_end(&id_c, reached_done, None).await;
-                mgr.drain_mailbox_if_settled(&id_c).await;
+                mgr.drain_next_queued_or_mailbox(&id_c).await;
             });
         }
         if should_schedule {
@@ -3409,7 +3692,7 @@ impl BotManager {
                 }
                 mgr.settle_worker_turn_end(&id_c, reached_done, error_text)
                     .await;
-                mgr.drain_mailbox_if_settled(&id_c).await;
+                mgr.drain_next_queued_or_mailbox(&id_c).await;
             });
         }
         if should_schedule {
@@ -3820,6 +4103,20 @@ struct ParsedSubagentTask {
     summary: Option<String>,
 }
 
+fn infer_context_window(runtime: &AgentRuntime, model: Option<&str>) -> u64 {
+    let m = model.unwrap_or("").to_ascii_lowercase();
+    if m.contains("gemini") || m.contains("1m") || *runtime == AgentRuntime::GeminiCli {
+        return 1_000_000;
+    }
+    if m.contains("gpt-5") || m.contains("codex") || m.contains("o3") || m.contains("o4") {
+        return 400_000;
+    }
+    if m.contains("deepseek") {
+        return 128_000;
+    }
+    200_000
+}
+
 #[derive(Default, Debug, PartialEq, Eq)]
 struct ParsedStructuredLine {
     session_id: Option<String>,
@@ -3827,6 +4124,7 @@ struct ParsedStructuredLine {
     assistant_text: Option<String>,
     tool_activity: Option<String>,
     subagent_task: Option<ParsedSubagentTask>,
+    usage_tokens: Option<u64>,
     error_text: Option<String>,
 }
 
@@ -3981,6 +4279,30 @@ fn parse_structured_cli_line(line: &str) -> ParsedStructuredLine {
                 out.session_id = Some(sid.trim().to_string());
                 break;
             }
+        }
+    }
+
+    // Capture cumulative token usage for context window indicator
+    if let Some(usage) = val
+        .get("usage")
+        .or_else(|| val.pointer("/message/usage"))
+        .or_else(|| val.pointer("/result/usage"))
+    {
+        let total = usage
+            .get("total_tokens")
+            .or_else(|| usage.get("totalTokens"))
+            .and_then(|v| v.as_u64())
+            .unwrap_or_else(|| {
+                let inp = usage.get("input_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
+                let outp = usage.get("output_tokens").and_then(|v| v.as_u64()).unwrap_or(0);
+                let cache_read = usage
+                    .get("cache_read_input_tokens")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                inp + outp + cache_read
+            });
+        if total > 0 {
+            out.usage_tokens = Some(total);
         }
     }
 
@@ -4962,5 +5284,93 @@ mod tests {
                 .any(|s| s.kind == "handoff" && s.text.contains("composite index")),
             "Expected worker to receive coordinator reply wake card"
         );
+    }
+
+    #[tokio::test]
+    async fn queue_steer_streaming_draft_and_compact_lifecycle() {
+        let storage = Arc::new(Storage::open_in_memory().unwrap());
+        let manager = BotManager::with_max_concurrency(storage, 17420, 4);
+
+        let bot = manager
+            .create_bot(CreateBotRequest {
+                name: Some("Coder".into()),
+                goal: String::new(),
+                runtime: Some(AgentRuntime::Simulated),
+                model: Some("claude-sonnet-4-6".into()),
+                sandbox_mode: None,
+                parent_bot_id: None,
+                depends_on: vec![],
+                repo_path: None,
+                preview_url: None,
+                command: None,
+                enable_cdp: Some(false),
+            })
+            .await
+            .unwrap();
+        assert_eq!(bot.context_window, 200_000);
+
+        // Simulate active turn + live streaming draft + token usage
+        {
+            let mut map = manager.bots.write().await;
+            map.get_mut(&bot.id).unwrap().state.status = BotStatus::Coding;
+        }
+        manager
+            .update_stream_draft(
+                &bot.id,
+                Some("Inspecting auth middleware…".into()),
+                Some("Here is the fix:".into()),
+                Some(24_500),
+            )
+            .await;
+
+        let snap = manager.get_bot(&bot.id).await.unwrap();
+        assert_eq!(
+            snap.streaming_thought.as_deref(),
+            Some("Inspecting auth middleware…")
+        );
+        assert_eq!(snap.streaming_reply.as_deref(), Some("Here is the fix:"));
+        assert_eq!(snap.context_tokens, 24_500);
+
+        // Sending while active queues FIFO instead of competing
+        manager
+            .send_message(&bot.id, "Follow-up task 1".into())
+            .await
+            .unwrap();
+        manager
+            .send_message(&bot.id, "Follow-up task 2".into())
+            .await
+            .unwrap();
+        let queued = manager.get_bot(&bot.id).await.unwrap();
+        assert_eq!(
+            queued.queued_prompts,
+            vec!["Follow-up task 1", "Follow-up task 2"]
+        );
+
+        // Clear queue
+        let cleared = manager.clear_queued_prompts(&bot.id).await.unwrap();
+        assert!(cleared.queued_prompts.is_empty());
+
+        // Steer interrupts active turn immediately
+        manager
+            .steer_bot(&bot.id, "Switch to OAuth2 PKCE".into())
+            .await
+            .unwrap();
+        let steered = manager.get_bot(&bot.id).await.unwrap();
+        assert!(steered
+            .steps
+            .iter()
+            .any(|s| s.kind == "user" && s.text.contains("[Steer] Switch to OAuth2 PKCE")));
+
+        // Compact resets context_tokens and logs system step
+        {
+            let mut map = manager.bots.write().await;
+            map.get_mut(&bot.id).unwrap().state.status = BotStatus::Done;
+        }
+        let compacted = manager.compact_bot(&bot.id).await.unwrap();
+        assert_eq!(compacted.context_tokens, 0);
+        assert!(compacted
+            .steps
+            .iter()
+            .any(|s| s.kind == "system" && s.text.contains("Compacted context")));
     }
 }

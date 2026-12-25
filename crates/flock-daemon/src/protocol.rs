@@ -325,6 +325,21 @@ pub struct BotState {
     pub diff_additions: usize,
     #[serde(default)]
     pub diff_deletions: usize,
+    /// Pending user prompts queued while this Bot is actively running a turn.
+    #[serde(default)]
+    pub queued_prompts: Vec<String>,
+    /// Live in-flight thinking draft (synced on WS Snapshot so tab switches/refreshes never lose text).
+    #[serde(default)]
+    pub streaming_thought: Option<String>,
+    /// Live in-flight assistant reply draft (synced on WS Snapshot).
+    #[serde(default)]
+    pub streaming_reply: Option<String>,
+    /// Latest cumulative context token count reported by ACP / stream-json.
+    #[serde(default)]
+    pub context_tokens: u64,
+    /// Estimated context window capacity for the active model (defaults to 200_000).
+    #[serde(default = "default_context_window")]
+    pub context_window: u64,
     pub steps: Vec<BotTimelineStep>,
     #[serde(default)]
     pub checkpoints: Vec<BotCheckpoint>,
@@ -333,6 +348,10 @@ pub struct BotState {
     pub bot_highlights: Vec<BotOverlayHighlight>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+pub fn default_context_window() -> u64 {
+    200_000
 }
 
 /// Request payload from UI, MCP, or CLI to create a new Bot.
@@ -557,6 +576,13 @@ pub enum ClientCommand {
     StopBot {
         bot_id: String,
     },
+    SteerBot {
+        bot_id: String,
+        text: String,
+    },
+    CompactBot {
+        bot_id: String,
+    },
     RemoveBot {
         bot_id: String,
     },
@@ -573,6 +599,13 @@ pub enum ServerEvent {
     },
     BotUpdated {
         bot: BotState,
+    },
+    /// Lightweight throttled streaming draft update so UI stays live without full BotUpdated churn.
+    BotStreamDraft {
+        bot_id: String,
+        streaming_thought: Option<String>,
+        streaming_reply: Option<String>,
+        context_tokens: u64,
     },
     BotTerminalChunk {
         bot_id: String,

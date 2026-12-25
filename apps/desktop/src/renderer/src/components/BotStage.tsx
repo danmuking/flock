@@ -141,6 +141,10 @@ interface BotStageProps {
   onReadFile: (path: string) => Promise<FileContentResponse>
   onWriteFile: (path: string, content: string) => Promise<void>
   onDeleteFile: (path: string) => Promise<void>
+  onSteer: (text: string) => Promise<void>
+  onCompact: () => Promise<void>
+  onClearQueue: () => Promise<void>
+  onReplyOrchestration: (replyToId: string, body: string) => Promise<void>
 }
 
 const STATUS_BADGE: Record<BotStatus, { label: string; dot: string }> = {
@@ -199,7 +203,11 @@ export const BotStage: React.FC<BotStageProps> = ({
   onFetchFileTree,
   onReadFile,
   onWriteFile,
-  onDeleteFile
+  onDeleteFile,
+  onSteer,
+  onCompact,
+  onClearQueue,
+  onReplyOrchestration
 }) => {
   const splitContainerRef = useRef<HTMLDivElement | null>(null)
   const viewportRef = useRef<HTMLDivElement | null>(null)
@@ -945,15 +953,22 @@ export const BotStage: React.FC<BotStageProps> = ({
                     </div>
                   ) : null}
 
-                  {/* Structured Conversation Stream (Markdown + Copyable Code + Thinking/Tool Cards + Live Indicator) */}
+                  {/* Structured Conversation Stream (Markdown + Copyable Code + Thinking/Tool Cards + Live Draft + Mail Cards) */}
                   <ChatMessageStream
                     botName={bot.name}
                     botStatus={bot.status}
                     botSummary={bot.summary}
                     steps={bot.steps}
+                    streamingThought={bot.streaming_thought}
+                    streamingReply={bot.streaming_reply}
                     checkpoints={bot.checkpoints ?? []}
                     rewindingId={rewindingId}
                     onRewindCheckpoint={handleRewind}
+                    onReplyOrchestration={onReplyOrchestration}
+                    onInspectBotDiff={(targetBotId) => {
+                      onSelectBot(targetBotId)
+                      setRightPane('review')
+                    }}
                   />
 
                   {/* Prominent Inline Approval Card in Center Stream */}
@@ -1002,6 +1017,31 @@ export const BotStage: React.FC<BotStageProps> = ({
                     onRespondApproval={onRespondBotApproval}
                   />
 
+                  {/* Queued Follow-Up Prompts Bar (Serial Turn Queue) */}
+                  {(bot.queued_prompts?.length ?? 0) > 0 && (
+                    <div className="mb-1.5 flex items-center justify-between gap-2 rounded-xl border border-black/[0.07] bg-[#FAFAFA] px-3 py-1.5 text-[11px] dark:border-white/[0.08] dark:bg-[#141417]">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span className="inline-flex shrink-0 items-center rounded-md bg-neutral-900 px-1.5 py-0.5 text-[10px] font-medium text-white dark:bg-neutral-100 dark:text-neutral-950">
+                          Queued ({bot.queued_prompts!.length})
+                        </span>
+                        <span className="truncate text-neutral-600 dark:text-neutral-300">
+                          {bot.queued_prompts![0]}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void onClearQueue().then(() =>
+                            flashToast('Cleared queued prompts')
+                          )
+                        }}
+                        className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.08] dark:hover:text-neutral-100"
+                      >
+                        Clear
+                      </button>
+                    </div>
+                  )}
+
                   {/* Subtle Folder & Git Branch Strip */}
                   <div className="mb-1 flex items-center justify-between gap-2 px-1 text-[11px] text-neutral-400 dark:text-neutral-500">
                     <div className="flex min-w-0 items-center gap-1.5 font-mono">
@@ -1041,6 +1081,50 @@ export const BotStage: React.FC<BotStageProps> = ({
                           </span>
                         </span>
                       )}
+
+                      {/* Context Usage & One-Click Compact Pill */}
+                      {((bot.context_tokens ?? 0) > 0 || bot.steps.length >= 6) &&
+                        bot.runtime !== 'shell' && (() => {
+                          const used = bot.context_tokens ?? 0
+                          const cap = bot.context_window ?? 200000
+                          const pct = Math.min(
+                            100,
+                            Math.round((used / Math.max(1, cap)) * 100)
+                          )
+                          const fmt = (n: number) =>
+                            n >= 1000 ? `${Math.round(n / 1000)}k` : String(n)
+                          return (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void onCompact()
+                                  .then(() =>
+                                    flashToast('Context compacted into fresh session')
+                                  )
+                                  .catch((err) =>
+                                    flashToast(
+                                      err instanceof Error
+                                        ? err.message
+                                        : 'Compact failed'
+                                    )
+                                  )
+                              }}
+                              className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-[10px] font-medium transition-colors ${
+                                pct >= 80
+                                  ? 'bg-amber-500/15 text-amber-700 hover:bg-amber-500/25 dark:text-amber-300'
+                                  : 'text-neutral-500 hover:bg-black/[0.04] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100'
+                              }`}
+                              title={
+                                used > 0
+                                  ? `Context usage: ${used.toLocaleString()} / ${cap.toLocaleString()} tokens (${pct}%). Click to /compact.`
+                                  : 'Click to compact conversation context into a fresh session'
+                              }
+                            >
+                              <Sparkles className="h-2.5 w-2.5 opacity-75" />
+                              {used > 0 ? `${fmt(used)}/${fmt(cap)} · ${pct}%` : 'Compact'}
+                            </button>
+                          )
+                        })()}
 
                       <button
                         type="button"
@@ -1418,31 +1502,73 @@ export const BotStage: React.FC<BotStageProps> = ({
                           </button>
                         )}
 
-                        {!chatInput.trim() &&
-                        pendingAttachments.length === 0 &&
-                        (bot.status === 'thinking' ||
-                          bot.status === 'coding' ||
-                          bot.status === 'inspecting_ui') ? (
-                          <button
-                            type="button"
-                            onClick={onStop}
-                            className="flex h-8 w-8 items-center justify-center rounded-full bg-neutral-950 text-white transition-colors hover:bg-neutral-800 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white"
-                            title="Stop Bot"
-                          >
-                            <Square className="h-3 w-3 fill-current" />
-                          </button>
-                        ) : (
-                          <button
-                            type="submit"
-                            disabled={
-                              !chatInput.trim() && pendingAttachments.length === 0
-                            }
-                            className="flex h-8 w-8 items-center justify-center rounded-full bg-neutral-950 text-white transition-colors hover:bg-neutral-800 disabled:opacity-35 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white"
-                            title="Send"
-                          >
-                            <ArrowUp className="h-4 w-4" />
-                          </button>
-                        )}
+                        {(() => {
+                          const isBotActive =
+                            bot.status === 'thinking' ||
+                            bot.status === 'coding' ||
+                            bot.status === 'inspecting_ui'
+                          const hasInput =
+                            Boolean(chatInput.trim()) ||
+                            pendingAttachments.length > 0
+
+                          if (!hasInput && isBotActive) {
+                            return (
+                              <button
+                                type="button"
+                                onClick={onStop}
+                                className="flex h-8 w-8 items-center justify-center rounded-full bg-neutral-950 text-white transition-colors hover:bg-neutral-800 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white"
+                                title="Stop Bot"
+                              >
+                                <Square className="h-3 w-3 fill-current" />
+                              </button>
+                            )
+                          }
+
+                          return (
+                            <>
+                              {isBotActive && chatInput.trim() && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const text = chatInput.trim()
+                                    if (!text) return
+                                    setChatInput('')
+                                    if (chatInputRef.current) {
+                                      chatInputRef.current.style.height = 'auto'
+                                    }
+                                    void onSteer(text)
+                                      .then(() =>
+                                        flashToast('Interrupted & steered Bot')
+                                      )
+                                      .catch((err) =>
+                                        flashToast(
+                                          err instanceof Error
+                                            ? err.message
+                                            : 'Steer failed'
+                                        )
+                                      )
+                                  }}
+                                  className="rounded-full border border-black/[0.1] bg-white px-2.5 py-1 text-[11px] font-medium text-neutral-700 transition-colors hover:bg-black/[0.04] hover:text-neutral-950 dark:border-white/[0.12] dark:bg-[#1C1C22] dark:text-neutral-200 dark:hover:bg-white/[0.08]"
+                                  title="Interrupt current turn and steer immediately"
+                                >
+                                  Steer
+                                </button>
+                              )}
+                              <button
+                                type="submit"
+                                disabled={!hasInput}
+                                className="flex h-8 w-8 items-center justify-center rounded-full bg-neutral-950 text-white transition-colors hover:bg-neutral-800 disabled:opacity-35 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white"
+                                title={
+                                  isBotActive
+                                    ? 'Queue message for next turn'
+                                    : 'Send'
+                                }
+                              >
+                                <ArrowUp className="h-4 w-4" />
+                              </button>
+                            </>
+                          )
+                        })()}
                       </div>
                     </div>
                   </form>

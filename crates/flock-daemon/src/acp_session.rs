@@ -108,6 +108,7 @@ pub enum AcpTurnEvent {
     PermissionRequested {
         summary: String,
     },
+    TokenUsage(u64),
     StderrChunk(String),
 }
 
@@ -262,10 +263,25 @@ impl AcpSession {
 
                         // 2. Server -> Client Notification (has `method`, no `id`)
                         if method == "session/update" {
-                            if let Some(ev) = parse_acp_session_update(frame.get("params")) {
-                                if let Ok(guard) = turn_c.lock() {
-                                    if let Some(turn) = guard.as_ref() {
-                                        let _ = turn.event_tx.send(ev);
+                            if let Some(params) = frame.get("params") {
+                                if let Some(tokens) = params
+                                    .pointer("/_meta/totalTokens")
+                                    .or_else(|| params.pointer("/update/_meta/totalTokens"))
+                                    .or_else(|| params.pointer("/update/usage/total_tokens"))
+                                    .and_then(|v| v.as_u64())
+                                    .filter(|&n| n > 0)
+                                {
+                                    if let Ok(guard) = turn_c.lock() {
+                                        if let Some(turn) = guard.as_ref() {
+                                            let _ = turn.event_tx.send(AcpTurnEvent::TokenUsage(tokens));
+                                        }
+                                    }
+                                }
+                                if let Some(ev) = parse_acp_session_update(Some(params)) {
+                                    if let Ok(guard) = turn_c.lock() {
+                                        if let Some(turn) = guard.as_ref() {
+                                            let _ = turn.event_tx.send(ev);
+                                        }
                                     }
                                 }
                             }

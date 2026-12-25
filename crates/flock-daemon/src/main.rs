@@ -525,6 +525,12 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/bots/{id}/model", patch(update_bot_model_handler))
         .route("/api/bots/{id}/sandbox", patch(update_bot_sandbox_handler))
         .route("/api/bots/{id}/message", post(message_bot_handler))
+        .route("/api/bots/{id}/steer", post(steer_bot_handler))
+        .route("/api/bots/{id}/compact", post(compact_bot_handler))
+        .route(
+            "/api/bots/{id}/queue",
+            axum::routing::delete(clear_queue_handler),
+        )
         .route("/api/orchestration/send", post(orchestration_send_handler))
         .route("/api/orchestration/reply", post(orchestration_reply_handler))
         .route(
@@ -771,6 +777,54 @@ async fn message_bot_handler(
         .await
     {
         Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct SteerBotBody {
+    text: String,
+}
+
+async fn steer_bot_handler(
+    State(manager): State<BotManager>,
+    Path(bot_id): Path<String>,
+    Json(body): Json<SteerBotBody>,
+) -> impl IntoResponse {
+    match manager.steer_bot(&bot_id, body.text).await {
+        Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn compact_bot_handler(
+    State(manager): State<BotManager>,
+    Path(bot_id): Path<String>,
+) -> impl IntoResponse {
+    match manager.compact_bot(&bot_id).await {
+        Ok(bot) => (StatusCode::OK, Json(serde_json::to_value(bot).unwrap())).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn clear_queue_handler(
+    State(manager): State<BotManager>,
+    Path(bot_id): Path<String>,
+) -> impl IntoResponse {
+    match manager.clear_queued_prompts(&bot_id).await {
+        Ok(bot) => (StatusCode::OK, Json(serde_json::to_value(bot).unwrap())).into_response(),
         Err(err) => (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "error": err })),
@@ -1492,6 +1546,11 @@ async fn dispatch_command(manager: &BotManager, cmd: ClientCommand) -> Result<()
             Ok(())
         }
         ClientCommand::StopBot { bot_id } => manager.stop_bot(&bot_id).await,
+        ClientCommand::SteerBot { bot_id, text } => manager.steer_bot(&bot_id, text).await,
+        ClientCommand::CompactBot { bot_id } => {
+            manager.compact_bot(&bot_id).await?;
+            Ok(())
+        }
         ClientCommand::RemoveBot { bot_id } => manager.remove_bot(&bot_id).await,
     }
 }

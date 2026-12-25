@@ -220,7 +220,6 @@ export const BotStage: React.FC<BotStageProps> = ({
   })
   const [draggingSplit, setDraggingSplit] = useState(false)
   const [inspectorMaximized, setInspectorMaximized] = useState(false)
-  const [inspectedTaskId, setInspectedTaskId] = useState<string | null>(null)
 
   useEffect(() => {
     if (!draggingSplit) return
@@ -609,10 +608,22 @@ export const BotStage: React.FC<BotStageProps> = ({
   const parentBot = bot.parent_bot_id
     ? bots.find((b) => b.id === bot.parent_bot_id) ?? null
     : null
+  const rootBot = useMemo(() => {
+    let cur: BotState = bot
+    const seen = new Set<string>([cur.id])
+    while (cur.parent_bot_id) {
+      const next = bots.find((b) => b.id === cur.parent_bot_id)
+      if (!next || seen.has(next.id)) break
+      seen.add(next.id)
+      cur = next
+    }
+    return cur
+  }, [bot, bots])
+
   const childTasks = useMemo(() => {
     const descendants: BotState[] = []
-    const queue = [bot.id]
-    const visited = new Set<string>([bot.id])
+    const queue = [rootBot.id]
+    const visited = new Set<string>([rootBot.id])
     while (queue.length > 0) {
       const currentId = queue.shift()!
       for (const b of bots) {
@@ -626,7 +637,7 @@ export const BotStage: React.FC<BotStageProps> = ({
     return descendants.sort(
       (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)
     )
-  }, [bots, bot.id])
+  }, [bots, rootBot.id])
 
   return (
     <div
@@ -926,10 +937,6 @@ export const BotStage: React.FC<BotStageProps> = ({
                   {/* Cursor-style Pinned Delegated Tasks Bar */}
                   <PinnedTasksBar
                     tasks={childTasks}
-                    onInspectTask={(taskId) => {
-                      setInspectedTaskId(taskId)
-                      setRightPane('tasks')
-                    }}
                     onOpenFullTask={onSelectBot}
                     onOpenTasksPane={() => setRightPane('tasks')}
                     onStopTask={onStopBot}
@@ -1508,21 +1515,15 @@ export const BotStage: React.FC<BotStageProps> = ({
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             {rightPane === 'tasks' ? (
               <TasksInspectorPane
-                parentBot={bot}
+                parentBot={rootBot}
+                activeBotId={bot.id}
                 tasks={childTasks}
                 runtimes={runtimes}
-                selectedTaskId={inspectedTaskId}
-                onSelectTask={setInspectedTaskId}
-                onOpenFullTask={(taskId) => {
-                  setRightPane('hidden')
-                  onSelectBot(taskId)
-                }}
+                onOpenFullTask={onSelectBot}
                 onDelegateTask={onDelegateTask}
-                onSendTaskMessage={onSendBotMessage}
                 onStopTask={onStopBot}
                 onRemoveTask={onRemoveBot}
                 onRespondApproval={onRespondBotApproval}
-                onClose={() => setRightPane('hidden')}
               />
             ) : rightPane === 'review' ? (
               <div className="flex h-full flex-col bg-white dark:bg-[#09090B]">

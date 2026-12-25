@@ -1,7 +1,5 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
-  AlertTriangle,
-  ArrowUp,
   Check,
   CheckCircle2,
   ChevronDown,
@@ -9,12 +7,9 @@ import {
   Circle,
   CircleDashed,
   CircleDot,
-  ExternalLink,
   Filter,
-  GitBranch,
   ListTodo,
   Loader2,
-  PanelRightClose,
   Plus,
   Search,
   Square,
@@ -79,7 +74,6 @@ export const TaskStatusIcon: React.FC<{
 
 interface PinnedTasksBarProps {
   tasks: BotState[]
-  onInspectTask: (taskId: string) => void
   onOpenFullTask: (taskId: string) => void
   onOpenTasksPane: () => void
   onStopTask: (taskId: string) => void
@@ -92,7 +86,6 @@ interface PinnedTasksBarProps {
  */
 export const PinnedTasksBar: React.FC<PinnedTasksBarProps> = ({
   tasks,
-  onInspectTask,
   onOpenFullTask,
   onOpenTasksPane,
   onStopTask,
@@ -162,7 +155,7 @@ export const PinnedTasksBar: React.FC<PinnedTasksBarProps> = ({
           {tasks.map((task) => (
             <div
               key={task.id}
-              onClick={() => onInspectTask(task.id)}
+              onClick={() => onOpenFullTask(task.id)}
               className="group flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2 py-1 text-[11px] transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.05]"
             >
               <div className="flex min-w-0 items-center gap-1.5">
@@ -212,14 +205,6 @@ export const PinnedTasksBar: React.FC<PinnedTasksBarProps> = ({
                     <Square className="h-2.5 w-2.5 fill-current" />
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => onOpenFullTask(task.id)}
-                  className="rounded p-0.5 text-neutral-400 transition-colors hover:bg-black/[0.06] hover:text-neutral-900 dark:hover:bg-white/[0.1] dark:hover:text-neutral-100"
-                  title="Enter task session (pins to sidebar tree)"
-                >
-                  <ExternalLink className="h-3 w-3" />
-                </button>
               </div>
             </div>
           ))}
@@ -231,42 +216,35 @@ export const PinnedTasksBar: React.FC<PinnedTasksBarProps> = ({
 
 interface TasksInspectorPaneProps {
   parentBot: BotState
+  activeBotId: string
   tasks: BotState[]
   runtimes: RuntimeInfo[]
-  selectedTaskId: string | null
-  onSelectTask: (taskId: string | null) => void
   onOpenFullTask: (taskId: string) => void
   onDelegateTask: (req: CreateBotRequest) => void
-  onSendTaskMessage: (taskId: string, text: string) => void
   onStopTask: (taskId: string) => void
   onRemoveTask: (taskId: string) => void
   onRespondApproval: (taskId: string, approve: boolean) => void
-  onClose: () => void
 }
 
 type StatusBucket = 'running' | 'review' | 'queued' | 'done'
 
 /**
- * Cursor-style Tasks right sidebar panel:
- * - Tab bar (`✓ Tasks` + `+` new task + close)
- * - Search bar (`Search tasks`) + Active-only filter toggle
- * - Collapsible status buckets: `In Progress`, `For review`, `Queued`, `Done`
- * - Each `For review` row has a crisp `• Done` / `• Allow` pill
- * - Selecting any task shows its live detail drawer + inline reply + `Full View` jump
+ * Right-sidebar Tasks status list:
+ * - Search bar (`Search tasks`) + Active-only filter + `+` quick dispatch
+ * - Collapsible status buckets: `In progress`, `For review`, `Queued`, `Done`
+ * - Clicking any task immediately opens its full conversation in the center stage
+ *   and pins it into the left sidebar tree under its parent Bot.
  */
 export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
   parentBot,
+  activeBotId,
   tasks,
   runtimes,
-  selectedTaskId,
-  onSelectTask,
   onOpenFullTask,
   onDelegateTask,
-  onSendTaskMessage,
   onStopTask,
   onRemoveTask,
-  onRespondApproval,
-  onClose
+  onRespondApproval
 }) => {
   const [searchQuery, setSearchQuery] = useState('')
   const [activeOnly, setActiveOnly] = useState(false)
@@ -286,9 +264,8 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
     parentBot.runtime
   )
   const [taskModel, setTaskModel] = useState<string>(parentBot.model ?? '')
-  const [replyText, setReplyText] = useState('')
 
-  React.useEffect(() => {
+  useEffect(() => {
     setTaskRuntime(parentBot.runtime)
     setTaskModel(parentBot.model ?? '')
   }, [parentBot.id, parentBot.runtime, parentBot.model])
@@ -340,10 +317,6 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
     return { running, review, queued, done }
   }, [filteredTasks, reviewedIds])
 
-  const activeTask = selectedTaskId
-    ? tasks.find((t) => t.id === selectedTaskId) ?? null
-    : null
-
   const toggleSection = (key: StatusBucket) => {
     setCollapsedSections((prev) => ({ ...prev, [key]: !prev[key] }))
   }
@@ -365,13 +338,6 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
     setTaskName('')
     setTaskGoal('')
     setShowCreate(false)
-  }
-
-  const handleReply = (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!activeTask || !replyText.trim()) return
-    onSendTaskMessage(activeTask.id, replyText.trim())
-    setReplyText('')
   }
 
   const renderBucketSection = (
@@ -405,18 +371,17 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
         {!collapsed && (
           <div className="mt-0.5 flex flex-col gap-0.5 pl-2">
             {items.map((task) => {
-              const isSelected = activeTask?.id === task.id
+              const isActiveInStage = activeBotId === task.id
               const isDoneRow = key === 'done'
               const isReviewRow = key === 'review'
 
               return (
                 <div
                   key={task.id}
-                  onClick={() =>
-                    onSelectTask(isSelected ? null : task.id)
-                  }
+                  onClick={() => onOpenFullTask(task.id)}
+                  title="Open task in full view (pins to left sidebar tree)"
                   className={`group flex cursor-pointer items-start justify-between gap-2 rounded-lg px-2.5 py-2 transition-colors ${
-                    isSelected
+                    isActiveInStage
                       ? 'bg-black/[0.06] dark:bg-white/[0.08]'
                       : 'hover:bg-black/[0.035] dark:hover:bg-white/[0.04]'
                   }`}
@@ -438,9 +403,11 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
                       <div className="flex items-center gap-1.5">
                         <span
                           className={`truncate text-xs ${
-                            isDoneRow
-                              ? 'text-neutral-600 dark:text-neutral-400'
-                              : 'font-medium text-neutral-900 dark:text-neutral-100'
+                            isActiveInStage
+                              ? 'font-semibold text-neutral-950 dark:text-neutral-50'
+                              : isDoneRow
+                                ? 'text-neutral-600 dark:text-neutral-400'
+                                : 'font-medium text-neutral-900 dark:text-neutral-100'
                           }`}
                         >
                           {task.name}
@@ -461,7 +428,7 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
                     </div>
                   </div>
 
-                  {/* Right-side Cursor-style action pill / model chip */}
+                  {/* Right-side status action pill / model chip */}
                   <div
                     onClick={(e) => e.stopPropagation()}
                     className="flex shrink-0 items-center gap-1"
@@ -507,14 +474,6 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
                       </span>
                     ) : null}
 
-                    <button
-                      type="button"
-                      onClick={() => onOpenFullTask(task.id)}
-                      className="rounded p-1 text-neutral-400 opacity-0 transition-opacity hover:bg-black/[0.06] hover:text-neutral-900 group-hover:opacity-100 dark:hover:bg-white/[0.08] dark:hover:text-neutral-100"
-                      title="Enter task session (pins to left sidebar tree)"
-                    >
-                      <ExternalLink className="h-3 w-3" />
-                    </button>
                     <button
                       type="button"
                       onClick={() => onRemoveTask(task.id)}
@@ -698,129 +657,6 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
           </>
         )}
       </div>
-
-      {/* Collapsible Selected Task Live Detail Drawer */}
-      {activeTask && (
-        <div className="flex max-h-[46%] shrink-0 flex-col border-t border-black/[0.08] bg-[#FAFAFA] dark:border-white/[0.1] dark:bg-[#0F0F12]">
-          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] bg-white px-3 py-2 dark:border-white/[0.08] dark:bg-[#141417]">
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <TaskStatusIcon
-                  status={activeTask.status}
-                  className="h-3.5 w-3.5"
-                />
-                <span className="truncate text-xs font-semibold text-neutral-900 dark:text-neutral-100">
-                  {activeTask.name}
-                </span>
-              </div>
-              <div className="mt-0.5 flex flex-wrap items-center gap-2 font-mono text-[10px] text-neutral-400">
-                <span className="uppercase">
-                  {activeTask.runtime.replace('_', ' ')}
-                  {activeTask.model ? ` · ${activeTask.model}` : ''}
-                </span>
-                {activeTask.branch && (
-                  <span className="inline-flex items-center gap-0.5">
-                    <GitBranch className="h-2.5 w-2.5" />
-                    {activeTask.branch}
-                  </span>
-                )}
-              </div>
-            </div>
-
-            <div className="flex shrink-0 items-center gap-1">
-              <button
-                type="button"
-                onClick={() => onOpenFullTask(activeTask.id)}
-                className="flex items-center gap-1 rounded-md border border-black/[0.08] bg-white px-2 py-1 text-[10px] font-medium text-neutral-700 hover:bg-black/[0.04] dark:border-white/[0.1] dark:bg-[#0F0F12] dark:text-neutral-200 dark:hover:bg-white/[0.08]"
-                title="Open full task session (pins to left sidebar)"
-              >
-                <ExternalLink className="h-2.5 w-2.5" />
-                Full View
-              </button>
-              <button
-                type="button"
-                onClick={() => onSelectTask(null)}
-                className="flex h-6 w-6 items-center justify-center rounded-md text-neutral-400 hover:bg-black/[0.05] hover:text-neutral-700 dark:hover:bg-white/[0.08]"
-                title="Close detail"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            </div>
-          </div>
-
-          <div className="flex-1 overflow-y-auto p-2.5">
-            <div className="flex flex-col gap-1.5">
-              {activeTask.goal && (
-                <div className="rounded-lg border border-black/[0.06] bg-white px-2.5 py-1.5 text-[11px] text-neutral-700 dark:border-white/[0.08] dark:bg-[#141417] dark:text-neutral-300">
-                  <span className="font-medium text-neutral-400">Goal: </span>
-                  {activeTask.goal}
-                </div>
-              )}
-              {activeTask.steps.slice(-4).map((step) => (
-                <div
-                  key={step.id}
-                  className={`rounded-lg px-2.5 py-1.5 text-[11px] leading-relaxed ${
-                    step.kind === 'user'
-                      ? 'ml-6 bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-950'
-                      : 'border border-black/[0.06] bg-white text-neutral-700 dark:border-white/[0.08] dark:bg-[#141417] dark:text-neutral-300'
-                  }`}
-                >
-                  <p className="whitespace-pre-wrap">{step.text}</p>
-                </div>
-              ))}
-              {activeTask.pending_approval && (
-                <div className="rounded-lg border border-amber-300/80 bg-amber-50/80 p-2 dark:border-amber-500/30 dark:bg-amber-500/10">
-                  <div className="flex items-center gap-1 text-[10px] font-semibold text-amber-800 dark:text-amber-300">
-                    <AlertTriangle className="h-3 w-3" />
-                    Approval Required
-                  </div>
-                  <p className="mt-1 font-mono text-[11px] text-amber-900 dark:text-amber-200">
-                    {activeTask.pending_approval.prompt}
-                  </p>
-                  <div className="mt-1.5 flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => onRespondApproval(activeTask.id, true)}
-                      className="flex items-center gap-1 rounded bg-neutral-950 px-2 py-0.5 text-[10px] font-medium text-white dark:bg-neutral-100 dark:text-neutral-950"
-                    >
-                      <Check className="h-3 w-3" />
-                      Allow
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => onRespondApproval(activeTask.id, false)}
-                      className="flex items-center gap-1 rounded border border-black/10 bg-white px-2 py-0.5 text-[10px] font-medium text-neutral-700 dark:border-white/10 dark:bg-[#141417] dark:text-neutral-300"
-                    >
-                      <X className="h-3 w-3" />
-                      Deny
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-
-          <form
-            onSubmit={handleReply}
-            className="flex shrink-0 items-center gap-1.5 border-t border-black/[0.06] bg-white p-2 dark:border-white/[0.08] dark:bg-[#141417]"
-          >
-            <input
-              value={replyText}
-              onChange={(e) => setReplyText(e.target.value)}
-              placeholder={`Reply to ${activeTask.name}…`}
-              className="min-w-0 flex-1 rounded-lg border border-black/[0.08] bg-[#FAFAFA] px-2.5 py-1.5 text-xs text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-900 focus:outline-none dark:border-white/[0.1] dark:bg-[#09090B] dark:text-neutral-100 dark:focus:border-neutral-300"
-            />
-            <button
-              type="submit"
-              disabled={!replyText.trim()}
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-neutral-950 text-white hover:bg-neutral-800 disabled:opacity-40 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white"
-              title="Send message to task"
-            >
-              <ArrowUp className="h-3.5 w-3.5" />
-            </button>
-          </form>
-        </div>
-      )}
     </div>
   )
 }

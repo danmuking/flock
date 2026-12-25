@@ -52,6 +52,7 @@ export function useDaemon() {
   const [authRequired, setAuthRequired] = useState(false)
   const [authError, setAuthError] = useState<string | null>(null)
   const [connected, setConnected] = useState(false)
+  const [snapshotLoaded, setSnapshotLoaded] = useState(false)
   const [bots, setBots] = useState<BotState[]>([])
   const [terminalLogs, setTerminalLogs] = useState<Record<string, string>>({})
   const [viewportFrames, setViewportFrames] = useState<Record<string, string>>(
@@ -170,6 +171,7 @@ export function useDaemon() {
         switch (msg.type) {
           case 'snapshot':
             setBots(msg.bots)
+            setSnapshotLoaded(true)
             break
           case 'bot_updated':
             setBots((prev) => {
@@ -792,6 +794,7 @@ export function useDaemon() {
 
   return {
     connected,
+    snapshotLoaded,
     serverUrl: httpBase,
     customServerUrl,
     authToken,

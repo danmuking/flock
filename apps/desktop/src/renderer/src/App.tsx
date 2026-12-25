@@ -17,6 +17,7 @@ const THEME_STORAGE_KEY = 'flock:theme'
 export const App: React.FC = () => {
   const {
     connected,
+    snapshotLoaded,
     serverUrl,
     customServerUrl,
     authToken,
@@ -223,14 +224,15 @@ export const App: React.FC = () => {
     }
   }, [bots, selectedBot])
 
-  // Auto-open the New Bot configuration modal on first launch when no Bots exist yet
+  // Auto-open the New Bot configuration modal on first launch only after snapshot confirms 0 Bots exist
   useEffect(() => {
-    if (!connected) return
-    if (bots.length === 0 && !hasAutoOpenedOnboardingRef.current) {
-      hasAutoOpenedOnboardingRef.current = true
+    if (!connected || !snapshotLoaded) return
+    if (hasAutoOpenedOnboardingRef.current) return
+    hasAutoOpenedOnboardingRef.current = true
+    if (bots.length === 0) {
       setNewBotModalOpen(true)
     }
-  }, [connected, bots.length])
+  }, [connected, snapshotLoaded, bots.length])
 
   // Keep Skills synced for @skill autocomplete (including workspace SKILL.md discovery)
   useEffect(() => {

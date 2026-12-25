@@ -102,11 +102,11 @@ impl AgentRuntime {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SandboxMode {
-    /// CLI native permission/approval behavior (Ask-before-act) + isolated Git worktree + Checkpoints.
-    #[default]
+    /// CLI read-only / non-forced mode (headless CLIs like `cursor-agent -p` will reject Shell/Edit calls).
     #[serde(alias = "strict")]
     Standard,
-    /// Native CLI auto-approve flags (`--force`, `--dangerously-skip-permissions`, `--full-auto`) inside isolated Git worktree.
+    /// Native CLI auto-approve flags (`--force --approve-mcps`, `--dangerously-skip-permissions`, `--full-auto`) inside isolated Git worktree.
+    #[default]
     AutoApprove,
 }
 

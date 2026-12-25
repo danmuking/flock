@@ -10,14 +10,15 @@ export interface FlockSettings {
   customCommand: string
 }
 
-const SETTINGS_STORAGE_KEY = 'flock:settings:v2'
-const LEGACY_SETTINGS_KEY = 'flock:settings:v1'
+const SETTINGS_STORAGE_KEY = 'flock:settings:v3'
+const LEGACY_V2_KEY = 'flock:settings:v2'
+const LEGACY_V1_KEY = 'flock:settings:v1'
 const REPO_STORAGE_KEY = 'flock:last_repo_path'
 
 export const DEFAULT_SETTINGS: FlockSettings = {
   defaultRuntime: 'claude_code',
   defaultModel: '',
-  defaultSandboxMode: 'standard',
+  defaultSandboxMode: 'auto_approve',
   defaultRepoPath: '',
   enableCdpByDefault: true,
   customCommand: ''
@@ -25,16 +26,18 @@ export const DEFAULT_SETTINGS: FlockSettings = {
 
 function loadSettings(): FlockSettings {
   try {
-    const rawV2 = window.localStorage.getItem(SETTINGS_STORAGE_KEY)
+    const rawV3 = window.localStorage.getItem(SETTINGS_STORAGE_KEY)
     const fallbackRepo = window.localStorage.getItem(REPO_STORAGE_KEY) ?? ''
-    if (!rawV2) {
-      // One-time migration from v1: preserve runtime/model/repo preferences,
-      // but migrate defaultSandboxMode to 'standard' (Approval-First).
-      const rawV1 = window.localStorage.getItem(LEGACY_SETTINGS_KEY)
-      if (!rawV1) {
+    if (!rawV3) {
+      // One-time migration from v2/v1: preserve runtime/model/repo preferences,
+      // and upgrade defaultSandboxMode to 'auto_approve' so headless CLIs can run Shell/Edit tools.
+      const rawLegacy =
+        window.localStorage.getItem(LEGACY_V2_KEY) ??
+        window.localStorage.getItem(LEGACY_V1_KEY)
+      if (!rawLegacy) {
         return { ...DEFAULT_SETTINGS, defaultRepoPath: fallbackRepo }
       }
-      const parsed = JSON.parse(rawV1) as Partial<FlockSettings>
+      const parsed = JSON.parse(rawLegacy) as Partial<FlockSettings>
       return {
         defaultRuntime:
           parsed.defaultRuntime && parsed.defaultRuntime !== 'simulated'
@@ -42,7 +45,7 @@ function loadSettings(): FlockSettings {
             : DEFAULT_SETTINGS.defaultRuntime,
         defaultModel:
           typeof parsed.defaultModel === 'string' ? parsed.defaultModel : '',
-        defaultSandboxMode: 'standard',
+        defaultSandboxMode: 'auto_approve',
         defaultRepoPath: parsed.defaultRepoPath ?? fallbackRepo,
         enableCdpByDefault:
           typeof parsed.enableCdpByDefault === 'boolean'
@@ -51,7 +54,7 @@ function loadSettings(): FlockSettings {
         customCommand: parsed.customCommand ?? ''
       }
     }
-    const parsed = JSON.parse(rawV2) as Partial<FlockSettings>
+    const parsed = JSON.parse(rawV3) as Partial<FlockSettings>
     return {
       defaultRuntime:
         parsed.defaultRuntime && parsed.defaultRuntime !== 'simulated'
@@ -60,9 +63,7 @@ function loadSettings(): FlockSettings {
       defaultModel:
         typeof parsed.defaultModel === 'string' ? parsed.defaultModel : '',
       defaultSandboxMode:
-        parsed.defaultSandboxMode === 'auto_approve'
-          ? 'auto_approve'
-          : 'standard',
+        parsed.defaultSandboxMode === 'standard' ? 'standard' : 'auto_approve',
       defaultRepoPath: parsed.defaultRepoPath ?? fallbackRepo,
       enableCdpByDefault:
         typeof parsed.enableCdpByDefault === 'boolean'

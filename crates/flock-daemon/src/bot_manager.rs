@@ -2779,6 +2779,7 @@ fn build_structured_cli_invocation(
             args.push("--trust".into());
             if auto_approve {
                 args.push("--force".into());
+                args.push("--approve-mcps".into());
             }
             if let Some(m) = clean_model {
                 args.push("--model".into());

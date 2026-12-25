@@ -964,16 +964,57 @@ export const BotStage: React.FC<BotStageProps> = ({
                       )}
                     </div>
 
-                    {(bot.diff_files ?? 0) > 0 && (
-                      <span className="shrink-0 font-mono text-[10px]">
-                        <span className="text-emerald-600 dark:text-emerald-400">
-                          +{bot.diff_additions ?? 0}
-                        </span>{' '}
-                        <span className="text-rose-600 dark:text-rose-400">
-                          -{bot.diff_deletions ?? 0}
+                    <div className="flex shrink-0 items-center gap-2">
+                      {(bot.diff_files ?? 0) > 0 && (
+                        <span className="shrink-0 font-mono text-[10px]">
+                          <span className="text-emerald-600 dark:text-emerald-400">
+                            +{bot.diff_additions ?? 0}
+                          </span>{' '}
+                          <span className="text-rose-600 dark:text-rose-400">
+                            -{bot.diff_deletions ?? 0}
+                          </span>
                         </span>
-                      </span>
-                    )}
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          const next =
+                            bot.sandbox_mode === 'auto_approve'
+                              ? 'standard'
+                              : 'auto_approve'
+                          try {
+                            await onUpdateSandbox(next)
+                            flashToast(
+                              next === 'auto_approve'
+                                ? 'Auto-Approve enabled — CLI can now run Shell & Edit commands'
+                                : 'Switched to Read-Only / Ask mode'
+                            )
+                          } catch (err) {
+                            flashToast(
+                              err instanceof Error
+                                ? err.message
+                                : 'Failed to update permission mode'
+                            )
+                          }
+                        }}
+                        className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
+                          bot.sandbox_mode === 'auto_approve'
+                            ? 'text-neutral-500 hover:bg-black/[0.04] hover:text-neutral-800 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-200'
+                            : 'bg-amber-500/12 text-amber-700 hover:bg-amber-500/20 dark:bg-amber-500/15 dark:text-amber-300'
+                        }`}
+                        title={
+                          bot.sandbox_mode === 'auto_approve'
+                            ? 'Auto-Approve ON (--force / --full-auto). Click to switch to Read-Only.'
+                            : 'Auto-Approve is OFF — headless CLI will reject Shell/Edit commands. Click to enable.'
+                        }
+                      >
+                        <ShieldCheck className="h-2.5 w-2.5" />
+                        {bot.sandbox_mode === 'auto_approve'
+                          ? 'Auto-Approve'
+                          : 'Enable Auto-Approve'}
+                      </button>
+                    </div>
                   </div>
 
                   <form

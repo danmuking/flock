@@ -104,7 +104,10 @@ interface BotStageProps {
   onChangeRightPane: (pane: RightPaneMode) => void
   terminalLog: string
   viewportFrame?: string
+  openTabIds: string[]
   onSelectBot: (botId: string) => void
+  onCloseTab: (botId: string) => void
+  onNewBot: () => void
   onDelegateTask: (req: CreateBotRequest) => void
   onSendBotMessage: (botId: string, text: string) => void
   onStopBot: (botId: string) => void
@@ -164,7 +167,10 @@ export const BotStage: React.FC<BotStageProps> = ({
   onChangeRightPane,
   terminalLog,
   viewportFrame,
+  openTabIds,
   onSelectBot,
+  onCloseTab,
+  onNewBot,
   onDelegateTask,
   onSendBotMessage,
   onStopBot,
@@ -639,6 +645,17 @@ export const BotStage: React.FC<BotStageProps> = ({
     )
   }, [bots, rootBot.id])
 
+  const openTabs = useMemo(() => {
+    const byId = new Map(bots.map((b) => [b.id, b]))
+    const resolved = openTabIds
+      .map((id) => byId.get(id))
+      .filter((b): b is BotState => Boolean(b))
+    if (!resolved.some((b) => b.id === bot.id)) {
+      resolved.push(bot)
+    }
+    return resolved
+  }, [bots, openTabIds, bot])
+
   return (
     <div
       ref={splitContainerRef}
@@ -653,58 +670,102 @@ export const BotStage: React.FC<BotStageProps> = ({
       {/* CENTER STAGE: Core AI Interaction Canvas (owns its own h-10 top bar) */}
       {!(rightPane !== 'hidden' && inspectorMaximized) && (
         <section className="flex min-w-0 flex-1 flex-col bg-white dark:bg-[#09090B]">
-          {/* Center Column Top Bar (aligned with Left & Right h-10 bars) */}
+          {/* Center Column Top Bar: Session Tabs + View Switch + Actions (aligned with Left & Right h-10 bars) */}
           <header
             className={`titlebar-drag flex h-10 shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] bg-white pr-3 dark:border-white/[0.08] dark:bg-[#09090B] ${
-              !leftSidebarOpen && isMacDesktop ? 'pl-[76px]' : 'pl-3'
+              !leftSidebarOpen && isMacDesktop ? 'pl-[76px]' : 'pl-2.5'
             }`}
           >
-            <div className="titlebar-no-drag flex min-w-0 items-center gap-2">
+            {/* Left: Expand sidebar button + Scrollable Session Tabs + New Bot (+) */}
+            <div className="titlebar-no-drag flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {!leftSidebarOpen && (
                 <button
                   type="button"
                   onClick={onToggleLeftSidebar}
-                  className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+                  className="mr-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
                   title="Expand Left Sidebar (⌘B)"
                 >
                   <PanelLeft className="h-3.5 w-3.5" />
                 </button>
               )}
 
-              <div className="flex min-w-0 items-center gap-1.5">
-                {parentBot && (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => onSelectBot(parentBot.id)}
-                      className="truncate text-xs font-medium text-zinc-500 transition-colors hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
-                      title={`Back to parent Bot: ${parentBot.name}`}
-                    >
-                      {parentBot.name}
-                    </button>
-                    <ChevronRight className="h-3 w-3 shrink-0 text-zinc-300 dark:text-zinc-600" />
-                    <span className="shrink-0 rounded bg-black/[0.05] px-1.5 py-0.5 text-[10px] font-medium text-zinc-600 dark:bg-white/[0.08] dark:text-zinc-300">
-                      Task
-                    </span>
-                  </>
-                )}
-                <span
-                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${statusMeta.dot}`}
-                />
-                <span className="truncate text-xs font-semibold text-zinc-900 dark:text-zinc-100">
-                  {bot.name}
-                </span>
-              </div>
+              {openTabs.map((tabBot) => {
+                const isCurrent = tabBot.id === bot.id
+                const tabStatus = STATUS_BADGE[tabBot.status]
+                const isTaskTab = Boolean(tabBot.parent_bot_id)
+                const isTabActive =
+                  tabBot.status === 'thinking' ||
+                  tabBot.status === 'coding' ||
+                  tabBot.status === 'inspecting_ui'
+
+                return (
+                  <div
+                    key={tabBot.id}
+                    onClick={() => onSelectBot(tabBot.id)}
+                    title={`${tabBot.name}${isTaskTab ? ' (Task)' : ''} · ${tabStatus.label}`}
+                    className={`group flex h-7 max-w-[168px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs transition-colors ${
+                      isCurrent
+                        ? 'bg-black/[0.06] font-medium text-neutral-950 dark:bg-white/[0.1] dark:text-neutral-50'
+                        : 'text-neutral-500 hover:bg-black/[0.035] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100'
+                    }`}
+                  >
+                    {isTaskTab ? (
+                      <GitFork
+                        className={`h-3 w-3 shrink-0 ${
+                          isTabActive
+                            ? 'animate-pulse text-emerald-500'
+                            : 'opacity-55'
+                        }`}
+                      />
+                    ) : (
+                      <span
+                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${tabStatus.dot}`}
+                      />
+                    )}
+                    <span className="truncate">{tabBot.name}</span>
+                    {openTabs.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          onCloseTab(tabBot.id)
+                        }}
+                        className={`-mr-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded text-neutral-400 transition-opacity hover:bg-black/[0.08] hover:text-neutral-800 dark:hover:bg-white/[0.12] dark:hover:text-neutral-100 ${
+                          isCurrent
+                            ? 'opacity-60 hover:opacity-100'
+                            : 'opacity-0 group-hover:opacity-75 hover:!opacity-100'
+                        }`}
+                        title="Close tab"
+                        aria-label={`Close ${tabBot.name} tab`}
+                      >
+                        <X className="h-2.5 w-2.5" />
+                      </button>
+                    )}
+                  </div>
+                )
+              })}
+
+              <button
+                type="button"
+                onClick={onNewBot}
+                className="flex h-6 w-6 shrink-0 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-500 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+                title="New Bot (⌘N)"
+                aria-label="New Bot"
+              >
+                <Plus className="h-3.5 w-3.5" />
+              </button>
 
               {bot.rate_limited && (
-                <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
+                <span className="ml-1 inline-flex shrink-0 items-center gap-1 rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:bg-amber-500/20 dark:text-amber-300">
                   <AlertTriangle className="h-3 w-3" />
-                  Rate Limited
+                  429
                 </span>
               )}
+            </div>
 
-              {/* Center view switch: Chat | Terminal */}
-              <div className="ml-1 flex shrink-0 items-center rounded-lg border border-black/[0.07] bg-[#FAFAFA] p-0.5 text-[11px] dark:border-white/[0.08] dark:bg-zinc-900">
+            {/* Right: Chat | Terminal switch + Checkpoints + Verify + Right Sidebar toggle */}
+            <div className="titlebar-no-drag flex shrink-0 items-center gap-1">
+              <div className="mr-1 flex shrink-0 items-center rounded-lg border border-black/[0.07] bg-[#FAFAFA] p-0.5 text-[11px] dark:border-white/[0.08] dark:bg-zinc-900">
                 <button
                   type="button"
                   onClick={() => setCenterTab('chat')}
@@ -730,9 +791,6 @@ export const BotStage: React.FC<BotStageProps> = ({
                   Terminal
                 </button>
               </div>
-            </div>
-
-            <div className="titlebar-no-drag flex shrink-0 items-center gap-1">
               {(bot.checkpoints?.length ?? 0) > 0 && (
                 <div className="relative">
                   <button

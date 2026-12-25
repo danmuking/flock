@@ -78,6 +78,15 @@ export const App: React.FC = () => {
   const { settings, updateSettings, resetSettings } = useSettings()
 
   const [selectedBotId, setSelectedBotId] = useState<string | null>(null)
+  const [openTabIds, setOpenTabIds] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('flock:open_tab_ids')
+      const parsed = raw ? JSON.parse(raw) : []
+      return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : []
+    } catch {
+      return []
+    }
+  })
   const [openedTaskIds, setOpenedTaskIds] = useState<string[]>(() => {
     try {
       const raw = window.localStorage.getItem('flock:opened_task_ids')
@@ -131,12 +140,55 @@ export const App: React.FC = () => {
     }
   }, [openedTaskIds])
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        'flock:open_tab_ids',
+        JSON.stringify(openTabIds)
+      )
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [openTabIds])
+
+  useEffect(() => {
+    if (!selectedBotId) return
+    setOpenTabIds((prev) =>
+      prev.includes(selectedBotId) ? prev : [...prev, selectedBotId]
+    )
+  }, [selectedBotId])
+
+  useEffect(() => {
+    if (bots.length === 0) return
+    const validIds = new Set(bots.map((b) => b.id))
+    setOpenTabIds((prev) => {
+      const next = prev.filter((id) => validIds.has(id))
+      return next.length === prev.length ? prev : next
+    })
+  }, [bots])
+
   const selectSession = (id: string) => {
     const target = bots.find((b) => b.id === id)
     if (target?.parent_bot_id) {
       setOpenedTaskIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
     }
+    setOpenTabIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
     setSelectedBotId(id)
+  }
+
+  const handleCloseTab = (tabId: string) => {
+    setOpenTabIds((prev) => {
+      const idx = prev.indexOf(tabId)
+      if (idx === -1) return prev
+      const next = prev.filter((id) => id !== tabId)
+      if (selectedBotId === tabId) {
+        const fallbackId = next[idx] ?? next[idx - 1] ?? null
+        if (fallbackId) {
+          setSelectedBotId(fallbackId)
+        }
+      }
+      return next
+    })
   }
 
   const refreshRuntimes = async () => {
@@ -248,6 +300,7 @@ export const App: React.FC = () => {
 
   const handleRemoveBot = (botId: string) => {
     setOpenedTaskIds((prev) => prev.filter((id) => id !== botId))
+    setOpenTabIds((prev) => prev.filter((id) => id !== botId))
     if (selectedBotId === botId) {
       const removed = bots.find((b) => b.id === botId)
       const fallback =
@@ -434,7 +487,13 @@ export const App: React.FC = () => {
               onChangeRightPane={handleChangeRightPane}
               terminalLog={terminalLogs[selectedBot.id] ?? ''}
               viewportFrame={viewportFrames[selectedBot.id]}
+              openTabIds={openTabIds}
               onSelectBot={selectSession}
+              onCloseTab={handleCloseTab}
+              onNewBot={() => {
+                setSettingsOpen(false)
+                setNewBotModalOpen(true)
+              }}
               onDelegateTask={(req) => createBot(req)}
               onSendBotMessage={(id, text) => sendMessage(id, text)}
               onStopBot={(id) => stopBot(id)}

@@ -1,8 +1,8 @@
 use std::collections::HashSet;
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{mpsc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -54,6 +54,15 @@ pub fn hydrated_search_paths() -> Vec<PathBuf> {
         extras.push(home.join(".cargo/bin"));
         extras.push(home.join(".bun/bin"));
         extras.push(home.join(".nvm/current/bin"));
+        if let Ok(entries) = std::fs::read_dir(home.join(".nvm/versions/node")) {
+            let mut nvm_bins: Vec<PathBuf> = entries
+                .filter_map(Result::ok)
+                .map(|e| e.path().join("bin"))
+                .filter(|p| p.is_dir())
+                .collect();
+            nvm_bins.sort_by(|a, b| b.cmp(a));
+            extras.extend(nvm_bins);
+        }
         extras.push(home.join("bin"));
     }
 
@@ -412,6 +421,158 @@ fn read_codex_config_models(home: &Path) -> Vec<String> {
     out
 }
 
+/// Extracts available model IDs from an ACP JSON-RPC `session/new` (or `initialize`) response.
+fn parse_acp_models_response(val: &serde_json::Value) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+
+    let Some(result) = val.get("result") else {
+        return out;
+    };
+
+    let push_model_entries = |arr: &[serde_json::Value],
+                              out: &mut Vec<String>,
+                              seen: &mut HashSet<String>| {
+        for item in arr {
+            if let Some(s) = item.as_str() {
+                push_unique(out, seen, s);
+            } else if let Some(obj) = item.as_object() {
+                for key in ["modelId", "id", "value", "slug", "model", "name"] {
+                    if let Some(s) = obj.get(key).and_then(|v| v.as_str()) {
+                        push_unique(out, seen, s);
+                        break;
+                    }
+                }
+            }
+        }
+    };
+
+    if let Some(models_obj) = result.get("models") {
+        if let Some(arr) = models_obj
+            .get("availableModels")
+            .and_then(|v| v.as_array())
+        {
+            push_model_entries(arr, &mut out, &mut seen);
+        }
+        if let Some(cur) = models_obj
+            .get("currentModelId")
+            .and_then(|v| v.as_str())
+        {
+            push_unique(&mut out, &mut seen, cur);
+        }
+    }
+
+    if let Some(arr) = result.get("availableModels").and_then(|v| v.as_array()) {
+        push_model_entries(arr, &mut out, &mut seen);
+    }
+
+    if let Some(opts) = result.get("configOptions").and_then(|v| v.as_array()) {
+        for opt in opts {
+            let is_model_opt = opt
+                .get("category")
+                .or_else(|| opt.get("id"))
+                .and_then(|v| v.as_str())
+                .is_some_and(|s| s.eq_ignore_ascii_case("model"));
+            if is_model_opt {
+                if let Some(choices) = opt.get("options").and_then(|v| v.as_array()) {
+                    push_model_entries(choices, &mut out, &mut seen);
+                }
+            }
+        }
+    }
+
+    out
+}
+
+/// Probes an ACP-capable CLI (e.g. `codebuddy --acp`) over stdio JSON-RPC (`initialize` → `session/new`)
+/// to discover live available models without consuming any LLM quota.
+fn probe_acp_models(bin: &Path, acp_args: &[&str], timeout: Duration) -> Vec<String> {
+    let mut cmd = Command::new(bin);
+    cmd.args(acp_args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .env("NO_COLOR", "1")
+        .env("TERM", "dumb");
+
+    if let Ok(joined) = std::env::join_paths(hydrated_search_paths()) {
+        cmd.env("PATH", joined);
+    }
+
+    let Ok(mut child) = cmd.spawn() else {
+        return Vec::new();
+    };
+
+    let Some(mut stdin) = child.stdin.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Vec::new();
+    };
+    let Some(stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return Vec::new();
+    };
+
+    let cwd = std::env::temp_dir().to_string_lossy().to_string();
+    let init_req = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": 1,
+            "clientCapabilities": {},
+            "clientInfo": { "name": "flock", "version": "0.2.0" }
+        }
+    });
+    let session_req = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "session/new",
+        "params": {
+            "cwd": cwd,
+            "mcpServers": []
+        }
+    });
+
+    let _ = writeln!(stdin, "{init_req}");
+    let _ = stdin.flush();
+
+    let (tx, rx) = mpsc::channel::<Vec<String>>();
+    std::thread::spawn(move || {
+        let reader = BufReader::new(stdout);
+        let mut collected = Vec::new();
+        let mut sent_session_new = false;
+        for line in reader.lines().map_while(Result::ok) {
+            let trimmed = line.trim();
+            if !trimmed.starts_with('{') {
+                continue;
+            }
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
+                let id = val.get("id").and_then(|v| v.as_i64());
+                let found = parse_acp_models_response(&val);
+                if !found.is_empty() {
+                    collected = found;
+                }
+                if id == Some(1) && !sent_session_new {
+                    sent_session_new = true;
+                    let _ = writeln!(stdin, "{session_req}");
+                    let _ = stdin.flush();
+                } else if id == Some(2) {
+                    break;
+                }
+            }
+        }
+        drop(stdin);
+        let _ = tx.send(collected);
+    });
+
+    let models = rx.recv_timeout(timeout).unwrap_or_default();
+    let _ = child.kill();
+    let _ = child.wait();
+    models
+}
+
 /// Queries an installed CLI (or its local model config) for live available models.
 fn discover_models_for_runtime(
     id: AgentRuntime,
@@ -450,19 +611,51 @@ fn discover_models_for_runtime(
             None
         }
         AgentRuntime::CodeBuddy => {
-            if let Some(home) = dirs::home_dir() {
-                let models = read_json_models_file(&home.join(".codebuddy/models.json"));
-                if !models.is_empty() {
-                    return Some((models, "config"));
+            let mut out = Vec::new();
+            let mut seen = HashSet::new();
+            let mut from_cli = false;
+
+            // 1. Live ACP handshake (`codebuddy --acp` initialize -> session/new) returns all
+            //    built-in + custom models available to the signed-in CodeBuddy account.
+            let acp_models = probe_acp_models(bin, &["--acp"], Duration::from_secs(8));
+            if !acp_models.is_empty() {
+                from_cli = true;
+                for m in acp_models {
+                    push_unique(&mut out, &mut seen, &m);
                 }
             }
-            for args in [&["models"][..], &["--list-models"][..]] {
-                if let Some(out) = run_cli_with_timeout(bin, args, CLI_PROBE_TIMEOUT) {
-                    let models = parse_cursor_models_output(&out);
-                    if !models.is_empty() {
-                        return Some((models, "cli"));
+
+            // 2. Also merge custom/configured models from `$CODEBUDDY_CONFIG_DIR` or `~/.codebuddy`.
+            let config_dir = std::env::var_os("CODEBUDDY_CONFIG_DIR")
+                .map(PathBuf::from)
+                .or_else(|| dirs::home_dir().map(|h| h.join(".codebuddy")));
+            if let Some(dir) = config_dir {
+                for fname in ["models.json", "settings.json"] {
+                    let fpath = dir.join(fname);
+                    for m in read_json_models_file(&fpath) {
+                        push_unique(&mut out, &mut seen, &m);
+                    }
+                    if fname == "settings.json" {
+                        if let Ok(raw) = std::fs::read_to_string(&fpath) {
+                            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                                if let Some(env_m) = val
+                                    .get("env")
+                                    .and_then(|e| e.get("CODEBUDDY_MODEL"))
+                                    .and_then(|v| v.as_str())
+                                {
+                                    push_unique(&mut out, &mut seen, env_m);
+                                }
+                            }
+                        }
                     }
                 }
+            }
+            if let Ok(env_model) = std::env::var("CODEBUDDY_MODEL") {
+                push_unique(&mut out, &mut seen, &env_model);
+            }
+
+            if !out.is_empty() {
+                return Some((out, if from_cli { "cli" } else { "config" }));
             }
             None
         }
@@ -575,7 +768,7 @@ fn detect_runtimes_fresh() -> Vec<RuntimeInfo> {
             id: AgentRuntime::CodeBuddy,
             label: "CodeBuddy",
             description: "Tencent Cloud CodeBuddy CLI",
-            bins: &["codebuddy", "cbc"],
+            bins: &["codebuddy", "cbc", "codebuddy-code"],
             install_cmd: Some("npm install -g @tencent-ai/codebuddy-code"),
             docs_url: Some("https://www.codebuddy.ai/cli"),
             fallback_models: &["claude-sonnet-4-6", "deepseek-v3", "hunyuan-turbo", "gpt-5"],
@@ -786,5 +979,63 @@ mod tests {
         let json = r#"{"models":[{"id":"deepseek-v3.2","name":"DeepSeek"},{"id":"claude-sonnet-4-6"}]}"#;
         let models = try_parse_json_model_list(json).unwrap();
         assert_eq!(models, vec!["deepseek-v3.2", "claude-sonnet-4-6"]);
+    }
+
+    #[test]
+    fn parses_acp_session_new_models_response() {
+        let resp: serde_json::Value = serde_json::from_str(
+            r#"{
+                "jsonrpc": "2.0",
+                "id": 2,
+                "result": {
+                    "sessionId": "cb-sess-1",
+                    "models": {
+                        "currentModelId": "deepseek-v4-pro",
+                        "availableModels": [
+                            { "modelId": "deepseek-v4-pro", "name": "DeepSeek V4 Pro" },
+                            { "modelId": "claude-sonnet-4-6", "name": "Claude Sonnet 4.6" },
+                            { "modelId": "hunyuan-turbo", "name": "Hunyuan Turbo" }
+                        ]
+                    }
+                }
+            }"#,
+        )
+        .unwrap();
+        let models = parse_acp_models_response(&resp);
+        assert_eq!(
+            models,
+            vec!["deepseek-v4-pro", "claude-sonnet-4-6", "hunyuan-turbo"]
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn probes_real_acp_subprocess_sequential_handshake() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let script_path = std::env::temp_dir().join(format!(
+            "flock-mock-codebuddy-acp-{}.sh",
+            std::process::id()
+        ));
+        let script = r#"#!/bin/sh
+if [ "$1" != "--acp" ]; then
+  exit 1
+fi
+read -r line1
+echo '{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1,"agentInfo":{"name":"codebuddy"}}}'
+read -r line2
+echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1","models":{"currentModelId":"deepseek-v4-pro","availableModels":[{"modelId":"deepseek-v4-pro"},{"modelId":"claude-sonnet-4-6"},{"modelId":"gpt-5.3-codex"}]}}}'
+"#;
+        std::fs::write(&script_path, script).unwrap();
+        let mut perms = std::fs::metadata(&script_path).unwrap().permissions();
+        perms.set_mode(0o755);
+        std::fs::set_permissions(&script_path, perms).unwrap();
+
+        let models = probe_acp_models(&script_path, &["--acp"], Duration::from_secs(3));
+        let _ = std::fs::remove_file(&script_path);
+        assert_eq!(
+            models,
+            vec!["deepseek-v4-pro", "claude-sonnet-4-6", "gpt-5.3-codex"]
+        );
     }
 }

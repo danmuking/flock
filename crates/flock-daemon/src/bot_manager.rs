@@ -2749,7 +2749,10 @@ fn supports_structured_headless(runtime: &AgentRuntime, custom: Option<&str>) ->
     }
     matches!(
         runtime,
-        AgentRuntime::CursorCli | AgentRuntime::ClaudeCode | AgentRuntime::Codex
+        AgentRuntime::CursorCli
+            | AgentRuntime::ClaudeCode
+            | AgentRuntime::CodeBuddy
+            | AgentRuntime::Codex
     )
 }
 
@@ -2768,6 +2771,7 @@ fn build_structured_cli_invocation(
     let candidates: &[&str] = match runtime {
         AgentRuntime::CursorCli => &["cursor-agent", "agent"],
         AgentRuntime::ClaudeCode => &["claude"],
+        AgentRuntime::CodeBuddy => &["codebuddy", "cbc", "codebuddy-code"],
         AgentRuntime::Codex => &["codex"],
         _ => &["claude"],
     };
@@ -2799,7 +2803,7 @@ fn build_structured_cli_invocation(
             }
             args.push(prompt.into());
         }
-        AgentRuntime::ClaudeCode => {
+        AgentRuntime::ClaudeCode | AgentRuntime::CodeBuddy => {
             args.push("-p".into());
             args.push("--output-format".into());
             args.push("stream-json".into());
@@ -3262,7 +3266,7 @@ fn resolve_runtime_binary_and_args(
 
     let candidates: &[&str] = match runtime {
         AgentRuntime::Antigravity => &["agy"],
-        AgentRuntime::CodeBuddy => &["codebuddy", "cbc"],
+        AgentRuntime::CodeBuddy => &["codebuddy", "cbc", "codebuddy-code"],
         AgentRuntime::CursorCli => &["cursor-agent", "agent"],
         AgentRuntime::ClaudeCode => &["claude"],
         AgentRuntime::Codex => &["codex"],
@@ -3752,5 +3756,21 @@ mod tests {
         let sub = parsed_subagent.subagent_task.expect("expected subagent task");
         assert_eq!(sub.name, "Check env");
         assert!(!sub.completed);
+
+        assert!(supports_structured_headless(&AgentRuntime::CodeBuddy, None));
+        let (_, cb_args) = build_structured_cli_invocation(
+            &AgentRuntime::CodeBuddy,
+            Some("deepseek-v4-pro"),
+            Some("cb-sess-9"),
+            SandboxMode::AutoApprove,
+            "Audit repo",
+        );
+        assert!(cb_args.contains(&"-p".to_string()));
+        assert!(cb_args.contains(&"stream-json".to_string()));
+        assert!(cb_args.contains(&"--dangerously-skip-permissions".to_string()));
+        assert!(cb_args.contains(&"--model".to_string()));
+        assert!(cb_args.contains(&"deepseek-v4-pro".to_string()));
+        assert!(cb_args.contains(&"--resume".to_string()));
+        assert!(cb_args.contains(&"cb-sess-9".to_string()));
     }
 }

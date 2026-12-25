@@ -3,7 +3,7 @@
 ## 1. Goal
 Complete Flock's Lead/Worker sub-agent orchestration so that:
 1. Main (Lead) Agents can spawn sub-agents specifying **any supported Agent CLI (`runtime`) and AI `model`** via both MCP (`flock_spawn_bot`) and CLI (`flock-daemon spawn`).
-2. Every spawned sub-agent appears as an independent interactive Bot workspace in `BotSidebar` / `BotStage` (with a clear `↳ <parent>` badge).
+2. Every spawned sub-agent is rendered as a **collapsible Task node nested in a tree underneath its parent Bot** in `BotSidebar` (not as a peer Bot), while still supporting click-to-inspect in `BotStage` with a `Parent Bot > Task` breadcrumb and a `Delegated Tasks` tree card inside the parent Bot's stage.
 3. When a sub-agent reaches `BotStatus::Done`, Flock **automatically sends its completion report (summary, branch, diff stats, and latest output) back to its `parent_bot_id`** — both in the Lead Bot's timeline and directly into its live PTY stdin.
 
 ## 2. Contract Changes
@@ -15,11 +15,13 @@ Complete Flock's Lead/Worker sub-agent orchestration so that:
 - **Automatic Parent Notification (`crates/flock-daemon/src/bot_manager.rs`)**:
   - Track `notified_parent: bool` on `LiveBotEntry` (reset when a new user message resumes the worker).
   - On `BotStatus::Done`, refresh diff stats and automatically call `message_bot(Some(worker_id), parent_id, report)`.
-- **UI (`apps/desktop/src/renderer/src/components/BotSidebar.tsx`)**:
-  - Display subtle `↳ <parent_name>` badge for Bots with `parent_bot_id`.
+- **UI (`BotSidebar.tsx`, `BotStage.tsx`, `App.tsx`)**:
+  - `BotSidebar`: Render root Bots at top level and recursively nest spawned sub-agents (`parent_bot_id`) as collapsible Task nodes with vertical tree guide rails, progress badge (`done/total`), and footer count (`N bots · M tasks`).
+  - `BotStage`: Show clickable `Parent Bot > [Task] Name` breadcrumb when inspecting a delegated Task, and render a clickable `Delegated Tasks` tree card inside the parent Bot's conversation view.
 
 ## 3. Acceptance Criteria
 - `flock_spawn_bot` schema exposes all 10 runtimes and `model`.
 - `flock-daemon spawn` forwards `--runtime`, `--model`, and `--repo` to `POST /api/bots`.
 - Unit test verifies that when a Worker Bot completes, its Parent Bot automatically receives the completion report message.
+- Sub-agents render as nested collapsible Tasks under their parent Bot in `BotSidebar`, never as flat peer Bots.
 - `cargo clippy --all-targets -- -D warnings`, `cargo test`, and `pnpm --filter @flock/desktop typecheck && build && build:web` all pass.

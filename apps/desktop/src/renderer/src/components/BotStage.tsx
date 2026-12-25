@@ -5,6 +5,7 @@ import {
   AtSign,
   Bot,
   Check,
+  ChevronRight,
   Code2,
   Crosshair,
   ExternalLink,
@@ -12,6 +13,7 @@ import {
   Film,
   FolderGit2,
   GitBranch,
+  GitFork,
   GitMerge,
   GitPullRequest,
   Globe,
@@ -81,6 +83,7 @@ interface BotStageProps {
   theme: 'light' | 'dark'
   terminalLog: string
   viewportFrame?: string
+  onSelectBot: (botId: string) => void
   onSendMessage: (text: string) => void
   onUpdateModel: (model: string | null) => Promise<void>
   onSendTerminalInput: (data: string) => void
@@ -122,6 +125,7 @@ export const BotStage: React.FC<BotStageProps> = ({
   theme,
   terminalLog,
   viewportFrame,
+  onSelectBot,
   onSendMessage,
   onUpdateModel,
   onSendTerminalInput,
@@ -406,6 +410,13 @@ export const BotStage: React.FC<BotStageProps> = ({
   }
 
   const statusMeta = STATUS_BADGE[bot.status]
+  const parentBot = bot.parent_bot_id
+    ? bots.find((b) => b.id === bot.parent_bot_id) ?? null
+    : null
+  const childTasks = bots
+    .filter((b) => b.parent_bot_id === bot.id)
+    .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
+  const doneChildCount = childTasks.filter((t) => t.status === 'done').length
 
   return (
     <div className="relative flex h-full min-w-0 flex-1 flex-col bg-white dark:bg-[#09090B]">
@@ -418,7 +429,23 @@ export const BotStage: React.FC<BotStageProps> = ({
       {/* Stage Top Bar */}
       <header className="titlebar-drag flex h-12 shrink-0 items-center justify-between gap-2 border-b border-zinc-200/90 bg-white/90 px-4 backdrop-blur-md dark:border-white/10 dark:bg-[#09090B]/90">
         <div className="titlebar-no-drag flex min-w-0 items-center gap-2.5">
-          <div className="flex min-w-0 items-center gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
+            {parentBot && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onSelectBot(parentBot.id)}
+                  className="truncate text-xs font-medium text-zinc-500 transition-colors hover:text-zinc-900 dark:text-zinc-400 dark:hover:text-zinc-100"
+                  title={`Back to parent Bot: ${parentBot.name}`}
+                >
+                  {parentBot.name}
+                </button>
+                <ChevronRight className="h-3.5 w-3.5 shrink-0 text-zinc-300 dark:text-zinc-600" />
+                <span className="shrink-0 rounded bg-black/[0.05] px-1.5 py-0.5 text-[10px] font-medium text-zinc-600 dark:bg-white/[0.08] dark:text-zinc-300">
+                  Task
+                </span>
+              </>
+            )}
             <span className={`h-2 w-2 shrink-0 rounded-full ${statusMeta.dot}`} />
             <span className="truncate text-sm font-semibold text-zinc-900 dark:text-zinc-100">
               {bot.name}
@@ -562,8 +589,12 @@ export const BotStage: React.FC<BotStageProps> = ({
                     <div className="rounded-2xl border border-black/[0.07] bg-[#FAFAFA] px-4 py-3 dark:border-white/[0.07] dark:bg-[#0F0F12]">
                       <div className="flex items-center justify-between gap-2 text-[11px] text-neutral-500 dark:text-neutral-400">
                         <span className="flex items-center gap-1.5 font-medium text-neutral-900 dark:text-neutral-100">
-                          <Sparkles className="h-3.5 w-3.5 opacity-75" />
-                          Objective
+                          {parentBot ? (
+                            <GitFork className="h-3.5 w-3.5 opacity-75" />
+                          ) : (
+                            <Sparkles className="h-3.5 w-3.5 opacity-75" />
+                          )}
+                          {parentBot ? 'Delegated Task' : 'Objective'}
                         </span>
                         <span className="font-mono text-[10px] tracking-wide text-neutral-400 dark:text-neutral-500">
                           <span className="uppercase">
@@ -594,6 +625,64 @@ export const BotStage: React.FC<BotStageProps> = ({
                       </p>
                     </div>
                   ) : null}
+
+                  {/* Delegated Sub-Tasks Tree Card (when this Bot has spawned tasks) */}
+                  {childTasks.length > 0 && (
+                    <div className="rounded-2xl border border-black/[0.07] bg-[#FAFAFA] px-4 py-3 dark:border-white/[0.07] dark:bg-[#0F0F12]">
+                      <div className="mb-2 flex items-center justify-between gap-2 text-[11px]">
+                        <span className="flex items-center gap-1.5 font-medium text-neutral-900 dark:text-neutral-100">
+                          <GitFork className="h-3.5 w-3.5 opacity-75" />
+                          Delegated Tasks
+                        </span>
+                        <span className="font-mono text-[10px] text-neutral-400 dark:text-neutral-500">
+                          {doneChildCount}/{childTasks.length} completed
+                        </span>
+                      </div>
+                      <div className="flex flex-col gap-1 border-l border-black/[0.08] pl-2.5 dark:border-white/[0.08]">
+                        {childTasks.map((task) => {
+                          const taskStatus = STATUS_BADGE[task.status]
+                          return (
+                            <button
+                              key={task.id}
+                              type="button"
+                              onClick={() => onSelectBot(task.id)}
+                              className="group flex items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.05]"
+                            >
+                              <div className="flex min-w-0 items-center gap-2">
+                                <span
+                                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${taskStatus.dot}`}
+                                  title={taskStatus.label}
+                                />
+                                <span className="truncate text-xs font-medium text-neutral-900 dark:text-neutral-100">
+                                  {task.name}
+                                </span>
+                                <span className="hidden truncate text-[11px] text-neutral-500 sm:inline dark:text-neutral-400">
+                                  {task.summary || task.goal}
+                                </span>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-2 font-mono text-[10px] text-neutral-400 dark:text-neutral-500">
+                                <span className="uppercase">
+                                  {task.runtime.replace('_', ' ')}
+                                  {task.model ? ` · ${task.model}` : ''}
+                                </span>
+                                {(task.diff_files ?? 0) > 0 && (
+                                  <span>
+                                    <span className="text-emerald-600 dark:text-emerald-400">
+                                      +{task.diff_additions ?? 0}
+                                    </span>
+                                    <span className="text-rose-600 dark:text-rose-400">
+                                      /{-(task.diff_deletions ?? 0)}
+                                    </span>
+                                  </span>
+                                )}
+                                <ChevronRight className="h-3.5 w-3.5 text-neutral-300 transition-transform group-hover:translate-x-0.5 group-hover:text-neutral-600 dark:text-neutral-600 dark:group-hover:text-neutral-300" />
+                              </div>
+                            </button>
+                          )
+                        })}
+                      </div>
+                    </div>
+                  )}
 
                   {/* Conversation & Activity Steps */}
                   {bot.steps.map((step) => {

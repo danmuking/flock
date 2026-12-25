@@ -380,6 +380,7 @@ export const App: React.FC = () => {
               theme={theme}
               terminalLog={terminalLogs[selectedBot.id] ?? ''}
               viewportFrame={viewportFrames[selectedBot.id]}
+              onSelectBot={(id) => setSelectedBotId(id)}
               onSendMessage={(text) => sendMessage(selectedBot.id, text)}
               onUpdateModel={async (model) => {
                 await updateBotModel(selectedBot.id, model)

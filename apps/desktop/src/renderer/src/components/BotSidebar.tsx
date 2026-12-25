@@ -1,9 +1,12 @@
-import React, { useEffect, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import {
   AlertTriangle,
   Bot,
   Check,
+  ChevronDown,
+  ChevronRight,
   Clock,
+  GitFork,
   Plus,
   Radio,
   Shield,
@@ -65,6 +68,7 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
   onOpenRoutines
 }) => {
   const [nowMs, setNowMs] = useState(() => Date.now())
+  const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({})
 
   useEffect(() => {
     const hasActive = bots.some(
@@ -77,6 +81,258 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
     const t = window.setInterval(() => setNowMs(Date.now()), 1000)
     return () => window.clearInterval(t)
   }, [bots])
+
+  const { rootBots, childrenByParent, totalTasks } = useMemo(() => {
+    const idSet = new Set(bots.map((b) => b.id))
+    const roots: BotState[] = []
+    const children = new Map<string, BotState[]>()
+    let taskCount = 0
+
+    for (const b of bots) {
+      if (b.parent_bot_id && idSet.has(b.parent_bot_id) && b.parent_bot_id !== b.id) {
+        const list = children.get(b.parent_bot_id) ?? []
+        list.push(b)
+        children.set(b.parent_bot_id, list)
+        taskCount += 1
+      } else {
+        roots.push(b)
+      }
+    }
+
+    // Order delegated tasks chronologically so they read top-to-bottom like a task tree
+    for (const [, list] of children) {
+      list.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
+    }
+
+    return { rootBots: roots, childrenByParent: children, totalTasks: taskCount }
+  }, [bots])
+
+  const toggleCollapse = (id: string) => {
+    setCollapsedIds((prev) => ({ ...prev, [id]: !prev[id] }))
+  }
+
+  const countSubtree = (
+    parentId: string
+  ): { total: number; done: number; active: number } => {
+    const direct = childrenByParent.get(parentId) ?? []
+    let total = 0
+    let done = 0
+    let active = 0
+    for (const child of direct) {
+      total += 1
+      if (child.status === 'done') done += 1
+      if (
+        child.status === 'thinking' ||
+        child.status === 'coding' ||
+        child.status === 'inspecting_ui'
+      ) {
+        active += 1
+      }
+      const nested = countSubtree(child.id)
+      total += nested.total
+      done += nested.done
+      active += nested.active
+    }
+    return { total, done, active }
+  }
+
+  const renderNode = (bot: BotState, depth: number): React.ReactNode => {
+    const isTask = depth > 0
+    const selected = bot.id === selectedBotId
+    const status = STATUS_DOT[bot.status]
+    const isActive =
+      bot.status === 'thinking' ||
+      bot.status === 'coding' ||
+      bot.status === 'inspecting_ui'
+    const elapsed = formatDuration(
+      bot.created_at,
+      bot.updated_at,
+      isActive,
+      nowMs
+    )
+    const hasDiff = (bot.diff_files ?? 0) > 0
+    const children = childrenByParent.get(bot.id) ?? []
+    const hasChildren = children.length > 0
+    const isCollapsed = !!collapsedIds[bot.id]
+    const subtree = hasChildren ? countSubtree(bot.id) : null
+
+    return (
+      <div key={bot.id} className="flex flex-col">
+        <div
+          onClick={() => onSelectBot(bot.id)}
+          className={`group relative flex cursor-pointer flex-col gap-0.5 rounded-lg transition-colors ${
+            isTask ? 'px-2 py-1.5' : 'px-2.5 py-2'
+          } ${
+            selected
+              ? 'bg-black/[0.055] dark:bg-white/[0.075]'
+              : 'hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-1.5">
+            <div className="flex min-w-0 items-center gap-1.5">
+              {hasChildren ? (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    toggleCollapse(bot.id)
+                  }}
+                  className="-ml-1 flex h-4 w-4 shrink-0 items-center justify-center rounded text-neutral-400 hover:bg-black/[0.06] hover:text-neutral-700 dark:text-neutral-500 dark:hover:bg-white/[0.08] dark:hover:text-neutral-200"
+                  title={isCollapsed ? 'Expand tasks' : 'Collapse tasks'}
+                >
+                  {isCollapsed ? (
+                    <ChevronRight className="h-3 w-3" />
+                  ) : (
+                    <ChevronDown className="h-3 w-3" />
+                  )}
+                </button>
+              ) : null}
+              <span
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${status.dot}`}
+                title={status.label}
+              />
+              <span
+                className={`truncate ${isTask ? 'text-[11px]' : 'text-xs'} ${
+                  selected
+                    ? 'font-medium text-neutral-950 dark:text-neutral-50'
+                    : isTask
+                      ? 'text-neutral-600 dark:text-neutral-300'
+                      : 'text-neutral-700 dark:text-neutral-300'
+                }`}
+              >
+                {bot.name}
+              </span>
+              {subtree && (
+                <span
+                  className={`inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-0.25 font-mono text-[9px] font-medium ${
+                    subtree.active > 0
+                      ? 'bg-emerald-500/12 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+                      : 'bg-black/[0.05] text-neutral-500 dark:bg-white/[0.07] dark:text-neutral-400'
+                  }`}
+                  title={`${subtree.done}/${subtree.total} delegated tasks done`}
+                >
+                  <GitFork className="h-2.5 w-2.5 opacity-75" />
+                  {subtree.done}/{subtree.total}
+                </span>
+              )}
+              {bot.sandbox_mode === 'strict' && (
+                <span title="Strict OS sandbox">
+                  <Shield className="h-3 w-3 shrink-0 text-neutral-400 dark:text-neutral-500" />
+                </span>
+              )}
+              {bot.rate_limited && (
+                <span
+                  title="API Rate Limited (429)"
+                  className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1 text-[9px] font-medium text-amber-700 dark:text-amber-300"
+                >
+                  <AlertTriangle className="h-2.5 w-2.5" />
+                  429
+                </span>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                onRemoveBot(bot.id)
+              }}
+              className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-neutral-400 opacity-0 transition-opacity hover:bg-black/[0.06] hover:text-rose-500 group-hover:opacity-100 dark:hover:bg-white/[0.08] dark:hover:text-rose-400"
+              title={isTask ? 'Remove Task' : 'Dismiss Bot'}
+            >
+              <Trash2 className="h-3 w-3" />
+            </button>
+          </div>
+
+          <p
+            className={`line-clamp-1 text-[11px] text-neutral-500 dark:text-neutral-400 ${
+              hasChildren ? 'pl-5' : 'pl-3'
+            }`}
+          >
+            {bot.goal || bot.summary}
+          </p>
+
+          {/* Compact telemetry & runtime row */}
+          <div
+            className={`flex items-center justify-between gap-2 text-[10px] text-neutral-400 dark:text-neutral-500 ${
+              hasChildren ? 'pl-5' : 'pl-3'
+            }`}
+          >
+            <div className="flex min-w-0 items-center gap-1.5">
+              <span className="truncate uppercase tracking-wide">
+                {bot.runtime.replace('_', ' ')}
+              </span>
+              {bot.model && (
+                <span
+                  className="truncate font-mono text-[9px] text-neutral-500 dark:text-neutral-400"
+                  title={`Model: ${bot.model}`}
+                >
+                  · {bot.model}
+                </span>
+              )}
+              {bot.depends_on.length > 0 && (
+                <span className="truncate rounded bg-black/[0.05] px-1 text-[9px] font-medium text-neutral-600 dark:bg-white/[0.08] dark:text-neutral-300">
+                  After{' '}
+                  {bots.find((b) => b.id === bot.depends_on[0])?.name ??
+                    bot.depends_on[0].slice(0, 6)}
+                </span>
+              )}
+            </div>
+            <div className="flex shrink-0 items-center gap-1.5 font-mono">
+              {hasDiff && (
+                <span>
+                  <span className="text-emerald-600 dark:text-emerald-400">
+                    +{bot.diff_additions ?? 0}
+                  </span>
+                  <span className="text-rose-600 dark:text-rose-400">
+                    /{-(bot.diff_deletions ?? 0)}
+                  </span>
+                </span>
+              )}
+              {elapsed && <span>{elapsed}</span>}
+            </div>
+          </div>
+
+          {/* Inline approval directly in sidebar */}
+          {bot.pending_approval && (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="mt-1 flex items-center justify-between gap-1.5 rounded-lg border border-amber-300/80 bg-amber-50/80 px-2 py-1 dark:border-amber-500/30 dark:bg-amber-500/10"
+            >
+              <span className="truncate text-[10px] font-medium text-amber-900 dark:text-amber-200">
+                {bot.pending_approval.prompt}
+              </span>
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => onRespondApproval(bot.id, true)}
+                  className="flex h-5 items-center rounded bg-neutral-950 px-1.5 text-[10px] font-medium text-white hover:bg-neutral-800 dark:bg-neutral-100 dark:text-neutral-950"
+                  title="Allow"
+                >
+                  <Check className="h-2.5 w-2.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onRespondApproval(bot.id, false)}
+                  className="flex h-5 items-center rounded border border-black/[0.08] bg-white px-1.5 text-[10px] text-neutral-600 hover:text-rose-600 dark:border-white/[0.1] dark:bg-[#141417] dark:text-neutral-300"
+                  title="Deny"
+                >
+                  <X className="h-2.5 w-2.5" />
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Nested Task Tree Branch */}
+        {hasChildren && !isCollapsed && (
+          <div className="ml-3.5 mt-0.5 flex flex-col gap-0.5 border-l border-black/[0.08] pl-2 dark:border-white/[0.08]">
+            {children.map((child) => renderNode(child, depth + 1))}
+          </div>
+        )}
+      </div>
+    )
+  }
 
   return (
     <aside className="flex h-full w-64 shrink-0 flex-col border-r border-black/[0.06] bg-[#FAFAFA] dark:border-white/[0.06] dark:bg-[#0F0F12]">
@@ -107,9 +363,9 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
         </button>
       </div>
 
-      {/* Parallel Bot Roster */}
+      {/* Parallel Bot Roster with Nested Task Trees */}
       <div className="flex-1 overflow-y-auto px-2 pb-3">
-        {bots.length === 0 ? (
+        {rootBots.length === 0 ? (
           <div className="px-3 py-10 text-center">
             <Bot className="mx-auto mb-2 h-4 w-4 text-neutral-300 dark:text-neutral-700" />
             <p className="text-xs text-neutral-400 dark:text-neutral-500">
@@ -121,161 +377,7 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
             <div className="px-2.5 pb-1 pt-1 text-[10px] font-medium uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
               Bots
             </div>
-            {bots.map((bot) => {
-              const selected = bot.id === selectedBotId
-              const status = STATUS_DOT[bot.status]
-              const isActive =
-                bot.status === 'thinking' ||
-                bot.status === 'coding' ||
-                bot.status === 'inspecting_ui'
-              const elapsed = formatDuration(
-                bot.created_at,
-                bot.updated_at,
-                isActive,
-                nowMs
-              )
-              const hasDiff = (bot.diff_files ?? 0) > 0
-
-              return (
-                <div
-                  key={bot.id}
-                  onClick={() => onSelectBot(bot.id)}
-                  className={`group relative flex cursor-pointer flex-col gap-0.5 rounded-lg px-2.5 py-2 transition-colors ${
-                    selected
-                      ? 'bg-black/[0.055] dark:bg-white/[0.075]'
-                      : 'hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between gap-1.5">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span
-                        className={`h-1.5 w-1.5 shrink-0 rounded-full ${status.dot}`}
-                        title={status.label}
-                      />
-                      <span
-                        className={`truncate text-xs ${
-                          selected
-                            ? 'font-medium text-neutral-950 dark:text-neutral-50'
-                            : 'text-neutral-700 dark:text-neutral-300'
-                        }`}
-                      >
-                        {bot.name}
-                      </span>
-                      {bot.sandbox_mode === 'strict' && (
-                        <span title="Strict OS sandbox">
-                          <Shield className="h-3 w-3 shrink-0 text-neutral-400 dark:text-neutral-500" />
-                        </span>
-                      )}
-                      {bot.rate_limited && (
-                        <span
-                          title="API Rate Limited (429)"
-                          className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1 text-[9px] font-medium text-amber-700 dark:text-amber-300"
-                        >
-                          <AlertTriangle className="h-2.5 w-2.5" />
-                          429
-                        </span>
-                      )}
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation()
-                        onRemoveBot(bot.id)
-                      }}
-                      className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-neutral-400 opacity-0 transition-opacity hover:bg-black/[0.06] hover:text-rose-500 group-hover:opacity-100 dark:hover:bg-white/[0.08] dark:hover:text-rose-400"
-                      title="Dismiss Bot"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
-                  </div>
-
-                  <p className="line-clamp-1 pl-3.5 text-[11px] text-neutral-500 dark:text-neutral-400">
-                    {bot.goal || bot.summary}
-                  </p>
-
-                  {/* Compact telemetry & runtime row */}
-                  <div className="flex items-center justify-between gap-2 pl-3.5 text-[10px] text-neutral-400 dark:text-neutral-500">
-                    <div className="flex min-w-0 items-center gap-1.5">
-                      <span className="truncate uppercase tracking-wide">
-                        {bot.runtime.replace('_', ' ')}
-                      </span>
-                      {bot.model && (
-                        <span
-                          className="truncate font-mono text-[9px] text-neutral-500 dark:text-neutral-400"
-                          title={`Model: ${bot.model}`}
-                        >
-                          · {bot.model}
-                        </span>
-                      )}
-                      {bot.parent_bot_id && (
-                        <span
-                          className="truncate rounded bg-black/[0.05] px-1 text-[9px] font-medium text-neutral-600 dark:bg-white/[0.08] dark:text-neutral-300"
-                          title={`Sub-agent spawned by ${
-                            bots.find((b) => b.id === bot.parent_bot_id)
-                              ?.name ?? bot.parent_bot_id.slice(0, 6)
-                          }`}
-                        >
-                          ↳{' '}
-                          {bots.find((b) => b.id === bot.parent_bot_id)?.name ??
-                            bot.parent_bot_id.slice(0, 6)}
-                        </span>
-                      )}
-                      {bot.depends_on.length > 0 && (
-                        <span className="truncate rounded bg-black/[0.05] px-1 text-[9px] font-medium text-neutral-600 dark:bg-white/[0.08] dark:text-neutral-300">
-                          After{' '}
-                          {bots.find((b) => b.id === bot.depends_on[0])?.name ??
-                            bot.depends_on[0].slice(0, 6)}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex shrink-0 items-center gap-1.5 font-mono">
-                      {hasDiff && (
-                        <span>
-                          <span className="text-emerald-600 dark:text-emerald-400">
-                            +{bot.diff_additions ?? 0}
-                          </span>
-                          <span className="text-rose-600 dark:text-rose-400">
-                            /{-(bot.diff_deletions ?? 0)}
-                          </span>
-                        </span>
-                      )}
-                      {elapsed && <span>{elapsed}</span>}
-                    </div>
-                  </div>
-
-                  {/* Inline approval directly in sidebar */}
-                  {bot.pending_approval && (
-                    <div
-                      onClick={(e) => e.stopPropagation()}
-                      className="mt-1 flex items-center justify-between gap-1.5 rounded-lg border border-amber-300/80 bg-amber-50/80 px-2 py-1 dark:border-amber-500/30 dark:bg-amber-500/10"
-                    >
-                      <span className="truncate text-[10px] font-medium text-amber-900 dark:text-amber-200">
-                        {bot.pending_approval.prompt}
-                      </span>
-                      <div className="flex shrink-0 items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => onRespondApproval(bot.id, true)}
-                          className="flex h-5 items-center rounded bg-neutral-950 px-1.5 text-[10px] font-medium text-white hover:bg-neutral-800 dark:bg-neutral-100 dark:text-neutral-950"
-                          title="Allow"
-                        >
-                          <Check className="h-2.5 w-2.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => onRespondApproval(bot.id, false)}
-                          className="flex h-5 items-center rounded border border-black/[0.08] bg-white px-1.5 text-[10px] text-neutral-600 hover:text-rose-600 dark:border-white/[0.1] dark:bg-[#141417] dark:text-neutral-300"
-                          title="Deny"
-                        >
-                          <X className="h-2.5 w-2.5" />
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )
-            })}
+            {rootBots.map((bot) => renderNode(bot, 0))}
           </div>
         )}
       </div>
@@ -306,7 +408,10 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
             </span>
           </span>
           <span className="font-mono text-[10px] text-neutral-400 dark:text-neutral-500">
-            {bots.length} {bots.length === 1 ? 'bot' : 'bots'}
+            {rootBots.length} {rootBots.length === 1 ? 'bot' : 'bots'}
+            {totalTasks > 0
+              ? ` · ${totalTasks} ${totalTasks === 1 ? 'task' : 'tasks'}`
+              : ''}
           </span>
         </div>
       </div>

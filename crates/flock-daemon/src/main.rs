@@ -209,8 +209,11 @@ async fn run_cli_subcommand(
         "spawn" => {
             let goal = args
                 .get(1)
-                .ok_or_else(|| "Usage: flock-daemon spawn <goal> --name <n> [--parent <id>] [--after <id>]".to_string())?;
+                .ok_or_else(|| "Usage: flock-daemon spawn <goal> --name <n> [--runtime <rt>] [--model <m>] [--repo <path>] [--parent <id>] [--after <id>]".to_string())?;
             let mut name: Option<String> = None;
+            let mut runtime: Option<String> = None;
+            let mut model: Option<String> = None;
+            let mut repo_path: Option<String> = None;
             let mut parent_bot_id: Option<String> = std::env::var("FLOCK_BOT_ID").ok();
             let mut depends_on: Vec<String> = Vec::new();
             let mut i = 2;
@@ -218,6 +221,18 @@ async fn run_cli_subcommand(
                 match args[i].as_str() {
                     "--name" if i + 1 < args.len() => {
                         name = Some(args[i + 1].clone());
+                        i += 2;
+                    }
+                    "--runtime" | "-r" if i + 1 < args.len() => {
+                        runtime = Some(args[i + 1].clone());
+                        i += 2;
+                    }
+                    "--model" | "-m" if i + 1 < args.len() => {
+                        model = Some(args[i + 1].clone());
+                        i += 2;
+                    }
+                    "--repo" if i + 1 < args.len() => {
+                        repo_path = Some(args[i + 1].clone());
                         i += 2;
                     }
                     "--parent" if i + 1 < args.len() => {
@@ -235,11 +250,14 @@ async fn run_cli_subcommand(
                 .map(|n| n.trim().to_string())
                 .filter(|n| !n.is_empty())
                 .ok_or_else(|| {
-                    "Bot name is required. Usage: flock-daemon spawn <goal> --name <n> [--parent <id>] [--after <id>]".to_string()
+                    "Bot name is required. Usage: flock-daemon spawn <goal> --name <n> [--runtime <rt>] [--model <m>] [--repo <path>] [--parent <id>] [--after <id>]".to_string()
                 })?;
             let body = serde_json::json!({
                 "name": name,
                 "goal": goal,
+                "runtime": runtime,
+                "model": model,
+                "repo_path": repo_path,
                 "parent_bot_id": parent_bot_id,
                 "depends_on": depends_on,
             });

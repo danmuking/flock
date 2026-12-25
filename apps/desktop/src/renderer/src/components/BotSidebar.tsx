@@ -208,6 +208,19 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
                           · {bot.model}
                         </span>
                       )}
+                      {bot.parent_bot_id && (
+                        <span
+                          className="truncate rounded bg-black/[0.05] px-1 text-[9px] font-medium text-neutral-600 dark:bg-white/[0.08] dark:text-neutral-300"
+                          title={`Sub-agent spawned by ${
+                            bots.find((b) => b.id === bot.parent_bot_id)
+                              ?.name ?? bot.parent_bot_id.slice(0, 6)
+                          }`}
+                        >
+                          ↳{' '}
+                          {bots.find((b) => b.id === bot.parent_bot_id)?.name ??
+                            bot.parent_bot_id.slice(0, 6)}
+                        </span>
+                      )}
                       {bot.depends_on.length > 0 && (
                         <span className="truncate rounded bg-black/[0.05] px-1 text-[9px] font-medium text-neutral-600 dark:bg-white/[0.08] dark:text-neutral-300">
                           After{' '}

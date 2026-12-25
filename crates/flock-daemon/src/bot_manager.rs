@@ -42,6 +42,7 @@ struct LiveBotEntry {
     cdp: Option<Arc<CdpSession>>,
     trace: VecDeque<VisualTraceFrame>,
     verify_attempts: u8,
+    notified_parent: bool,
 }
 
 #[derive(Clone)]
@@ -79,6 +80,7 @@ impl BotManager {
                     max_concurrency
                 );
                 for bot in persisted {
+                    let already_done = bot.status == BotStatus::Done;
                     initial_map.insert(
                         bot.id.clone(),
                         LiveBotEntry {
@@ -89,6 +91,7 @@ impl BotManager {
                             cdp: None,
                             trace: VecDeque::with_capacity(12),
                             verify_attempts: 0,
+                            notified_parent: already_done,
                         },
                     );
                 }
@@ -276,6 +279,7 @@ impl BotManager {
                     cdp: None,
                     trace: VecDeque::with_capacity(12),
                     verify_attempts: 0,
+                    notified_parent: false,
                 },
             );
         }
@@ -673,6 +677,7 @@ impl BotManager {
             entry.state.pending_approval = None;
             entry.state.rate_limited = false;
             entry.verify_attempts = 0;
+            entry.notified_parent = false;
             entry.state.summary = format!("Processing: {}", truncate(&text, 60));
             entry.state.updated_at = step.timestamp;
             let snapshot = entry.state.clone();
@@ -1776,6 +1781,7 @@ impl BotManager {
                 if maybe_auto_verify.is_some() {
                     let _ = mgr.verify_bot(&id_c, true).await;
                 }
+                mgr.notify_parent_on_done(&id_c).await;
             });
         }
         if should_schedule {
@@ -1806,6 +1812,9 @@ impl BotManager {
                 entry.state.steps.push(step.clone());
                 if let Some(st) = status {
                     entry.state.status = st;
+                    if st.is_active() {
+                        entry.notified_parent = false;
+                    }
                     if st != BotStatus::NeedsInput {
                         entry.state.rate_limited = false;
                     }
@@ -1825,11 +1834,91 @@ impl BotManager {
             let id_c = bot_id.to_string();
             tokio::spawn(async move {
                 let _ = mgr.get_diff(&id_c).await;
+                mgr.notify_parent_on_done(&id_c).await;
             });
         }
         if should_schedule {
             self.schedule_queued_bots().await;
         }
+    }
+
+    /// Automatically sends a structured completion report from a finished Worker Bot
+    /// back to its parent Lead Bot (both timeline handoff step and live PTY stdin).
+    fn notify_parent_on_done<'a>(
+        &'a self,
+        worker_id: &'a str,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
+        Box::pin(async move {
+            let payload: Option<(String, String)> = {
+                let mut map = self.bots.write().await;
+                let parent_id = match map.get(worker_id) {
+                    Some(entry) if !entry.notified_parent => {
+                        entry.state.parent_bot_id.clone()
+                    }
+                    _ => None,
+                };
+                let Some(parent_id) = parent_id else {
+                    return;
+                };
+                if parent_id == worker_id || !map.contains_key(&parent_id) {
+                    return;
+                }
+                let Some(entry) = map.get_mut(worker_id) else {
+                    return;
+                };
+                entry.notified_parent = true;
+
+                let st = &entry.state;
+                let model_label = st
+                    .model
+                    .as_deref()
+                    .map(|m| format!(" / {m}"))
+                    .unwrap_or_default();
+                let diff_label = if st.diff_files > 0 {
+                    format!(
+                        "+{}/-{} across {} file(s)",
+                        st.diff_additions, st.diff_deletions, st.diff_files
+                    )
+                } else {
+                    "no uncommitted diff".to_string()
+                };
+                let last_bot_note = st
+                    .steps
+                    .iter()
+                    .rev()
+                    .find(|s| s.kind == "bot" && !s.text.trim().is_empty())
+                    .map(|s| s.text.trim().to_string())
+                    .filter(|t| t != st.summary.trim());
+
+                let mut lines = vec![
+                    format!(
+                        "Sub-agent `{}` (id: {}) finished its task [{:?}{}].",
+                        st.name, st.id, st.runtime, model_label
+                    ),
+                    format!("Branch: {}", st.branch.as_deref().unwrap_or("(none)")),
+                    format!("Summary: {}", st.summary),
+                ];
+                if let Some(note) = last_bot_note {
+                    lines.push(format!("Latest output: {}", truncate(&note, 280)));
+                }
+                lines.push(format!("Diff: {diff_label}"));
+                lines.push(format!(
+                    "Inspect full diff with flock_get_bot_diff(bot_id=\"{}\").",
+                    st.id
+                ));
+
+                Some((parent_id, lines.join("\n")))
+            };
+
+            if let Some((parent_id, report)) = payload {
+                if let Err(err) = self.message_bot(Some(worker_id), &parent_id, report).await {
+                    warn!(
+                        "Failed to send completion report from worker {} to parent {}: {}",
+                        worker_id, parent_id, err
+                    );
+                }
+            }
+        })
     }
 
     fn spawn_simulated_turn(&self, bot_id: String, goal: String) {
@@ -2146,5 +2235,78 @@ mod tests {
         let cmd_shell =
             resolve_runtime_command(&AgentRuntime::Shell, Some("gpt-5"), None);
         assert!(!cmd_shell.contains("--model"), "got: {cmd_shell}");
+    }
+
+    #[tokio::test]
+    async fn worker_completion_automatically_reports_result_to_parent_bot() {
+        let store = Arc::new(Storage::open_in_memory().unwrap());
+        let mgr = BotManager::new(store, 17420);
+
+        let lead = mgr
+            .create_bot(CreateBotRequest {
+                name: Some("lead-architect".into()),
+                goal: String::new(),
+                runtime: Some(AgentRuntime::Simulated),
+                model: Some("claude-opus-4-6".into()),
+                sandbox_mode: None,
+                parent_bot_id: None,
+                depends_on: vec![],
+                repo_path: Some("/tmp".into()),
+                preview_url: None,
+                command: None,
+                enable_cdp: Some(false),
+            })
+            .await
+            .unwrap();
+
+        let worker = mgr
+            .create_bot(CreateBotRequest {
+                name: Some("worker-tests".into()),
+                goal: String::new(),
+                runtime: Some(AgentRuntime::Simulated),
+                model: Some("gpt-5.2-codex".into()),
+                sandbox_mode: None,
+                parent_bot_id: Some(lead.id.clone()),
+                depends_on: vec![],
+                repo_path: Some("/tmp".into()),
+                preview_url: None,
+                command: None,
+                enable_cdp: Some(false),
+            })
+            .await
+            .unwrap();
+
+        mgr.push_step(
+            &worker.id,
+            "bot",
+            "Added 12 unit tests covering OAuth refresh flow.".into(),
+            Some(BotStatus::Done),
+            Some("All 12 tests passing".into()),
+        )
+        .await;
+
+        // Wait briefly for the spawned get_diff + notify_parent_on_done task
+        let mut handoff_found = false;
+        for _ in 0..30 {
+            if let Some(parent_state) = mgr.get_bot(&lead.id).await {
+                if let Some(step) = parent_state
+                    .steps
+                    .iter()
+                    .find(|s| s.kind == "handoff" && s.text.contains("worker-tests"))
+                {
+                    assert!(step.text.contains("[MESSAGE FROM worker-tests]:"));
+                    assert!(step.text.contains("gpt-5.2-codex"));
+                    assert!(step.text.contains("All 12 tests passing"));
+                    assert!(step.text.contains("flock_get_bot_diff"));
+                    handoff_found = true;
+                    break;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        assert!(
+            handoff_found,
+            "Expected parent Lead Bot to receive automatic handoff report from finished Worker Bot"
+        );
     }
 }

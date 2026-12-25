@@ -170,14 +170,33 @@ pub fn mcp_tool_definitions() -> Value {
         // --- Multi-Bot Swarm Orchestration Tools ---
         {
             "name": "flock_spawn_bot",
-            "description": "Spawn a new Worker Bot in its own isolated git worktree. Supports parent_bot_id (lead/worker hierarchy) and depends_on (automatic upstream handoff).",
+            "description": "Spawn a new Worker Bot in its own isolated git worktree with an independent interactive window. Supports specifying any Agent CLI runtime and model, parent_bot_id (lead/worker hierarchy with automatic completion report back to parent), and depends_on (automatic upstream handoff).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "name": { "type": "string" },
-                    "goal": { "type": "string" },
-                    "runtime": { "type": "string", "enum": ["claude_code", "codex", "shell", "simulated"] },
-                    "parent_bot_id": { "type": "string", "description": "Optional Lead Bot ID ($FLOCK_BOT_ID)" },
+                    "name": { "type": "string", "description": "Required human-readable Bot name (e.g. api-worker, qa-bot)" },
+                    "goal": { "type": "string", "description": "Task instructions for the Worker Bot" },
+                    "runtime": {
+                        "type": "string",
+                        "enum": [
+                            "antigravity",
+                            "codebuddy",
+                            "cursor_cli",
+                            "claude_code",
+                            "codex",
+                            "gemini_cli",
+                            "open_code",
+                            "aider",
+                            "shell",
+                            "simulated"
+                        ],
+                        "description": "Agent CLI runtime to launch for this sub-agent"
+                    },
+                    "model": {
+                        "type": "string",
+                        "description": "Optional AI model ID passed via --model (e.g. claude-sonnet-4-6, gpt-5.3-codex, gemini-2.5-pro)"
+                    },
+                    "parent_bot_id": { "type": "string", "description": "Optional Lead Bot ID ($FLOCK_BOT_ID); when set, completion results are automatically sent back to this parent Bot" },
                     "depends_on": {
                         "type": "array",
                         "items": { "type": "string" },

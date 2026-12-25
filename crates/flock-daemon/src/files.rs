@@ -5,8 +5,8 @@ use std::process::Command;
 use serde::{Deserialize, Serialize};
 
 const MAX_FILE_BYTES: u64 = 1_024 * 1_024; // 1 MB safety cap for in-app editor
-const MAX_TREE_DEPTH: usize = 6;
-const MAX_ENTRIES_PER_DIR: usize = 200;
+const MAX_TREE_DEPTH: usize = 12;
+const MAX_ENTRIES_PER_DIR: usize = 500;
 
 const IGNORED_DIRS: &[&str] = &[
     ".git",

@@ -62,7 +62,8 @@ const flockLightEditorTheme = EditorView.theme(
       fontFamily: MONO_FONT,
       lineHeight: '1.65',
       paddingTop: '8px',
-      paddingBottom: '16px'
+      paddingBottom: '16px',
+      overflow: 'auto'
     },
     '.cm-content': {
       caretColor: '#0A0A0A',
@@ -126,7 +127,8 @@ const flockDarkEditorTheme = EditorView.theme(
       fontFamily: MONO_FONT,
       lineHeight: '1.65',
       paddingTop: '8px',
-      paddingBottom: '16px'
+      paddingBottom: '16px',
+      overflow: 'auto'
     },
     '.cm-content': {
       caretColor: '#FAFAFA',
@@ -287,6 +289,12 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
   const [tree, setTree] = useState<FileTreeNode[]>([])
   const [loadingTree, setLoadingTree] = useState(false)
   const [treeVisible, setTreeVisible] = useState(true)
+  const [treeWidth, setTreeWidth] = useState<number>(() => {
+    const raw = window.localStorage.getItem('flock:file_tree_width')
+    const num = raw ? Number(raw) : NaN
+    return Number.isFinite(num) ? Math.min(340, Math.max(148, num)) : 200
+  })
+  const [draggingTree, setDraggingTree] = useState(false)
   const [wordWrap, setWordWrap] = useState(true)
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({})
   const [activePath, setActivePath] = useState<string | null>(null)
@@ -303,7 +311,34 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
   const [quickQuery, setQuickQuery] = useState('')
 
   const isCompact = containerWidth < 520
-  const isWide = containerWidth >= 780
+
+  useEffect(() => {
+    if (!draggingTree) return
+    const onMove = (e: MouseEvent) => {
+      const rect = containerRef.current?.getBoundingClientRect()
+      if (!rect) return
+      const next = Math.min(
+        Math.min(360, rect.width * 0.55),
+        Math.max(148, e.clientX - rect.left)
+      )
+      setTreeWidth(Math.round(next))
+    }
+    const onUp = () => setDraggingTree(false)
+    document.body.style.cursor = 'col-resize'
+    document.body.style.userSelect = 'none'
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+    return () => {
+      document.body.style.cursor = ''
+      document.body.style.userSelect = ''
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+    }
+  }, [draggingTree])
+
+  useEffect(() => {
+    window.localStorage.setItem('flock:file_tree_width', String(treeWidth))
+  }, [treeWidth])
 
   useEffect(() => {
     const el = containerRef.current
@@ -483,6 +518,7 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
           <div key={node.path}>
             <button
               type="button"
+              title={node.path}
               onClick={() =>
                 setExpandedDirs((prev) => ({
                   ...prev,
@@ -519,6 +555,7 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
       return (
         <div
           key={node.path}
+          title={node.path}
           onClick={() => void openFile(node.path)}
           style={{ paddingLeft: `${depth * 11 + 22}px` }}
           className={`group flex w-full cursor-pointer items-center justify-between gap-1 rounded-md py-1 pr-1.5 text-left text-[11.5px] transition-colors ${
@@ -572,15 +609,12 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
         />
       )}
 
-      {/* Left collapsible file tree (overlays cleanly on narrow windows) */}
+      {/* Left collapsible & resizable file tree (overlays cleanly on narrow windows) */}
       {treeVisible && (
         <div
+          style={isCompact ? undefined : { width: `${treeWidth}px` }}
           className={`flex shrink-0 flex-col border-r border-black/[0.06] bg-[#FAFAFA] dark:border-white/[0.08] dark:bg-[#0F0F12] ${
-            isCompact
-              ? 'absolute inset-y-0 left-0 z-20 w-56 shadow-xl'
-              : isWide
-                ? 'w-52'
-                : 'w-44'
+            isCompact ? 'absolute inset-y-0 left-0 z-20 w-60 shadow-xl' : ''
           }`}
         >
           <div className="flex h-10 shrink-0 items-center justify-between border-b border-black/[0.06] px-2.5 dark:border-white/[0.08]">
@@ -652,6 +686,23 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
             )}
           </div>
         </div>
+      )}
+
+      {/* Draggable File Tree Resize Handle */}
+      {treeVisible && !isCompact && (
+        <div
+          onMouseDown={(e) => {
+            e.preventDefault()
+            setDraggingTree(true)
+          }}
+          onDoubleClick={() => setTreeWidth(200)}
+          title="Drag to resize file tree · Double-click to reset"
+          className={`w-1 shrink-0 cursor-col-resize transition-colors ${
+            draggingTree
+              ? 'bg-neutral-900/20 dark:bg-white/25'
+              : 'bg-transparent hover:bg-black/[0.08] dark:hover:bg-white/[0.12]'
+          }`}
+        />
       )}
 
       {/* Right CodeMirror 6 editor */}

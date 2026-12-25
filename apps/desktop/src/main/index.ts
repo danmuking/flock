@@ -116,6 +116,13 @@ app.whenReady().then(async () => {
   })
 })
 
+app.on('before-quit', () => {
+  if (daemonProcess) {
+    daemonProcess.kill()
+    daemonProcess = null
+  }
+})
+
 app.on('window-all-closed', () => {
   if (daemonProcess) {
     daemonProcess.kill()

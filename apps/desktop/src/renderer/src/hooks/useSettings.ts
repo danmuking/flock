@@ -10,7 +10,8 @@ export interface FlockSettings {
   customCommand: string
 }
 
-const SETTINGS_STORAGE_KEY = 'flock:settings:v1'
+const SETTINGS_STORAGE_KEY = 'flock:settings:v2'
+const LEGACY_SETTINGS_KEY = 'flock:settings:v1'
 const REPO_STORAGE_KEY = 'flock:last_repo_path'
 
 export const DEFAULT_SETTINGS: FlockSettings = {
@@ -24,18 +25,40 @@ export const DEFAULT_SETTINGS: FlockSettings = {
 
 function loadSettings(): FlockSettings {
   try {
-    const raw = window.localStorage.getItem(SETTINGS_STORAGE_KEY)
+    const rawV2 = window.localStorage.getItem(SETTINGS_STORAGE_KEY)
     const fallbackRepo = window.localStorage.getItem(REPO_STORAGE_KEY) ?? ''
-    if (!raw) {
-      return { ...DEFAULT_SETTINGS, defaultRepoPath: fallbackRepo }
+    if (!rawV2) {
+      // One-time migration from v1: preserve runtime/model/repo preferences,
+      // but migrate defaultSandboxMode to 'standard' (Approval-First).
+      const rawV1 = window.localStorage.getItem(LEGACY_SETTINGS_KEY)
+      if (!rawV1) {
+        return { ...DEFAULT_SETTINGS, defaultRepoPath: fallbackRepo }
+      }
+      const parsed = JSON.parse(rawV1) as Partial<FlockSettings>
+      return {
+        defaultRuntime:
+          parsed.defaultRuntime && parsed.defaultRuntime !== 'simulated'
+            ? parsed.defaultRuntime
+            : DEFAULT_SETTINGS.defaultRuntime,
+        defaultModel:
+          typeof parsed.defaultModel === 'string' ? parsed.defaultModel : '',
+        defaultSandboxMode: 'standard',
+        defaultRepoPath: parsed.defaultRepoPath ?? fallbackRepo,
+        enableCdpByDefault:
+          typeof parsed.enableCdpByDefault === 'boolean'
+            ? parsed.enableCdpByDefault
+            : DEFAULT_SETTINGS.enableCdpByDefault,
+        customCommand: parsed.customCommand ?? ''
+      }
     }
-    const parsed = JSON.parse(raw) as Partial<FlockSettings>
+    const parsed = JSON.parse(rawV2) as Partial<FlockSettings>
     return {
       defaultRuntime:
         parsed.defaultRuntime && parsed.defaultRuntime !== 'simulated'
           ? parsed.defaultRuntime
           : DEFAULT_SETTINGS.defaultRuntime,
-      defaultModel: typeof parsed.defaultModel === 'string' ? parsed.defaultModel : '',
+      defaultModel:
+        typeof parsed.defaultModel === 'string' ? parsed.defaultModel : '',
       defaultSandboxMode:
         parsed.defaultSandboxMode === 'strict' ? 'strict' : 'standard',
       defaultRepoPath: parsed.defaultRepoPath ?? fallbackRepo,

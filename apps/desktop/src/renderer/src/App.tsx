@@ -28,6 +28,8 @@ export const App: React.FC = () => {
     viewportFrames,
     createBot,
     sendMessage,
+    uploadAttachment,
+    rewindCheckpoint,
     sendTerminalInput,
     resizeTerminal,
     respondApproval,
@@ -436,7 +438,15 @@ export const App: React.FC = () => {
               onRespondBotApproval={(id, approve) =>
                 respondApproval(id, approve)
               }
-              onSendMessage={(text) => sendMessage(selectedBot.id, text)}
+              onSendMessage={(text, attachments) =>
+                sendMessage(selectedBot.id, text, attachments)
+              }
+              onUploadAttachment={(filename, mimeType, dataBase64) =>
+                uploadAttachment(selectedBot.id, filename, mimeType, dataBase64)
+              }
+              onRewindCheckpoint={async (checkpointId) => {
+                await rewindCheckpoint(selectedBot.id, checkpointId)
+              }}
               onUpdateModel={async (model) => {
                 await updateBotModel(selectedBot.id, model)
               }}

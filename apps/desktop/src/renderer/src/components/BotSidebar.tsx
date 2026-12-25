@@ -233,15 +233,135 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
     const isCollapsed = !!collapsedIds[bot.id]
     const subtree = allChildren.length > 0 ? countSubtree(bot.id) : null
 
+    if (isTask) {
+      return (
+        <div key={bot.id} className="flex flex-col">
+          <div
+            onClick={() => onSelectBot(bot.id)}
+            title={`${bot.name} · ${status.label}${bot.model ? ` · ${bot.model}` : ''}${bot.goal ? `\n${bot.goal}` : ''}`}
+            className={`group relative flex h-7 cursor-pointer items-center justify-between gap-1.5 rounded-md px-2 transition-colors ${
+              selected
+                ? 'bg-black/[0.06] text-neutral-950 dark:bg-white/[0.08] dark:text-neutral-50'
+                : 'text-neutral-600 hover:bg-black/[0.035] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100'
+            }`}
+          >
+            <div className="flex min-w-0 items-center gap-2">
+              {hasVisibleChildren && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    toggleCollapse(bot.id)
+                  }}
+                  className="-ml-1 flex h-4 w-4 shrink-0 items-center justify-center rounded text-neutral-400 hover:bg-black/[0.06] hover:text-neutral-700 dark:text-neutral-500 dark:hover:bg-white/[0.08]"
+                  title={isCollapsed ? 'Expand sub-tasks' : 'Collapse sub-tasks'}
+                >
+                  {isCollapsed ? (
+                    <ChevronRight className="h-3 w-3" />
+                  ) : (
+                    <ChevronDown className="h-3 w-3" />
+                  )}
+                </button>
+              )}
+              {isActive ||
+              bot.status === 'needs_input' ||
+              bot.status === 'error' ? (
+                <TaskStatusIcon status={bot.status} className="h-3 w-3" />
+              ) : (
+                <span
+                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${status.dot}`}
+                  title={status.label}
+                />
+              )}
+              <span
+                className={`truncate text-[11.5px] ${
+                  selected ? 'font-medium' : ''
+                }`}
+              >
+                {bot.name}
+              </span>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1">
+              <span
+                className={`rounded px-1 py-0.25 text-[9.5px] font-medium group-hover:hidden ${status.pill}`}
+                title={`Task status: ${status.label}`}
+              >
+                {status.shortLabel}
+              </span>
+              <div className="hidden items-center gap-0.5 group-hover:flex">
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onHideTaskFromSidebar(bot.id)
+                  }}
+                  className="flex h-5 w-5 items-center justify-center rounded text-neutral-400 hover:bg-black/[0.06] hover:text-neutral-700 dark:hover:bg-white/[0.08] dark:hover:text-neutral-200"
+                  title="Hide from sidebar (task keeps running)"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onRemoveBot(bot.id)
+                  }}
+                  className="flex h-5 w-5 items-center justify-center rounded text-neutral-400 hover:bg-black/[0.06] hover:text-rose-500 dark:hover:bg-white/[0.08] dark:hover:text-rose-400"
+                  title="Delete Task"
+                >
+                  <Trash2 className="h-3 w-3" />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {bot.pending_approval && (
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="mx-1 mt-0.5 flex items-center justify-between gap-1.5 rounded-md border border-amber-300/80 bg-amber-50/80 px-2 py-1 dark:border-amber-500/30 dark:bg-amber-500/10"
+            >
+              <span className="truncate text-[10px] font-medium text-amber-900 dark:text-amber-200">
+                {bot.pending_approval.prompt}
+              </span>
+              <div className="flex shrink-0 items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => onRespondApproval(bot.id, true)}
+                  className="flex h-4 items-center rounded bg-neutral-950 px-1 text-[9px] text-white dark:bg-neutral-100 dark:text-neutral-950"
+                  title="Allow"
+                >
+                  <Check className="h-2.5 w-2.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onRespondApproval(bot.id, false)}
+                  className="flex h-4 items-center rounded border border-black/[0.08] bg-white px-1 text-[9px] text-neutral-600 dark:border-white/[0.1] dark:bg-[#141417] dark:text-neutral-300"
+                  title="Deny"
+                >
+                  <X className="h-2.5 w-2.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {hasVisibleChildren && !isCollapsed && (
+            <div className="ml-3 mt-0.5 flex flex-col gap-0.5 border-l border-black/[0.06] pl-2 dark:border-white/[0.07]">
+              {visibleChildren.map((child) => renderNode(child, depth + 1))}
+            </div>
+          )}
+        </div>
+      )
+    }
+
     return (
       <div key={bot.id} className="flex flex-col">
         <div
           onClick={() => onSelectBot(bot.id)}
-          className={`group relative flex cursor-pointer flex-col gap-0.5 rounded-lg transition-colors ${
-            isTask ? 'px-2 py-1.5' : 'px-2.5 py-2'
-          } ${
+          title={`${bot.name} · ${bot.runtime.replace('_', ' ')}${bot.model ? ` · ${bot.model}` : ''}`}
+          className={`group relative flex cursor-pointer flex-col gap-0.5 rounded-lg px-2.5 py-1.5 transition-colors ${
             selected
-              ? 'bg-black/[0.055] dark:bg-white/[0.075]'
+              ? 'bg-black/[0.06] dark:bg-white/[0.08]'
               : 'hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
           }`}
         >
@@ -264,33 +384,19 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
                   )}
                 </button>
               ) : null}
-              {isTask ? (
-                <TaskStatusIcon status={bot.status} className="h-3 w-3" />
-              ) : (
-                <span
-                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${status.dot}`}
-                  title={status.label}
-                />
-              )}
               <span
-                className={`truncate ${isTask ? 'text-[11px]' : 'text-xs'} ${
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${status.dot}`}
+                title={status.label}
+              />
+              <span
+                className={`truncate text-xs ${
                   selected
                     ? 'font-medium text-neutral-950 dark:text-neutral-50'
-                    : isTask
-                      ? 'text-neutral-700 dark:text-neutral-300'
-                      : 'text-neutral-700 dark:text-neutral-300'
+                    : 'text-neutral-800 dark:text-neutral-200'
                 }`}
               >
                 {bot.name}
               </span>
-              {isTask && (
-                <span
-                  className={`shrink-0 rounded px-1 py-0.25 text-[9px] font-medium ${status.pill}`}
-                  title={`Task status: ${status.label}`}
-                >
-                  {status.shortLabel}
-                </span>
-              )}
               {subtree && (
                 <span
                   className={`inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-0.25 font-mono text-[9px] font-medium ${
@@ -320,19 +426,11 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
               )}
             </div>
 
-            <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
-              {isTask && (
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    onHideTaskFromSidebar(bot.id)
-                  }}
-                  className="flex h-5 w-5 items-center justify-center rounded-md text-neutral-400 hover:bg-black/[0.06] hover:text-neutral-700 dark:hover:bg-white/[0.08] dark:hover:text-neutral-200"
-                  title="Hide from sidebar (task keeps running)"
-                >
-                  <X className="h-3 w-3" />
-                </button>
+            <div className="flex shrink-0 items-center gap-1">
+              {elapsed && (
+                <span className="font-mono text-[10px] text-neutral-400 group-hover:hidden dark:text-neutral-500">
+                  {elapsed}
+                </span>
               )}
               <button
                 type="button"
@@ -340,61 +438,32 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
                   e.stopPropagation()
                   onRemoveBot(bot.id)
                 }}
-                className="flex h-5 w-5 items-center justify-center rounded-md text-neutral-400 hover:bg-black/[0.06] hover:text-rose-500 dark:hover:bg-white/[0.08] dark:hover:text-rose-400"
-                title={isTask ? 'Delete Task' : 'Dismiss Bot'}
+                className="hidden h-5 w-5 items-center justify-center rounded-md text-neutral-400 hover:bg-black/[0.06] hover:text-rose-500 group-hover:flex dark:hover:bg-white/[0.08] dark:hover:text-rose-400"
+                title="Dismiss Bot"
               >
                 <Trash2 className="h-3 w-3" />
               </button>
             </div>
           </div>
 
-          <p
-            className={`line-clamp-1 text-[11px] text-neutral-500 dark:text-neutral-400 ${
-              hasVisibleChildren ? 'pl-5' : isTask ? 'pl-4' : 'pl-3'
-            }`}
-          >
-            {bot.goal || bot.summary}
-          </p>
-
-          {/* Compact telemetry & runtime row */}
           <div
-            className={`flex items-center justify-between gap-2 text-[10px] text-neutral-400 dark:text-neutral-500 ${
-              hasVisibleChildren ? 'pl-5' : isTask ? 'pl-4' : 'pl-3'
+            className={`flex items-center justify-between gap-2 text-[10.5px] text-neutral-400 dark:text-neutral-500 ${
+              hasVisibleChildren ? 'pl-5' : 'pl-3'
             }`}
           >
-            <div className="flex min-w-0 items-center gap-1.5">
-              <span className="truncate uppercase tracking-wide">
-                {bot.runtime.replace('_', ' ')}
+            <span className="truncate">
+              {bot.goal || bot.summary}
+            </span>
+            {hasDiff && (
+              <span className="shrink-0 font-mono text-[10px]">
+                <span className="text-emerald-600 dark:text-emerald-400">
+                  +{bot.diff_additions ?? 0}
+                </span>
+                <span className="text-rose-600 dark:text-rose-400">
+                  /{-(bot.diff_deletions ?? 0)}
+                </span>
               </span>
-              {bot.model && (
-                <span
-                  className="truncate font-mono text-[9px] text-neutral-500 dark:text-neutral-400"
-                  title={`Model: ${bot.model}`}
-                >
-                  · {bot.model}
-                </span>
-              )}
-              {bot.depends_on.length > 0 && (
-                <span className="truncate rounded bg-black/[0.05] px-1 text-[9px] font-medium text-neutral-600 dark:bg-white/[0.08] dark:text-neutral-300">
-                  After{' '}
-                  {bots.find((b) => b.id === bot.depends_on[0])?.name ??
-                    bot.depends_on[0].slice(0, 6)}
-                </span>
-              )}
-            </div>
-            <div className="flex shrink-0 items-center gap-1.5 font-mono">
-              {hasDiff && (
-                <span>
-                  <span className="text-emerald-600 dark:text-emerald-400">
-                    +{bot.diff_additions ?? 0}
-                  </span>
-                  <span className="text-rose-600 dark:text-rose-400">
-                    /{-(bot.diff_deletions ?? 0)}
-                  </span>
-                </span>
-              )}
-              {elapsed && <span>{elapsed}</span>}
-            </div>
+            )}
           </div>
 
           {/* Inline approval directly in sidebar */}
@@ -428,9 +497,9 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
           )}
         </div>
 
-        {/* Nested Task Tree Branch (only opened tasks) */}
+        {/* Nested Task Tree Branch (ultra-compact Cursor-style single-line rows) */}
         {hasVisibleChildren && !isCollapsed && (
-          <div className="ml-3.5 mt-0.5 flex flex-col gap-0.5 border-l border-black/[0.08] pl-2 dark:border-white/[0.08]">
+          <div className="ml-3.5 mt-0.5 flex flex-col gap-0.5 border-l border-black/[0.06] pl-2 dark:border-white/[0.07]">
             {visibleChildren.map((child) => renderNode(child, depth + 1))}
           </div>
         )}

@@ -1,0 +1,835 @@
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Write};
+use std::path::Path;
+use std::process::{Child, ChildStdin, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex as StdMutex};
+use std::time::Duration;
+
+use serde_json::{json, Value};
+use tokio::sync::{mpsc, oneshot};
+use tracing::{info, warn};
+
+use crate::protocol::{AgentRuntime, SandboxMode};
+use crate::sandbox::build_std_command;
+
+/// Unified transport classification for Flock's Agent Transport Router (Orca-aligned).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AgentTransportKind {
+    /// Persistent bidirectional Agent Client Protocol (JSON-RPC 2.0 over stdio).
+    Acp,
+    /// Per-turn structured `stream-json` headless CLI subprocess (Claude Code, Codex, fallback).
+    StreamJsonHeadless,
+    /// Interactive pseudo-terminal (PTY) fallback.
+    Pty,
+    /// Built-in simulated runtime for offline testing.
+    Simulated,
+}
+
+/// Resolves the preferred transport protocol for a given runtime.
+pub fn resolve_transport(runtime: &AgentRuntime, custom_cmd: Option<&str>) -> AgentTransportKind {
+    if custom_cmd.map(str::trim).is_some_and(|s| !s.is_empty()) {
+        return AgentTransportKind::Pty;
+    }
+    match runtime {
+        AgentRuntime::Simulated => AgentTransportKind::Simulated,
+        // Runtimes with first-class ACP support (Orca-aligned)
+        AgentRuntime::CodeBuddy
+        | AgentRuntime::CursorCli
+        | AgentRuntime::GeminiCli
+        | AgentRuntime::OpenCode
+        | AgentRuntime::Antigravity => AgentTransportKind::Acp,
+        // Runtimes using native stream-json headless runner (Phase 2: claude-sdk / codex-app-server)
+        AgentRuntime::ClaudeCode | AgentRuntime::Codex => AgentTransportKind::StreamJsonHeadless,
+        AgentRuntime::Aider | AgentRuntime::Shell => AgentTransportKind::Pty,
+    }
+}
+
+pub type AcpLaunchSpec = (String, Vec<String>, Vec<(String, String)>);
+type PendingRpcMap = Arc<StdMutex<HashMap<u64, oneshot::Sender<Result<Value, String>>>>>;
+type PendingPermissionSlot = Arc<StdMutex<Option<(Value, Option<String>, Option<String>)>>>;
+pub type AcpPromptStream = (
+    mpsc::UnboundedReceiver<AcpTurnEvent>,
+    oneshot::Receiver<Result<Value, String>>,
+);
+
+/// Resolves the binary, ACP arguments, and optional extra environment variables for ACP runtimes.
+pub fn resolve_acp_launch(runtime: &AgentRuntime) -> Option<AcpLaunchSpec> {
+    let (candidates, args, extra_env): (&[&str], Vec<&str>, Vec<(&str, &str)>) = match runtime {
+        AgentRuntime::CodeBuddy => (&["codebuddy", "cbc", "codebuddy-code"], vec!["--acp"], vec![]),
+        AgentRuntime::CursorCli => (
+            &["cursor-agent", "agent"],
+            vec!["--trust", "--disable-auto-update", "acp"],
+            vec![],
+        ),
+        AgentRuntime::GeminiCli => (
+            &["gemini"],
+            vec!["--acp", "--approval-mode", "default"],
+            vec![],
+        ),
+        AgentRuntime::OpenCode => (
+            &["opencode"],
+            vec!["acp"],
+            vec![("OPENCODE_CLIENT", "acp")],
+        ),
+        AgentRuntime::Antigravity => (&["antigravity", "agy"], vec!["--acp"], vec![]),
+        _ => return None,
+    };
+
+    let program = candidates
+        .iter()
+        .find(|b| crate::runtimes::find_binary(b).is_some())
+        .copied()
+        .unwrap_or(candidates[0])
+        .to_string();
+
+    Some((
+        program,
+        args.into_iter().map(String::from).collect(),
+        extra_env
+            .into_iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect(),
+    ))
+}
+
+/// Real-time events streamed from an active `session/prompt` turn over ACP.
+#[derive(Debug, Clone)]
+pub enum AcpTurnEvent {
+    ThoughtChunk(String),
+    MessageChunk(String),
+    ToolCall {
+        tool_call_id: String,
+        title: String,
+        kind: Option<String>,
+        status: Option<String>,
+        raw_input: Option<Value>,
+    },
+    PermissionRequested {
+        summary: String,
+    },
+    StderrChunk(String),
+}
+
+struct PendingTurn {
+    event_tx: mpsc::UnboundedSender<AcpTurnEvent>,
+    done_tx: Option<oneshot::Sender<Result<Value, String>>>,
+}
+
+/// Persistent bidirectional ACP (Agent Client Protocol) child-process session.
+/// Survives across multiple turns for a Bot with zero cold-start latency, native streaming,
+/// real-time `session/cancel`, and bidirectional `session/request_permission` callbacks.
+pub struct AcpSession {
+    pub session_id: String,
+    stdin: Arc<StdMutex<ChildStdin>>,
+    child: Arc<StdMutex<Child>>,
+    next_id: AtomicU64,
+    alive: Arc<AtomicBool>,
+    pending_rpcs: PendingRpcMap,
+    active_turn: Arc<StdMutex<Option<PendingTurn>>>,
+    pending_permission: PendingPermissionSlot,
+}
+
+impl AcpSession {
+    /// Spawns a persistent ACP subprocess and performs the `initialize` -> `session/new`
+    /// (-> optional `session/set_model`) handshake.
+    pub async fn connect(
+        bot_id: &str,
+        runtime: AgentRuntime,
+        model: Option<&str>,
+        sandbox_mode: SandboxMode,
+        workdir: &Path,
+        daemon_port: u16,
+    ) -> Result<Arc<Self>, String> {
+        let (program, args, extra_env) = resolve_acp_launch(&runtime)
+            .ok_or_else(|| format!("Runtime {:?} does not support ACP", runtime))?;
+        Self::connect_with_command(
+            bot_id,
+            runtime,
+            &program,
+            &args,
+            &extra_env,
+            model,
+            sandbox_mode,
+            workdir,
+            daemon_port,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub async fn connect_with_command(
+        bot_id: &str,
+        runtime: AgentRuntime,
+        program: &str,
+        args: &[String],
+        extra_env: &[(String, String)],
+        model: Option<&str>,
+        sandbox_mode: SandboxMode,
+        workdir: &Path,
+        daemon_port: u16,
+    ) -> Result<Arc<Self>, String> {
+        let mut cmd = build_std_command(program, args, workdir, sandbox_mode, bot_id, daemon_port);
+        for (k, v) in extra_env {
+            cmd.env(k, v);
+        }
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("Failed to spawn ACP process `{program}`: {e}"))?;
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| "ACP subprocess stdin unavailable".to_string())?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "ACP subprocess stdout unavailable".to_string())?;
+        let stderr = child.stderr.take();
+
+        let stdin_arc = Arc::new(StdMutex::new(stdin));
+        let child_arc = Arc::new(StdMutex::new(child));
+        let alive = Arc::new(AtomicBool::new(true));
+        let pending_rpcs: PendingRpcMap = Arc::new(StdMutex::new(HashMap::new()));
+        let active_turn: Arc<StdMutex<Option<PendingTurn>>> = Arc::new(StdMutex::new(None));
+        let pending_permission: PendingPermissionSlot = Arc::new(StdMutex::new(None));
+
+        // Background stderr forwarder
+        if let Some(err_stream) = stderr {
+            let turn_c = active_turn.clone();
+            std::thread::spawn(move || {
+                let reader = BufReader::new(err_stream);
+                for line in reader.lines().map_while(Result::ok) {
+                    if !line.trim().is_empty() {
+                        if let Ok(guard) = turn_c.lock() {
+                            if let Some(turn) = guard.as_ref() {
+                                let _ = turn.event_tx.send(AcpTurnEvent::StderrChunk(line));
+                            }
+                        }
+                    }
+                }
+            });
+        }
+
+        // Background stdout JSON-RPC demultiplexer
+        {
+            let rpcs_c = pending_rpcs.clone();
+            let turn_c = active_turn.clone();
+            let perm_c = pending_permission.clone();
+            let stdin_c = stdin_arc.clone();
+            let alive_c = alive.clone();
+            let auto_approve = sandbox_mode == SandboxMode::AutoApprove;
+
+            std::thread::spawn(move || {
+                let reader = BufReader::new(stdout);
+                for line in reader.lines().map_while(Result::ok) {
+                    let trimmed = line.trim();
+                    if trimmed.is_empty() {
+                        continue;
+                    }
+                    let Ok(frame) = serde_json::from_str::<Value>(trimmed) else {
+                        continue;
+                    };
+
+                    // 1. Server -> Client Request (has both `method` and `id`)
+                    if let Some(method) = frame.get("method").and_then(|v| v.as_str()) {
+                        if let Some(rpc_id) = frame.get("id").cloned() {
+                            if method == "session/request_permission" {
+                                handle_permission_request(
+                                    rpc_id,
+                                    frame.get("params"),
+                                    auto_approve,
+                                    &stdin_c,
+                                    &turn_c,
+                                    &perm_c,
+                                );
+                            } else {
+                                // Gracefully decline unsupported client-side callbacks
+                                let _ = write_json_line(
+                                    &stdin_c,
+                                    &json!({
+                                        "jsonrpc": "2.0",
+                                        "id": rpc_id,
+                                        "error": { "code": -32601, "message": format!("Method not supported by Flock ACP client: {method}") }
+                                    }),
+                                );
+                            }
+                            continue;
+                        }
+
+                        // 2. Server -> Client Notification (has `method`, no `id`)
+                        if method == "session/update" {
+                            if let Some(ev) = parse_acp_session_update(frame.get("params")) {
+                                if let Ok(guard) = turn_c.lock() {
+                                    if let Some(turn) = guard.as_ref() {
+                                        let _ = turn.event_tx.send(ev);
+                                    }
+                                }
+                            }
+                        }
+                        continue;
+                    }
+
+                    // 3. RPC Response (has `id`, no `method`)
+                    if let Some(id_num) = frame.get("id").and_then(|v| v.as_u64()) {
+                        let outcome = if let Some(err) = frame.get("error") {
+                            let msg = err
+                                .get("message")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("ACP RPC error")
+                                .to_string();
+                            Err(msg)
+                        } else {
+                            Ok(frame.get("result").cloned().unwrap_or(Value::Null))
+                        };
+
+                        if let Ok(mut map) = rpcs_c.lock() {
+                            if let Some(tx) = map.remove(&id_num) {
+                                let _ = tx.send(outcome);
+                                continue;
+                            }
+                        }
+
+                        // If it matches the active prompt turn, resolve it
+                        if let Ok(mut guard) = turn_c.lock() {
+                            if let Some(mut turn) = guard.take() {
+                                if let Some(done_tx) = turn.done_tx.take() {
+                                    let _ = done_tx.send(outcome);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Process stdout closed — fail any in-flight waiters
+                alive_c.store(false, Ordering::SeqCst);
+                if let Ok(mut map) = rpcs_c.lock() {
+                    for (_, tx) in map.drain() {
+                        let _ = tx.send(Err("ACP process exited unexpectedly".into()));
+                    }
+                }
+                if let Ok(mut guard) = turn_c.lock() {
+                    if let Some(mut turn) = guard.take() {
+                        if let Some(done_tx) = turn.done_tx.take() {
+                            let _ = done_tx.send(Err("ACP process exited during turn".into()));
+                        }
+                    }
+                }
+            });
+        }
+
+        let mut session = Self {
+            session_id: String::new(),
+            stdin: stdin_arc,
+            child: child_arc,
+            next_id: AtomicU64::new(1),
+            alive,
+            pending_rpcs,
+            active_turn,
+            pending_permission,
+        };
+
+        // Handshake Step 1: initialize
+        let _init = session
+            .call_rpc(
+                "initialize",
+                json!({
+                    "protocolVersion": 1,
+                    "clientInfo": { "name": "flock", "version": "0.2.0" },
+                    "clientCapabilities": {}
+                }),
+                Duration::from_secs(12),
+            )
+            .await
+            .map_err(|e| format!("ACP initialize failed for {:?}: {e}", runtime))?;
+
+        // Handshake Step 2: session/new
+        let sess_res = session
+            .call_rpc(
+                "session/new",
+                json!({
+                    "cwd": workdir.to_string_lossy(),
+                    "mcpServers": []
+                }),
+                Duration::from_secs(15),
+            )
+            .await
+            .map_err(|e| format!("ACP session/new failed for {:?}: {e}", runtime))?;
+
+        let session_id = sess_res
+            .get("sessionId")
+            .and_then(|v| v.as_str())
+            .map(String::from)
+            .ok_or_else(|| "ACP session/new response missing `sessionId`".to_string())?;
+        session.session_id = session_id.clone();
+
+        // Handshake Step 3: optional session/set_model
+        if let Some(m) = model
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"))
+        {
+            if let Err(err) = session
+                .call_rpc(
+                    "session/set_model",
+                    json!({
+                        "sessionId": session_id,
+                        "modelId": m
+                    }),
+                    Duration::from_secs(6),
+                )
+                .await
+            {
+                warn!(
+                    "ACP session/set_model({m}) unsupported or failed for {:?}: {err}",
+                    runtime
+                );
+            }
+        }
+
+        info!(
+            "Established persistent ACP session {} for {:?} (bot {})",
+            session.session_id, runtime, bot_id
+        );
+        Ok(Arc::new(session))
+    }
+
+    pub fn is_alive(&self) -> bool {
+        self.alive.load(Ordering::SeqCst)
+    }
+
+    async fn call_rpc(
+        &self,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> Result<Value, String> {
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let (tx, rx) = oneshot::channel();
+        {
+            let mut map = self
+                .pending_rpcs
+                .lock()
+                .map_err(|_| "ACP RPC lock poisoned".to_string())?;
+            map.insert(id, tx);
+        }
+
+        let payload = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params
+        });
+        if let Err(err) = write_json_line(&self.stdin, &payload) {
+            if let Ok(mut map) = self.pending_rpcs.lock() {
+                map.remove(&id);
+            }
+            return Err(err);
+        }
+
+        match tokio::time::timeout(timeout, rx).await {
+            Ok(Ok(res)) => res,
+            Ok(Err(_)) => Err("ACP RPC channel closed".into()),
+            Err(_) => {
+                if let Ok(mut map) = self.pending_rpcs.lock() {
+                    map.remove(&id);
+                }
+                Err(format!("ACP RPC `{method}` timed out after {:?}", timeout))
+            }
+        }
+    }
+
+    /// Sends a `session/prompt` turn over the persistent ACP connection and returns
+    /// a streaming event channel + completion oneshot.
+    pub fn start_prompt(&self, prompt: &str) -> Result<AcpPromptStream, String> {
+        if !self.is_alive() {
+            return Err("ACP session is no longer alive".into());
+        }
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let (event_tx, event_rx) = mpsc::unbounded_channel();
+        let (done_tx, done_rx) = oneshot::channel();
+
+        {
+            let mut guard = self
+                .active_turn
+                .lock()
+                .map_err(|_| "ACP turn lock poisoned".to_string())?;
+            *guard = Some(PendingTurn {
+                event_tx,
+                done_tx: Some(done_tx),
+            });
+        }
+
+        let payload = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "session/prompt",
+            "params": {
+                "sessionId": self.session_id,
+                "prompt": [{ "type": "text", "text": prompt }]
+            }
+        });
+
+        if let Err(err) = write_json_line(&self.stdin, &payload) {
+            if let Ok(mut guard) = self.active_turn.lock() {
+                *guard = None;
+            }
+            return Err(err);
+        }
+
+        Ok((event_rx, done_rx))
+    }
+
+    /// Responds to a pending `session/request_permission` prompt from the agent.
+    pub fn respond_permission(&self, approve: bool) -> bool {
+        let pending = self
+            .pending_permission
+            .lock()
+            .ok()
+            .and_then(|mut g| g.take());
+        let Some((rpc_id, allow_opt, deny_opt)) = pending else {
+            return false;
+        };
+        let result = if approve {
+            if let Some(opt_id) = allow_opt {
+                json!({ "outcome": { "outcome": "selected", "optionId": opt_id } })
+            } else {
+                json!({ "outcome": { "outcome": "cancelled" } })
+            }
+        } else if let Some(opt_id) = deny_opt {
+            json!({ "outcome": { "outcome": "selected", "optionId": opt_id } })
+        } else {
+            json!({ "outcome": { "outcome": "cancelled" } })
+        };
+
+        let _ = write_json_line(
+            &self.stdin,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": rpc_id,
+                "result": result
+            }),
+        );
+        true
+    }
+
+    /// Sends an immediate `session/cancel` JSON-RPC notification to stop the active turn.
+    pub fn cancel(&self) {
+        let _ = write_json_line(
+            &self.stdin,
+            &json!({
+                "jsonrpc": "2.0",
+                "method": "session/cancel",
+                "params": { "sessionId": self.session_id }
+            }),
+        );
+    }
+
+    /// Terminates the underlying ACP child process cleanly.
+    pub fn terminate(&self) {
+        self.alive.store(false, Ordering::SeqCst);
+        self.cancel();
+        if let Ok(mut child) = self.child.lock() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+impl Drop for AcpSession {
+    fn drop(&mut self) {
+        self.alive.store(false, Ordering::SeqCst);
+        if let Ok(mut child) = self.child.lock() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
+fn write_json_line(stdin: &Arc<StdMutex<ChildStdin>>, value: &Value) -> Result<(), String> {
+    let mut line = serde_json::to_string(value).map_err(|e| e.to_string())?;
+    line.push('\n');
+    let mut guard = stdin
+        .lock()
+        .map_err(|_| "ACP stdin lock poisoned".to_string())?;
+    guard
+        .write_all(line.as_bytes())
+        .map_err(|e| format!("Failed writing to ACP stdin: {e}"))?;
+    guard
+        .flush()
+        .map_err(|e| format!("Failed flushing ACP stdin: {e}"))
+}
+
+fn handle_permission_request(
+    rpc_id: Value,
+    params: Option<&Value>,
+    auto_approve: bool,
+    stdin: &Arc<StdMutex<ChildStdin>>,
+    active_turn: &Arc<StdMutex<Option<PendingTurn>>>,
+    pending_permission: &PendingPermissionSlot,
+) {
+    let options = params
+        .and_then(|p| p.get("options"))
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+
+    let allow_option_id = options
+        .iter()
+        .find(|o| {
+            o.get("kind")
+                .and_then(|v| v.as_str())
+                .is_some_and(|k| k.starts_with("allow"))
+                || o.get("optionId")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|id| id.contains("allow"))
+        })
+        .or_else(|| options.first())
+        .and_then(|o| o.get("optionId").and_then(|v| v.as_str()))
+        .map(String::from);
+
+    let deny_option_id = options
+        .iter()
+        .find(|o| {
+            o.get("kind")
+                .and_then(|v| v.as_str())
+                .is_some_and(|k| k.starts_with("reject") || k.starts_with("deny"))
+                || o.get("optionId")
+                    .and_then(|v| v.as_str())
+                    .is_some_and(|id| id.contains("reject") || id.contains("deny"))
+        })
+        .and_then(|o| o.get("optionId").and_then(|v| v.as_str()))
+        .map(String::from);
+
+    if auto_approve {
+        let result = if let Some(opt_id) = allow_option_id {
+            json!({ "outcome": { "outcome": "selected", "optionId": opt_id } })
+        } else {
+            json!({ "outcome": { "outcome": "cancelled" } })
+        };
+        let _ = write_json_line(
+            stdin,
+            &json!({
+                "jsonrpc": "2.0",
+                "id": rpc_id,
+                "result": result
+            }),
+        );
+        return;
+    }
+
+    let summary = params
+        .and_then(|p| p.get("toolCall"))
+        .and_then(|tc| tc.get("title").and_then(|v| v.as_str()))
+        .map(|t| format!("Permission requested: {t}"))
+        .unwrap_or_else(|| "Agent is requesting permission to proceed".into());
+
+    if let Ok(mut perm) = pending_permission.lock() {
+        *perm = Some((rpc_id, allow_option_id, deny_option_id));
+    }
+    if let Ok(guard) = active_turn.lock() {
+        if let Some(turn) = guard.as_ref() {
+            let _ = turn
+                .event_tx
+                .send(AcpTurnEvent::PermissionRequested { summary });
+        }
+    }
+}
+
+/// Parses an ACP `session/update` notification's `params` into a structured `AcpTurnEvent`.
+pub fn parse_acp_session_update(params: Option<&Value>) -> Option<AcpTurnEvent> {
+    let update = params?.get("update")?;
+    let kind = update.get("sessionUpdate").and_then(|v| v.as_str())?;
+    match kind {
+        "agent_thought_chunk" => {
+            let text = update
+                .get("content")
+                .and_then(|c| c.get("text"))
+                .and_then(|v| v.as_str())?;
+            if text.is_empty() {
+                None
+            } else {
+                Some(AcpTurnEvent::ThoughtChunk(text.to_string()))
+            }
+        }
+        "agent_message_chunk" => {
+            let text = update
+                .get("content")
+                .and_then(|c| c.get("text"))
+                .and_then(|v| v.as_str())?;
+            if text.is_empty() {
+                None
+            } else {
+                Some(AcpTurnEvent::MessageChunk(text.to_string()))
+            }
+        }
+        "tool_call" | "tool_call_update" => {
+            let tool_call_id = update
+                .get("toolCallId")
+                .and_then(|v| v.as_str())
+                .unwrap_or("tool")
+                .to_string();
+            let title = update
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or("Tool call")
+                .to_string();
+            let tc_kind = update
+                .get("kind")
+                .and_then(|v| v.as_str())
+                .map(String::from);
+            let status = update
+                .get("status")
+                .and_then(|v| v.as_str())
+                .map(String::from);
+            let raw_input = update.get("rawInput").cloned();
+            Some(AcpTurnEvent::ToolCall {
+                tool_call_id,
+                title,
+                kind: tc_kind,
+                status,
+                raw_input,
+            })
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resolves_transport_router_tiers() {
+        assert_eq!(
+            resolve_transport(&AgentRuntime::CodeBuddy, None),
+            AgentTransportKind::Acp
+        );
+        assert_eq!(
+            resolve_transport(&AgentRuntime::CursorCli, None),
+            AgentTransportKind::Acp
+        );
+        assert_eq!(
+            resolve_transport(&AgentRuntime::GeminiCli, None),
+            AgentTransportKind::Acp
+        );
+        assert_eq!(
+            resolve_transport(&AgentRuntime::OpenCode, None),
+            AgentTransportKind::Acp
+        );
+        assert_eq!(
+            resolve_transport(&AgentRuntime::Antigravity, None),
+            AgentTransportKind::Acp
+        );
+        assert_eq!(
+            resolve_transport(&AgentRuntime::ClaudeCode, None),
+            AgentTransportKind::StreamJsonHeadless
+        );
+        assert_eq!(
+            resolve_transport(&AgentRuntime::Codex, None),
+            AgentTransportKind::StreamJsonHeadless
+        );
+        assert_eq!(
+            resolve_transport(&AgentRuntime::Shell, None),
+            AgentTransportKind::Pty
+        );
+        assert_eq!(
+            resolve_transport(&AgentRuntime::CodeBuddy, Some("custom-cmd")),
+            AgentTransportKind::Pty
+        );
+    }
+
+    #[tokio::test]
+    async fn persistent_acp_session_handles_multi_turn_streaming_and_auto_approve_permission() {
+        let python = if crate::runtimes::find_binary("python3").is_some() {
+            "python3"
+        } else {
+            return;
+        };
+
+        // Mock persistent ACP agent: handles initialize, session/new, session/set_model,
+        // and 2 consecutive session/prompt turns (including a session/request_permission callback).
+        let script = r#"
+import sys, json
+turn = 0
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    m = msg.get("method")
+    rid = msg.get("id")
+    if m == "initialize":
+        print(json.dumps({"jsonrpc":"2.0","id":rid,"result":{"protocolVersion":1}}), flush=True)
+    elif m == "session/new":
+        print(json.dumps({"jsonrpc":"2.0","id":rid,"result":{"sessionId":"acp-sess-42"}}), flush=True)
+    elif m == "session/set_model":
+        print(json.dumps({"jsonrpc":"2.0","id":rid,"result":{}}), flush=True)
+    elif m == "session/prompt":
+        turn += 1
+        print(json.dumps({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-sess-42","update":{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"Thinking on turn " + str(turn)}}}}), flush=True)
+        print(json.dumps({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-sess-42","update":{"sessionUpdate":"tool_call","toolCallId":"tc-1","title":"Shell: ls","kind":"execute","status":"in_progress"}}}), flush=True)
+        if turn == 1:
+            # Request permission from client and wait for client response
+            print(json.dumps({"jsonrpc":"2.0","id":99,"method":"session/request_permission","params":{"sessionId":"acp-sess-42","toolCall":{"title":"Run ls"},"options":[{"optionId":"allow_once","kind":"allow_once","name":"Allow"}]}}), flush=True)
+            perm_reply = json.loads(sys.stdin.readline())
+            chosen = perm_reply["result"]["outcome"]["optionId"]
+            print(json.dumps({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-sess-42","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Approved:" + chosen}}}}), flush=True)
+        else:
+            print(json.dumps({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"acp-sess-42","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Turn2-OK"}}}}), flush=True)
+        print(json.dumps({"jsonrpc":"2.0","id":rid,"result":{"stopReason":"end_turn"}}), flush=True)
+"#;
+
+        let session = AcpSession::connect_with_command(
+            "bot-test",
+            AgentRuntime::CodeBuddy,
+            python,
+            &["-u".into(), "-c".into(), script.into()],
+            &[],
+            Some("deepseek-v4"),
+            SandboxMode::AutoApprove,
+            Path::new("/tmp"),
+            17420,
+        )
+        .await
+        .expect("ACP connect should succeed");
+        assert_eq!(session.session_id, "acp-sess-42");
+
+        // Turn 1 (verifies auto-approve permission callback + thought/tool/message streaming)
+        let (mut rx1, done1) = session.start_prompt("First message").unwrap();
+        let res1 = done1.await.unwrap().expect("turn 1 ok");
+        assert_eq!(res1.get("stopReason").and_then(|v| v.as_str()), Some("end_turn"));
+
+        let mut msg1 = String::new();
+        let mut saw_thought = false;
+        let mut saw_tool = false;
+        while let Ok(ev) = rx1.try_recv() {
+            match ev {
+                AcpTurnEvent::ThoughtChunk(t) if t.contains("turn 1") => saw_thought = true,
+                AcpTurnEvent::ToolCall { title, .. } if title.contains("Shell: ls") => {
+                    saw_tool = true
+                }
+                AcpTurnEvent::MessageChunk(m) => msg1.push_str(&m),
+                _ => {}
+            }
+        }
+        assert!(saw_thought);
+        assert!(saw_tool);
+        assert_eq!(msg1, "Approved:allow_once");
+
+        // Turn 2 on the SAME persistent process (zero cold-start)
+        let (mut rx2, done2) = session.start_prompt("Second message").unwrap();
+        let res2 = done2.await.unwrap().expect("turn 2 ok");
+        assert_eq!(res2.get("stopReason").and_then(|v| v.as_str()), Some("end_turn"));
+        let mut msg2 = String::new();
+        while let Ok(ev) = rx2.try_recv() {
+            if let AcpTurnEvent::MessageChunk(m) = ev {
+                msg2.push_str(&m);
+            }
+        }
+        assert_eq!(msg2, "Turn2-OK");
+        session.terminate();
+    }
+}

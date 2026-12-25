@@ -12,6 +12,7 @@ use tokio::sync::{broadcast, RwLock};
 use tracing::{error, info, warn};
 use uuid::Uuid;
 
+use crate::acp_session::{resolve_transport, AcpSession, AcpTurnEvent, AgentTransportKind};
 use crate::cdp::{CdpSession, FrameCallback};
 use crate::cli_parser::parse_cli_output;
 use crate::guard::{evaluate_command, GuardDecision};
@@ -20,7 +21,7 @@ use crate::protocol::{
     AgentRuntime, BotCheckpoint, BotDiffSummary, BotOverlayHighlight, BotState, BotStatus,
     BotTimelineStep, BrowserAction, CreateBotRequest, CreatePrRequest, DiffCommentRequest,
     HookRunResult, MergeResult, NormalizedRect, OrchestrationMessage, OrchestrationReplyRequest,
-    OrchestrationSendRequest, PrResult, SandboxMode, ServerEvent, StepAttachment,
+    OrchestrationSendRequest, PendingApproval, PrResult, SandboxMode, ServerEvent, StepAttachment,
     UploadAttachmentRequest, UploadAttachmentResponse, VisualAnnotation, VisualTraceFrame,
 };
 use crate::sandbox::{build_sandboxed_command, build_std_command};
@@ -41,6 +42,8 @@ struct LiveBotEntry {
     custom_command: Option<String>,
     enable_cdp: Option<bool>,
     pty: Option<PtyHandle>,
+    /// Persistent bidirectional ACP (Agent Client Protocol) child-process session.
+    acp: Option<Arc<AcpSession>>,
     cli_session_id: Option<String>,
     cdp: Option<Arc<CdpSession>>,
     trace: VecDeque<VisualTraceFrame>,
@@ -95,6 +98,7 @@ impl BotManager {
                             custom_command: None,
                             enable_cdp: None,
                             pty: None,
+                            acp: None,
                             cli_session_id: None,
                             cdp: None,
                             trace: VecDeque::with_capacity(12),
@@ -302,6 +306,7 @@ impl BotManager {
                     custom_command: req.command.clone(),
                     enable_cdp: req.enable_cdp,
                     pty: None,
+                    acp: None,
                     cli_session_id: None,
                     cdp: None,
                     trace: VecDeque::with_capacity(12),
@@ -478,54 +483,459 @@ impl BotManager {
             });
         }
 
-        if runtime == AgentRuntime::Simulated {
-            self.spawn_simulated_turn(bot_id.to_string(), goal);
-            return;
-        }
-
-        if supports_structured_headless(&runtime, custom_cmd.as_deref()) {
-            self.spawn_structured_turn(
-                bot_id.to_string(),
-                runtime,
-                model,
-                sandbox_mode,
-                workdir,
-                effective_prompt,
-            );
-            return;
-        }
-
-        let (program, args) = resolve_runtime_binary_and_args(
-            &runtime,
-            model.as_deref(),
-            custom_cmd.as_deref(),
+        let prompt_for_turn = if runtime == AgentRuntime::Simulated {
+            goal
+        } else {
+            effective_prompt
+        };
+        self.dispatch_bot_turn(
+            bot_id,
+            runtime,
+            model,
             sandbox_mode,
-        );
-        match self.spawn_pty_process(bot_id, &runtime, sandbox_mode, &workdir, &program, &args) {
-            Ok(handle) => {
-                let writer = handle.writer.clone();
-                if let Some(entry) = self.bots.write().await.get_mut(bot_id) {
-                    entry.pty = Some(handle);
-                }
-                // Give interactive CLIs a brief moment to attach stdin before submitting the initial prompt
-                tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-                if let Ok(mut guard) = writer.lock() {
-                    let _ = write!(guard, "{effective_prompt}\r");
-                    let _ = guard.flush();
-                };
+            workdir,
+            custom_cmd,
+            prompt_for_turn,
+            true,
+        )
+        .await;
+    }
+
+    /// Unified Agent Transport Router (Orca-aligned):
+    /// Routes a turn to Persistent ACP -> Stream-JSON Headless -> Interactive PTY -> Simulated,
+    /// with automatic graceful fallback if a CLI binary does not support ACP yet.
+    #[allow(clippy::too_many_arguments)]
+    async fn dispatch_bot_turn(
+        &self,
+        bot_id: &str,
+        runtime: AgentRuntime,
+        model: Option<String>,
+        sandbox_mode: SandboxMode,
+        workdir: PathBuf,
+        custom_cmd: Option<String>,
+        prompt: String,
+        is_initial_launch: bool,
+    ) {
+        match resolve_transport(&runtime, custom_cmd.as_deref()) {
+            AgentTransportKind::Simulated => {
+                self.spawn_simulated_turn(bot_id.to_string(), prompt);
             }
-            Err(err) => {
-                warn!("PTY spawn failed for {bot_id}: {err}");
-                self.push_step(
+            AgentTransportKind::Acp => {
+                self.spawn_acp_turn(
+                    bot_id.to_string(),
+                    runtime,
+                    model,
+                    sandbox_mode,
+                    workdir,
+                    custom_cmd,
+                    prompt,
+                    is_initial_launch,
+                );
+            }
+            AgentTransportKind::StreamJsonHeadless => {
+                self.spawn_structured_turn(
+                    bot_id.to_string(),
+                    runtime,
+                    model,
+                    sandbox_mode,
+                    workdir,
+                    prompt,
+                );
+            }
+            AgentTransportKind::Pty => {
+                self.dispatch_pty_turn(
                     bot_id,
-                    "error",
-                    format!("Failed to start {program}: {err}"),
-                    Some(BotStatus::Error),
-                    Some(format!("Launch failed: {err}")),
+                    &runtime,
+                    model.as_deref(),
+                    sandbox_mode,
+                    &workdir,
+                    custom_cmd.as_deref(),
+                    &prompt,
+                    is_initial_launch,
                 )
                 .await;
             }
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn dispatch_pty_turn(
+        &self,
+        bot_id: &str,
+        runtime: &AgentRuntime,
+        model: Option<&str>,
+        sandbox_mode: SandboxMode,
+        workdir: &Path,
+        custom_cmd: Option<&str>,
+        prompt: &str,
+        is_initial_launch: bool,
+    ) {
+        if is_initial_launch {
+            let (program, args) =
+                resolve_runtime_binary_and_args(runtime, model, custom_cmd, sandbox_mode);
+            match self.spawn_pty_process(bot_id, runtime, sandbox_mode, workdir, &program, &args) {
+                Ok(handle) => {
+                    let writer = handle.writer.clone();
+                    if let Some(entry) = self.bots.write().await.get_mut(bot_id) {
+                        entry.pty = Some(handle);
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                    if let Ok(mut guard) = writer.lock() {
+                        let _ = write!(guard, "{prompt}\r");
+                        let _ = guard.flush();
+                    };
+                }
+                Err(err) => {
+                    warn!("PTY spawn failed for {bot_id}: {err}");
+                    self.push_step(
+                        bot_id,
+                        "error",
+                        format!("Failed to start {program}: {err}"),
+                        Some(BotStatus::Error),
+                        Some(format!("Launch failed: {err}")),
+                    )
+                    .await;
+                }
+            }
+            return;
+        }
+
+        match self.ensure_pty_writer(bot_id).await {
+            Ok(Some(writer)) => {
+                if let Ok(mut guard) = writer.lock() {
+                    let _ = write!(guard, "{prompt}\r");
+                    let _ = guard.flush();
+                }
+            }
+            Ok(None) => {
+                self.spawn_simulated_turn(bot_id.to_string(), prompt.to_string());
+            }
+            Err(err) => {
+                self.push_step(
+                    bot_id,
+                    "error",
+                    err.clone(),
+                    Some(BotStatus::Error),
+                    Some(err),
+                )
+                .await;
+            }
+        }
+    }
+
+    /// Runs a turn over a persistent bidirectional ACP (Agent Client Protocol) child process.
+    /// Reuses an existing live `AcpSession` (zero cold-start latency); if connecting fails
+    /// (e.g. older CLI without `--acp`), seamlessly falls back to `StreamJsonHeadless` or `Pty`.
+    #[allow(clippy::too_many_arguments)]
+    fn spawn_acp_turn(
+        &self,
+        bot_id: String,
+        runtime: AgentRuntime,
+        model: Option<String>,
+        sandbox_mode: SandboxMode,
+        workdir: PathBuf,
+        custom_cmd: Option<String>,
+        prompt: String,
+        is_initial_launch: bool,
+    ) {
+        let manager = self.clone();
+        tokio::spawn(async move {
+            // 1. Reuse existing live persistent ACP session if available
+            let existing = {
+                let map = manager.bots.read().await;
+                map.get(&bot_id)
+                    .and_then(|e| e.acp.clone())
+                    .filter(|s| s.is_alive())
+            };
+
+            let session = match existing {
+                Some(s) => s,
+                None => match AcpSession::connect(
+                    &bot_id,
+                    runtime.clone(),
+                    model.as_deref(),
+                    sandbox_mode,
+                    &workdir,
+                    manager.daemon_port,
+                )
+                .await
+                {
+                    Ok(s) => {
+                        if let Some(entry) = manager.bots.write().await.get_mut(&bot_id) {
+                            entry.acp = Some(s.clone());
+                        }
+                        s
+                    }
+                    Err(err) => {
+                        warn!(
+                            "ACP connect failed for {:?} (bot {}), falling back cleanly: {}",
+                            runtime, bot_id, err
+                        );
+                        if supports_structured_headless(&runtime, custom_cmd.as_deref()) {
+                            manager.spawn_structured_turn(
+                                bot_id,
+                                runtime,
+                                model,
+                                sandbox_mode,
+                                workdir,
+                                prompt,
+                            );
+                        } else {
+                            manager
+                                .dispatch_pty_turn(
+                                    &bot_id,
+                                    &runtime,
+                                    model.as_deref(),
+                                    sandbox_mode,
+                                    &workdir,
+                                    custom_cmd.as_deref(),
+                                    &prompt,
+                                    is_initial_launch,
+                                )
+                                .await;
+                        }
+                        return;
+                    }
+                },
+            };
+
+            // 2. Start `session/prompt` turn
+            let (mut event_rx, mut done_rx) = match session.start_prompt(&prompt) {
+                Ok(pair) => pair,
+                Err(err) => {
+                    warn!("ACP start_prompt failed for {bot_id}: {err}");
+                    if let Some(entry) = manager.bots.write().await.get_mut(&bot_id) {
+                        entry.acp = None;
+                    }
+                    if supports_structured_headless(&runtime, custom_cmd.as_deref()) {
+                        manager.spawn_structured_turn(
+                            bot_id,
+                            runtime,
+                            model,
+                            sandbox_mode,
+                            workdir,
+                            prompt,
+                        );
+                    } else {
+                        manager
+                            .push_step(
+                                &bot_id,
+                                "error",
+                                err.clone(),
+                                Some(BotStatus::Error),
+                                Some(truncate(&err, 80)),
+                            )
+                            .await;
+                    }
+                    return;
+                }
+            };
+
+            let mut thought_buf = String::new();
+            let mut message_buf = String::new();
+            let mut emitted_any_reply = false;
+            let mut turn_result: Option<Result<serde_json::Value, String>> = None;
+
+            loop {
+                tokio::select! {
+                    maybe_ev = event_rx.recv() => {
+                        match maybe_ev {
+                            Some(AcpTurnEvent::ThoughtChunk(chunk)) => {
+                                thought_buf.push_str(&chunk);
+                                let _ = manager.events.send(ServerEvent::BotTerminalChunk {
+                                    bot_id: bot_id.clone(),
+                                    chunk,
+                                });
+                            }
+                            Some(AcpTurnEvent::MessageChunk(chunk)) => {
+                                if !thought_buf.trim().is_empty() {
+                                    let t = std::mem::take(&mut thought_buf);
+                                    manager
+                                        .push_step(
+                                            &bot_id,
+                                            "thinking",
+                                            t.trim().to_string(),
+                                            Some(BotStatus::Coding),
+                                            Some("Responding…".into()),
+                                        )
+                                        .await;
+                                }
+                                message_buf.push_str(&chunk);
+                                let _ = manager.events.send(ServerEvent::BotTerminalChunk {
+                                    bot_id: bot_id.clone(),
+                                    chunk,
+                                });
+                            }
+                            Some(AcpTurnEvent::ToolCall { tool_call_id, title, kind, status, raw_input }) => {
+                                if !thought_buf.trim().is_empty() {
+                                    let t = std::mem::take(&mut thought_buf);
+                                    manager
+                                        .push_step(
+                                            &bot_id,
+                                            "thinking",
+                                            t.trim().to_string(),
+                                            Some(BotStatus::Coding),
+                                            None,
+                                        )
+                                        .await;
+                                }
+                                let is_subagent = title.eq_ignore_ascii_case("subagent")
+                                    || title.eq_ignore_ascii_case("task")
+                                    || kind.as_deref() == Some("subagent");
+                                if is_subagent {
+                                    let sub_name = raw_input
+                                        .as_ref()
+                                        .and_then(|v| v.get("description").and_then(|d| d.as_str()))
+                                        .unwrap_or(&title)
+                                        .to_string();
+                                    let sub_goal = raw_input
+                                        .as_ref()
+                                        .and_then(|v| v.get("prompt").and_then(|p| p.as_str()))
+                                        .unwrap_or(&sub_name)
+                                        .to_string();
+                                    let completed = matches!(
+                                        status.as_deref(),
+                                        Some("completed") | Some("done") | Some("failed") | Some("error")
+                                    );
+                                    let failed = matches!(status.as_deref(), Some("failed") | Some("error"));
+                                    manager
+                                        .sync_native_subagent_task(
+                                            &bot_id,
+                                            ParsedSubagentTask {
+                                                call_id: tool_call_id.clone(),
+                                                name: sub_name.clone(),
+                                                goal: sub_goal,
+                                                summary: Some(sub_name),
+                                                completed,
+                                                failed,
+                                            },
+                                        )
+                                        .await;
+                                }
+                                let status_tag = status
+                                    .as_deref()
+                                    .map(|s| format!(" [{s}]"))
+                                    .unwrap_or_default();
+                                manager
+                                    .push_step(
+                                        &bot_id,
+                                        "tool",
+                                        format!("{title}{status_tag}"),
+                                        Some(BotStatus::Coding),
+                                        Some(truncate(&title, 64)),
+                                    )
+                                    .await;
+                            }
+                            Some(AcpTurnEvent::PermissionRequested { summary, .. }) => {
+                                let mut map = manager.bots.write().await;
+                                if let Some(entry) = map.get_mut(&bot_id) {
+                                    entry.state.status = BotStatus::NeedsInput;
+                                    entry.state.summary = summary.clone();
+                                    entry.state.pending_approval = Some(PendingApproval {
+                                        prompt: summary.clone(),
+                                        approve_input: "y".into(),
+                                        deny_input: "n".into(),
+                                    });
+                                    entry.state.updated_at = Utc::now();
+                                    let snap = entry.state.clone();
+                                    let _ = manager.storage.upsert_bot(&snap);
+                                    let _ = manager.events.send(ServerEvent::BotUpdated { bot: snap });
+                                }
+                            }
+                            Some(AcpTurnEvent::StderrChunk(line)) => {
+                                let _ = manager.events.send(ServerEvent::BotTerminalChunk {
+                                    bot_id: bot_id.clone(),
+                                    chunk: format!("{line}\r\n"),
+                                });
+                            }
+                            None => break,
+                        }
+                    }
+                    res = &mut done_rx => {
+                        turn_result = Some(res.unwrap_or_else(|_| Err("ACP turn channel closed".into())));
+                        // Drain any remaining buffered events
+                        while let Ok(ev) = event_rx.try_recv() {
+                            match ev {
+                                AcpTurnEvent::ThoughtChunk(c) => thought_buf.push_str(&c),
+                                AcpTurnEvent::MessageChunk(c) => message_buf.push_str(&c),
+                                _ => {}
+                            }
+                        }
+                        break;
+                    }
+                }
+            }
+
+            if !thought_buf.trim().is_empty() {
+                manager
+                    .push_step(&bot_id, "thinking", thought_buf.trim().to_string(), None, None)
+                    .await;
+            }
+            if !message_buf.trim().is_empty() {
+                emitted_any_reply = true;
+                let reply_text = message_buf.trim().to_string();
+                manager
+                    .push_step(
+                        &bot_id,
+                        "bot",
+                        reply_text.clone(),
+                        None,
+                        Some(truncate(&reply_text, 80)),
+                    )
+                    .await;
+            }
+
+            match turn_result.unwrap_or_else(|| Err("ACP stream closed unexpectedly".into())) {
+                Ok(_) => {
+                    manager.finalize_native_subagent_tasks(&bot_id, true).await;
+                    let mut should_schedule = false;
+                    {
+                        let mut map = manager.bots.write().await;
+                        if let Some(entry) = map.get_mut(&bot_id) {
+                            if entry.state.status != BotStatus::Error {
+                                entry.state.status = BotStatus::Done;
+                                entry.state.pending_approval = None;
+                                entry.state.updated_at = Utc::now();
+                                let snap = entry.state.clone();
+                                let _ = manager.storage.upsert_bot(&snap);
+                                let _ = manager.events.send(ServerEvent::BotUpdated { bot: snap });
+                                should_schedule = true;
+                            }
+                        }
+                    }
+                    let _ = manager.get_diff(&bot_id).await;
+                    manager.settle_worker_turn_end(&bot_id, true, None).await;
+                    if should_schedule {
+                        manager.schedule_queued_bots().await;
+                    }
+                    manager.drain_mailbox_if_settled(&bot_id).await;
+                }
+                Err(err) => {
+                    manager.finalize_native_subagent_tasks(&bot_id, false).await;
+                    if !session.is_alive() {
+                        if let Some(entry) = manager.bots.write().await.get_mut(&bot_id) {
+                            entry.acp = None;
+                        }
+                    }
+                    if !emitted_any_reply {
+                        manager
+                            .push_step(
+                                &bot_id,
+                                "error",
+                                err.clone(),
+                                Some(BotStatus::Error),
+                                Some(truncate(&err, 80)),
+                            )
+                            .await;
+                    }
+                    manager
+                        .settle_worker_turn_end(&bot_id, false, Some(err))
+                        .await;
+                    manager.schedule_queued_bots().await;
+                    manager.drain_mailbox_if_settled(&bot_id).await;
+                }
+            }
+        });
     }
 
     /// Scans all `Queued` Bots in FIFO order and starts any whose upstream dependencies are
@@ -961,49 +1371,21 @@ impl BotManager {
             let _ = self.storage.mark_mailbox_messages_delivered(&ids);
 
             let (runtime, model, sandbox_mode, workdir, custom_cmd, card) = target_info;
-
-            if runtime == AgentRuntime::Simulated {
-                self.spawn_simulated_turn(bot_id.to_string(), card);
-                return;
-            }
-
-            if supports_structured_headless(&runtime, custom_cmd.as_deref()) {
-                self.spawn_structured_turn(
-                    bot_id.to_string(),
-                    runtime,
-                    model,
-                    sandbox_mode,
-                    workdir,
-                    card,
-                );
-                return;
-            }
-
-            match self.ensure_pty_writer(bot_id).await {
-                Ok(Some(writer)) => {
-                    if let Ok(mut guard) = writer.lock() {
-                        let _ = writeln!(guard, "{card}");
-                        let _ = guard.flush();
-                    }
-                }
-                Ok(None) => {
-                    self.spawn_simulated_turn(bot_id.to_string(), card);
-                }
-                Err(err) => {
-                    self.push_step(
-                        bot_id,
-                        "error",
-                        err.clone(),
-                        Some(BotStatus::Error),
-                        Some(err),
-                    )
-                    .await;
-                }
-            }
+            self.dispatch_bot_turn(
+                bot_id,
+                runtime,
+                model,
+                sandbox_mode,
+                workdir,
+                custom_cmd,
+                card,
+                false,
+            )
+            .await;
         })
     }
 
-    /// Automatically re-spawns a real PTY for a persisted non-simulated Bot after daemon restart.
+    /// Updates a Bot's AI model and resets idle PTY/ACP sessions so the next turn uses the new model.
     pub async fn update_bot_model(
         &self,
         bot_id: &str,
@@ -1021,9 +1403,12 @@ impl BotManager {
             if entry.state.model != normalized {
                 entry.state.model = normalized.clone();
                 entry.state.updated_at = Utc::now();
-                // If not actively running, reset PTY so the next turn launches with the new --model flag
+                // If not actively running, reset PTY & ACP so the next turn launches with the new model
                 if !entry.state.status.is_active() {
                     entry.pty = None;
+                    if let Some(acp) = entry.acp.take() {
+                        acp.terminate();
+                    }
                 }
             }
             entry.state.clone()
@@ -1049,8 +1434,11 @@ impl BotManager {
             if entry.state.sandbox_mode != sandbox_mode {
                 entry.state.sandbox_mode = sandbox_mode;
                 entry.state.updated_at = Utc::now();
-                // Always reset PTY so the next turn immediately spawns with the updated sandbox policy
+                // Reset PTY & ACP so the next turn immediately applies the updated approval policy
                 entry.pty = None;
+                if let Some(acp) = entry.acp.take() {
+                    acp.terminate();
+                }
             }
             entry.state.clone()
         };
@@ -1224,44 +1612,22 @@ impl BotManager {
             expanded.push_str(&att_lines.join("\n"));
         }
 
-        if runtime == AgentRuntime::Simulated {
-            self.spawn_simulated_turn(bot_id.to_string(), text);
-            return Ok(());
-        }
-
-        if supports_structured_headless(&runtime, custom_cmd.as_deref()) {
-            self.spawn_structured_turn(
-                bot_id.to_string(),
-                runtime,
-                model,
-                sandbox_mode,
-                workdir,
-                expanded,
-            );
-            return Ok(());
-        }
-
-        match self.ensure_pty_writer(bot_id).await {
-            Ok(Some(writer)) => {
-                if let Ok(mut guard) = writer.lock() {
-                    let _ = write!(guard, "{expanded}\r");
-                    let _ = guard.flush();
-                }
-            }
-            Ok(None) => {
-                self.spawn_simulated_turn(bot_id.to_string(), text);
-            }
-            Err(err) => {
-                self.push_step(
-                    bot_id,
-                    "error",
-                    err.clone(),
-                    Some(BotStatus::Error),
-                    Some(err),
-                )
-                .await;
-            }
-        }
+        let prompt_for_turn = if runtime == AgentRuntime::Simulated {
+            text
+        } else {
+            expanded
+        };
+        self.dispatch_bot_turn(
+            bot_id,
+            runtime,
+            model,
+            sandbox_mode,
+            workdir,
+            custom_cmd,
+            prompt_for_turn,
+            false,
+        )
+        .await;
 
         Ok(())
     }
@@ -1618,9 +1984,9 @@ impl BotManager {
         Ok(())
     }
 
-    /// Responds to an interactive approval prompt (e.g. Claude Code `[y/n]`) directly from the UI.
+    /// Responds to an interactive approval prompt (ACP `session/request_permission` or PTY `[y/n]`) directly from the UI.
     pub async fn respond_approval(&self, bot_id: &str, approve: bool) -> Result<(), String> {
-        let (writer, reply_text) = {
+        let (acp, writer, reply_text) = {
             let mut map = self.bots.write().await;
             let entry = map
                 .get_mut(bot_id)
@@ -1657,8 +2023,18 @@ impl BotManager {
             let _ = self.storage.insert_step(bot_id, &step);
             let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
 
-            (entry.pty.as_ref().map(|p| p.writer.clone()), input)
+            (
+                entry.acp.clone(),
+                entry.pty.as_ref().map(|p| p.writer.clone()),
+                input,
+            )
         };
+
+        if let Some(acp_session) = acp {
+            if acp_session.respond_permission(approve) {
+                return Ok(());
+            }
+        }
 
         if let Some(writer) = writer {
             if let Ok(mut guard) = writer.lock() {
@@ -2127,6 +2503,9 @@ impl BotManager {
             let entry = map
                 .get_mut(bot_id)
                 .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+            if let Some(acp) = &entry.acp {
+                acp.cancel();
+            }
             if let Some(pty) = &entry.pty {
                 if let Ok(mut guard) = pty.writer.lock() {
                     let _ = guard.write_all(&[0x03]);
@@ -2153,6 +2532,9 @@ impl BotManager {
         };
 
         if let Some(entry) = removed {
+            if let Some(acp) = entry.acp {
+                acp.terminate();
+            }
             if let Some(cdp) = entry.cdp {
                 cdp.shutdown().await;
             }
@@ -2869,6 +3251,7 @@ impl BotManager {
                         custom_command: None,
                         enable_cdp: Some(false),
                         pty: None,
+                        acp: None,
                         cli_session_id: None,
                         cdp: None,
                         trace: VecDeque::with_capacity(4),

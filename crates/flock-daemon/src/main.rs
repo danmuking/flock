@@ -1,3 +1,4 @@
+mod acp_session;
 mod bot_manager;
 mod cdp;
 mod cli_parser;

@@ -261,172 +261,143 @@ function parseToolStep(step: BotTimelineStep): {
   }
 }
 
-const ThinkingBlock: React.FC<{
-  step: BotTimelineStep
-  isStreaming: boolean
-}> = ({ step, isStreaming }) => {
-  const [expanded, setExpanded] = useState(false)
-  const preview = step.text
-    .replace(/\*\*|__|`/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-
-  return (
-    <div className="ml-10 min-w-0">
-      <div className="overflow-hidden rounded-xl border border-black/[0.06] bg-[#FAFAFA]/80 transition-colors dark:border-white/[0.07] dark:bg-[#0F0F12]/80">
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
-          className="flex w-full min-w-0 items-center justify-between gap-2 px-3 py-1.5 text-left text-[11.5px] transition-colors hover:bg-black/[0.025] dark:hover:bg-white/[0.03]"
-        >
-          <div className="flex min-w-0 items-center gap-2">
-            {expanded ? (
-              <ChevronDown className="h-3 w-3 shrink-0 text-neutral-400" />
-            ) : (
-              <ChevronRight className="h-3 w-3 shrink-0 text-neutral-400" />
-            )}
-            {isStreaming ? (
-              <Loader2 className="h-3 w-3 shrink-0 animate-spin text-emerald-500" />
-            ) : (
-              <Brain className="h-3 w-3 shrink-0 text-neutral-400 dark:text-neutral-500" />
-            )}
-            <span className="shrink-0 font-medium text-neutral-700 dark:text-neutral-300">
-              {isStreaming ? 'Thinking…' : 'Thought'}
-            </span>
-            {!expanded && preview && (
-              <span className="min-w-0 truncate text-[11px] italic text-neutral-400 dark:text-neutral-500">
-                {preview}
-              </span>
-            )}
-          </div>
-          <span className="shrink-0 font-mono text-[10px] text-neutral-400 dark:text-neutral-500">
-            {new Date(step.timestamp).toLocaleTimeString([], {
-              hour: '2-digit',
-              minute: '2-digit',
-              second: '2-digit'
-            })}
-          </span>
-        </button>
-
-        {expanded && (
-          <div className="border-t border-black/[0.05] px-3.5 py-2.5 dark:border-white/[0.06]">
-            <p className="min-w-0 whitespace-pre-wrap break-words border-l-2 border-black/[0.08] pl-3 text-[12px] italic leading-relaxed text-neutral-500 [overflow-wrap:anywhere] dark:border-white/[0.1] dark:text-neutral-400">
-              {step.text}
-            </p>
-          </div>
-        )}
-      </div>
-    </div>
-  )
-}
-
-const ActivityGroupCard: React.FC<{
+const ProcessTraceDisclosure: React.FC<{
   steps: BotTimelineStep[]
   isLive: boolean
 }> = ({ steps, isLive }) => {
   const [expanded, setExpanded] = useState(false)
-  const latest = steps[steps.length - 1]
-  const latestParsed = parseToolStep(latest)
+  const [elapsedSec, setElapsedSec] = useState(0)
+
+  useEffect(() => {
+    if (!isLive) {
+      setElapsedSec(0)
+      return
+    }
+    const timer = window.setInterval(() => {
+      setElapsedSec((prev) => prev + 1)
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [isLive])
+
+  const thoughtCount = steps.filter((s) => s.kind === 'thinking').length
+  const toolSteps = steps.filter((s) => s.kind !== 'thinking')
+  const toolCount = toolSteps.length
   const hasGuard = steps.some((s) => s.kind === 'guard')
+  const latest = steps[steps.length - 1]
+
+  let summaryText: string
+  if (isLive) {
+    if (latest.kind === 'thinking') {
+      summaryText = 'Thinking…'
+    } else {
+      const parsed = parseToolStep(latest)
+      summaryText = `${parsed.label}…`
+    }
+  } else if (hasGuard) {
+    summaryText =
+      steps.length === 1 ? 'Action blocked' : `${steps.length} steps · 1 blocked`
+  } else if (thoughtCount > 0 && toolCount > 0) {
+    summaryText = `Thought · ${toolCount} ${toolCount === 1 ? 'tool' : 'tools'}`
+  } else if (thoughtCount > 0) {
+    summaryText = thoughtCount === 1 ? 'Thought' : `Thought (${thoughtCount})`
+  } else if (toolCount === 1) {
+    const parsed = parseToolStep(toolSteps[0])
+    summaryText = `Used ${parsed.label}`
+  } else {
+    summaryText = `Used ${toolCount} tools`
+  }
 
   return (
-    <div className="ml-10 min-w-0">
-      <div
-        className={`overflow-hidden rounded-xl border transition-colors ${
+    <div className="ml-10 min-w-0 -my-1.5">
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        className={`group inline-flex max-w-full items-center gap-1.5 rounded-md py-0.5 text-left text-[12px] transition-colors ${
           hasGuard
-            ? 'border-rose-200/80 bg-rose-50/60 dark:border-rose-500/25 dark:bg-rose-500/10'
-            : 'border-black/[0.06] bg-[#FAFAFA]/90 dark:border-white/[0.07] dark:bg-[#0F0F12]/90'
+            ? 'text-rose-600 hover:text-rose-700 dark:text-rose-400 dark:hover:text-rose-300'
+            : 'text-neutral-400 hover:text-neutral-700 dark:text-neutral-500 dark:hover:text-neutral-300'
         }`}
       >
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
-          className="flex w-full min-w-0 items-center justify-between gap-2 px-3 py-1.5 text-left text-[11.5px] transition-colors hover:bg-black/[0.025] dark:hover:bg-white/[0.03]"
-        >
-          <div className="flex min-w-0 items-center gap-2">
-            {expanded ? (
-              <ChevronDown className="h-3 w-3 shrink-0 text-neutral-400" />
-            ) : (
-              <ChevronRight className="h-3 w-3 shrink-0 text-neutral-400" />
-            )}
-            {isLive && !hasGuard ? (
-              <Loader2 className="h-3 w-3 shrink-0 animate-spin text-emerald-500" />
-            ) : (
-              latestParsed.icon
-            )}
-            <span className="shrink-0 font-medium text-neutral-700 dark:text-neutral-200">
-              {steps.length === 1
-                ? latestParsed.label
-                : `${steps.length} tool calls`}
-            </span>
-            {latestParsed.target && (
-              <span className="min-w-0 truncate font-mono text-[11px] text-neutral-500 dark:text-neutral-400">
-                {steps.length === 1
-                  ? latestParsed.target
-                  : `${latestParsed.label}: ${latestParsed.target}`}
-              </span>
-            )}
-          </div>
-          <span className="shrink-0 font-mono text-[10px] text-neutral-400 dark:text-neutral-500">
-            {new Date(latest.timestamp).toLocaleTimeString([], {
-              hour: '2-digit',
-              minute: '2-digit',
-              second: '2-digit'
-            })}
+        {isLive && !hasGuard ? (
+          <Loader2 className="h-3 w-3 shrink-0 animate-spin text-emerald-500" />
+        ) : hasGuard ? (
+          <ShieldAlert className="h-3 w-3 shrink-0 text-rose-500" />
+        ) : null}
+        <span className="truncate font-normal">{summaryText}</span>
+        {isLive && elapsedSec > 0 && (
+          <span className="shrink-0 font-mono text-[10px] opacity-70">
+            {elapsedSec}s
           </span>
-        </button>
+        )}
+        {expanded ? (
+          <ChevronDown className="h-3 w-3 shrink-0 opacity-60 transition-opacity group-hover:opacity-100" />
+        ) : (
+          <ChevronRight className="h-3 w-3 shrink-0 opacity-60 transition-opacity group-hover:opacity-100" />
+        )}
+      </button>
 
-        {expanded && (
-          <div className="flex flex-col gap-1.5 border-t border-black/[0.06] px-3 py-2 dark:border-white/[0.06]">
-            {steps.map((s, idx) => {
-              const parsed = parseToolStep(s)
-              const isRowLive = isLive && idx === steps.length - 1
+      {expanded && (
+        <div className="ml-1.5 mt-1.5 flex flex-col gap-2 border-l border-black/[0.08] pl-3 dark:border-white/[0.09]">
+          {steps.map((s, idx) => {
+            const isRowLive = isLive && idx === steps.length - 1
+            if (s.kind === 'thinking') {
               return (
                 <div
                   key={s.id}
-                  className="flex min-w-0 items-start justify-between gap-3 text-[11.5px]"
+                  className="flex min-w-0 items-start gap-2 text-[12px] text-neutral-500 dark:text-neutral-400"
                 >
-                  <div className="flex min-w-0 items-start gap-2">
-                    <div className="mt-0.5 shrink-0">
-                      {isRowLive ? (
-                        <Loader2 className="h-3 w-3 animate-spin text-emerald-500" />
-                      ) : (
-                        parsed.icon
-                      )}
-                    </div>
-                    <div className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
-                      <span className="mr-1.5 font-medium text-neutral-700 dark:text-neutral-200">
-                        {parsed.label}
-                      </span>
-                      {parsed.target && (
-                        <span className="font-mono text-[11px] text-neutral-500 dark:text-neutral-400">
-                          {parsed.target}
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <span className="shrink-0 font-mono text-[10px] text-neutral-400 dark:text-neutral-500">
-                    {new Date(s.timestamp).toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                      second: '2-digit'
-                    })}
-                  </span>
+                  <Brain className="mt-0.5 h-3 w-3 shrink-0 opacity-60" />
+                  <p className="min-w-0 flex-1 whitespace-pre-wrap break-words italic leading-relaxed [overflow-wrap:anywhere]">
+                    {s.text}
+                  </p>
                 </div>
               )
-            })}
-          </div>
-        )}
-      </div>
+            }
+
+            const parsed = parseToolStep(s)
+            return (
+              <div
+                key={s.id}
+                className="flex min-w-0 items-start justify-between gap-3 text-[11.5px]"
+              >
+                <div className="flex min-w-0 items-start gap-2">
+                  <div className="mt-0.5 shrink-0">
+                    {isRowLive ? (
+                      <Loader2 className="h-3 w-3 animate-spin text-emerald-500" />
+                    ) : (
+                      parsed.icon
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
+                    <span className="mr-1.5 font-medium text-neutral-600 dark:text-neutral-300">
+                      {parsed.label}
+                    </span>
+                    {parsed.target && (
+                      <span className="font-mono text-[11px] text-neutral-400 dark:text-neutral-500">
+                        {parsed.target}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <span className="shrink-0 font-mono text-[10px] text-neutral-400/80 dark:text-neutral-600">
+                  {new Date(s.timestamp).toLocaleTimeString([], {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                    second: '2-digit'
+                  })}
+                </span>
+              </div>
+            )
+          })}
+        </div>
+      )}
     </div>
   )
 }
 
 const LiveStatusIndicator: React.FC<{
-  botName: string
   status: BotStatus
-  summary: string
-}> = ({ botName, status, summary }) => {
+}> = ({ status }) => {
   const [elapsedSec, setElapsedSec] = useState(0)
 
   useEffect(() => {
@@ -435,40 +406,22 @@ const LiveStatusIndicator: React.FC<{
       setElapsedSec((prev) => prev + 1)
     }, 1000)
     return () => window.clearInterval(timer)
-  }, [status, botName])
+  }, [status])
 
   const label =
     status === 'coding'
-      ? 'Working'
+      ? 'Working…'
       : status === 'inspecting_ui'
-        ? 'Inspecting UI'
-        : 'Thinking'
+        ? 'Inspecting UI…'
+        : 'Thinking…'
 
   return (
-    <div className="flex items-center gap-3">
-      <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border border-black/[0.08] bg-[#FAFAFA] text-neutral-600 dark:border-white/[0.1] dark:bg-[#141417] dark:text-neutral-300">
-        <Loader2 className="h-3.5 w-3.5 animate-spin text-emerald-500" />
-      </div>
-      <div className="flex min-w-0 flex-1 items-center justify-between gap-3 rounded-2xl border border-black/[0.06] bg-[#FAFAFA]/80 px-3.5 py-2 dark:border-white/[0.07] dark:bg-[#0F0F12]/80">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="shrink-0 text-xs font-medium text-neutral-800 dark:text-neutral-200">
-            {botName} · {label}
-          </span>
-          <span className="inline-flex items-center gap-0.5">
-            <span className="h-1 w-1 animate-bounce rounded-full bg-emerald-500 [animation-delay:0ms]" />
-            <span className="h-1 w-1 animate-bounce rounded-full bg-emerald-500 [animation-delay:150ms]" />
-            <span className="h-1 w-1 animate-bounce rounded-full bg-emerald-500 [animation-delay:300ms]" />
-          </span>
-          {summary && (
-            <span className="min-w-0 truncate font-mono text-[11px] text-neutral-400 dark:text-neutral-500">
-              {summary}
-            </span>
-          )}
-        </div>
-        <span className="shrink-0 font-mono text-[10px] text-neutral-400 dark:text-neutral-500">
-          {elapsedSec > 0 ? `${elapsedSec}s` : 'now'}
-        </span>
-      </div>
+    <div className="ml-10 flex items-center gap-2 py-0.5 text-[12px] text-neutral-400 dark:text-neutral-500">
+      <Loader2 className="h-3 w-3 shrink-0 animate-spin text-emerald-500" />
+      <span>{label}</span>
+      {elapsedSec > 0 && (
+        <span className="font-mono text-[10px] opacity-70">{elapsedSec}s</span>
+      )}
     </div>
   )
 }
@@ -486,7 +439,6 @@ interface ChatMessageStreamProps {
 export const ChatMessageStream: React.FC<ChatMessageStreamProps> = ({
   botName,
   botStatus,
-  botSummary,
   steps,
   checkpoints,
   rewindingId,
@@ -508,23 +460,20 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = ({
     return map
   }, [checkpoints])
 
-  // Group consecutive activity/tool steps into compact Orca/Cursor collapsible blocks
+  // Merge consecutive thinking + tool/activity steps into a single quiet inline disclosure
   const renderedItems = useMemo(() => {
     const out: Array<
       | { type: 'step'; step: BotTimelineStep }
-      | { type: 'thinking'; step: BotTimelineStep }
-      | { type: 'activity_group'; steps: BotTimelineStep[] }
+      | { type: 'trace_group'; steps: BotTimelineStep[] }
     > = []
 
     for (const step of steps) {
-      if (step.kind === 'thinking') {
-        out.push({ type: 'thinking', step })
-      } else if (isActivityStep(step)) {
+      if (step.kind === 'thinking' || isActivityStep(step)) {
         const prev = out[out.length - 1]
-        if (prev && prev.type === 'activity_group') {
+        if (prev && prev.type === 'trace_group') {
           prev.steps.push(step)
         } else {
-          out.push({ type: 'activity_group', steps: [step] })
+          out.push({ type: 'trace_group', steps: [step] })
         }
       } else {
         out.push({ type: 'step', step })
@@ -533,24 +482,18 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = ({
     return out
   }, [steps])
 
+  const lastItemIsTrace =
+    renderedItems.length > 0 &&
+    renderedItems[renderedItems.length - 1].type === 'trace_group'
+
   return (
     <>
       {renderedItems.map((item, idx) => {
         const isLastItem = idx === renderedItems.length - 1
 
-        if (item.type === 'thinking') {
+        if (item.type === 'trace_group') {
           return (
-            <ThinkingBlock
-              key={item.step.id}
-              step={item.step}
-              isStreaming={isActive && isLastItem}
-            />
-          )
-        }
-
-        if (item.type === 'activity_group') {
-          return (
-            <ActivityGroupCard
+            <ProcessTraceDisclosure
               key={item.steps[0].id}
               steps={item.steps}
               isLive={isActive && isLastItem}
@@ -712,13 +655,9 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = ({
         )
       })}
 
-      {/* Live Generating / Thinking / Tool-Running Indicator */}
-      {isActive && (
-        <LiveStatusIndicator
-          botName={botName}
-          status={botStatus}
-          summary={botSummary}
-        />
+      {/* Live Generating / Thinking Indicator (avoid duplicating when last trace row is already spinning) */}
+      {isActive && !lastItemIsTrace && (
+        <LiveStatusIndicator status={botStatus} />
       )}
 
       {/* Image Lightbox Modal */}

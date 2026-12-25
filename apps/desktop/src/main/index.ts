@@ -1,14 +1,44 @@
 import { app, BrowserWindow, dialog, ipcMain } from 'electron'
-import { existsSync } from 'fs'
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  statSync,
+  truncateSync
+} from 'fs'
+import { homedir } from 'os'
 import { join } from 'path'
 import { spawn, ChildProcess } from 'child_process'
 
 const DAEMON_PORT = Number(process.env.FLOCK_PORT || 17420)
 const DAEMON_HEALTH_URL = `http://127.0.0.1:${DAEMON_PORT}/health`
+const FLOCK_LOG_DIR = join(homedir(), '.flock')
+const FLOCK_DAEMON_LOG = join(FLOCK_LOG_DIR, 'daemon.log')
+const MAX_LOG_BYTES = 5 * 1024 * 1024
 
 let mainWindow: BrowserWindow | null = null
 let daemonProcess: ChildProcess | null = null
 let normalBounds = { width: 1360, height: 860 }
+
+function openDaemonLogFd(): number | 'ignore' {
+  try {
+    mkdirSync(FLOCK_LOG_DIR, { recursive: true })
+    if (existsSync(FLOCK_DAEMON_LOG)) {
+      const size = statSync(FLOCK_DAEMON_LOG).size
+      if (size > MAX_LOG_BYTES) {
+        truncateSync(FLOCK_DAEMON_LOG, 0)
+      }
+    }
+    appendFileSync(
+      FLOCK_DAEMON_LOG,
+      `\n=== Flock daemon starting at ${new Date().toISOString()} ===\n`
+    )
+    return openSync(FLOCK_DAEMON_LOG, 'a')
+  } catch {
+    return 'ignore'
+  }
+}
 
 function resolveDaemonBinary(): string | null {
   const exe = process.platform === 'win32' ? 'flock-daemon.exe' : 'flock-daemon'
@@ -42,9 +72,14 @@ async function ensureRustDaemon(): Promise<void> {
   const bin = resolveDaemonBinary()
   if (!bin) return
 
+  const logFd = openDaemonLogFd()
   daemonProcess = spawn(bin, [], {
-    stdio: 'ignore',
-    env: { ...process.env, FLOCK_PORT: String(DAEMON_PORT) }
+    stdio: ['ignore', logFd, logFd],
+    env: {
+      ...process.env,
+      FLOCK_PORT: String(DAEMON_PORT),
+      RUST_LOG: process.env.RUST_LOG || 'flock_daemon=info'
+    }
   })
 
   // Wait up to 4s for the Rust daemon to accept connections before showing the window

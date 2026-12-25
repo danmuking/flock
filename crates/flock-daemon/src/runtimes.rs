@@ -487,11 +487,16 @@ fn parse_acp_models_response(val: &serde_json::Value) -> Vec<String> {
 /// Probes an ACP-capable CLI (e.g. `codebuddy --acp`) over stdio JSON-RPC (`initialize` → `session/new`)
 /// to discover live available models without consuming any LLM quota.
 fn probe_acp_models(bin: &Path, acp_args: &[&str], timeout: Duration) -> Vec<String> {
+    tracing::info!(
+        "Probing ACP models via {} {:?}",
+        bin.display(),
+        acp_args
+    );
     let mut cmd = Command::new(bin);
     cmd.args(acp_args)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .env("NO_COLOR", "1")
         .env("TERM", "dumb");
 
@@ -499,8 +504,12 @@ fn probe_acp_models(bin: &Path, acp_args: &[&str], timeout: Duration) -> Vec<Str
         cmd.env("PATH", joined);
     }
 
-    let Ok(mut child) = cmd.spawn() else {
-        return Vec::new();
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(err) => {
+            tracing::warn!("Failed to spawn ACP probe {}: {err}", bin.display());
+            return Vec::new();
+        }
     };
 
     let Some(mut stdin) = child.stdin.take() else {
@@ -513,6 +522,13 @@ fn probe_acp_models(bin: &Path, acp_args: &[&str], timeout: Duration) -> Vec<Str
         let _ = child.wait();
         return Vec::new();
     };
+    let stderr_handle = child.stderr.take().map(|mut err_pipe| {
+        std::thread::spawn(move || {
+            let mut buf = String::new();
+            let _ = err_pipe.read_to_string(&mut buf);
+            buf
+        })
+    });
 
     let cwd = std::env::temp_dir().to_string_lossy().to_string();
     let init_req = serde_json::json!({
@@ -546,10 +562,16 @@ fn probe_acp_models(bin: &Path, acp_args: &[&str], timeout: Duration) -> Vec<Str
         for line in reader.lines().map_while(Result::ok) {
             let trimmed = line.trim();
             if !trimmed.starts_with('{') {
+                if !trimmed.is_empty() {
+                    tracing::info!("ACP stdout (non-json): {}", &trimmed[..trimmed.len().min(200)]);
+                }
                 continue;
             }
             if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
                 let id = val.get("id").and_then(|v| v.as_i64());
+                if let Some(err_obj) = val.get("error") {
+                    tracing::warn!("ACP JSON-RPC error (id={id:?}): {err_obj}");
+                }
                 let found = parse_acp_models_response(&val);
                 if !found.is_empty() {
                     collected = found;
@@ -559,6 +581,12 @@ fn probe_acp_models(bin: &Path, acp_args: &[&str], timeout: Duration) -> Vec<Str
                     let _ = writeln!(stdin, "{session_req}");
                     let _ = stdin.flush();
                 } else if id == Some(2) {
+                    if collected.is_empty() {
+                        tracing::info!(
+                            "ACP session/new returned 0 models: {}",
+                            &trimmed[..trimmed.len().min(400)]
+                        );
+                    }
                     break;
                 }
             }
@@ -567,9 +595,39 @@ fn probe_acp_models(bin: &Path, acp_args: &[&str], timeout: Duration) -> Vec<Str
         let _ = tx.send(collected);
     });
 
-    let models = rx.recv_timeout(timeout).unwrap_or_default();
+    let models = match rx.recv_timeout(timeout) {
+        Ok(m) => m,
+        Err(_) => {
+            tracing::warn!(
+                "ACP probe {} timed out after {:?}",
+                bin.display(),
+                timeout
+            );
+            Vec::new()
+        }
+    };
     let _ = child.kill();
     let _ = child.wait();
+    if models.is_empty() {
+        if let Some(handle) = stderr_handle {
+            if let Ok(err_txt) = handle.join() {
+                let clean = err_txt.trim();
+                if !clean.is_empty() {
+                    tracing::warn!(
+                        "ACP probe {} stderr: {}",
+                        bin.display(),
+                        &clean[..clean.len().min(400)]
+                    );
+                }
+            }
+        }
+    } else {
+        tracing::info!(
+            "ACP probe {} discovered {} model(s)",
+            bin.display(),
+            models.len()
+        );
+    }
     models
 }
 

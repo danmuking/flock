@@ -18,12 +18,15 @@ import {
   FileText,
   Folder,
   FolderOpen,
+  Maximize2,
+  Minimize2,
   PanelLeft,
   PanelRightClose,
   RefreshCw,
   Save,
   Search,
   Trash2,
+  WrapText,
   X
 } from 'lucide-react'
 import type { FileContentResponse, FileTreeNode } from '../types/protocol'
@@ -31,6 +34,8 @@ import type { FileContentResponse, FileTreeNode } from '../types/protocol'
 interface CodeWorkspaceProps {
   botId: string
   theme: 'light' | 'dark'
+  maximized?: boolean
+  onToggleMaximize?: () => void
   onFetchTree: () => Promise<FileTreeNode[]>
   onReadFile: (path: string) => Promise<FileContentResponse>
   onWriteFile: (path: string, content: string) => Promise<void>
@@ -269,15 +274,20 @@ const GIT_BADGE_CLASS: Record<string, string> = {
 export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
   botId,
   theme,
+  maximized = false,
+  onToggleMaximize,
   onFetchTree,
   onReadFile,
   onWriteFile,
   onDeleteFile,
   onClose
 }) => {
+  const containerRef = useRef<HTMLDivElement | null>(null)
+  const [containerWidth, setContainerWidth] = useState(640)
   const [tree, setTree] = useState<FileTreeNode[]>([])
   const [loadingTree, setLoadingTree] = useState(false)
   const [treeVisible, setTreeVisible] = useState(true)
+  const [wordWrap, setWordWrap] = useState(true)
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({})
   const [activePath, setActivePath] = useState<string | null>(null)
   const [content, setContent] = useState('')
@@ -291,6 +301,22 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
 
   const [quickOpen, setQuickOpen] = useState(false)
   const [quickQuery, setQuickQuery] = useState('')
+
+  const isCompact = containerWidth < 520
+  const isWide = containerWidth >= 780
+
+  useEffect(() => {
+    const el = containerRef.current
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const ro = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect.width
+      if (typeof w === 'number' && w > 0) {
+        setContainerWidth(w)
+      }
+    })
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
 
   const isDirty = activePath !== null && content !== savedContent
   const flatFiles = useMemo(() => flattenFiles(tree), [tree])
@@ -350,6 +376,9 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
         setActivePath(res.path)
         setContent(res.content)
         setSavedContent(res.content)
+        if (containerRef.current && containerRef.current.clientWidth < 520) {
+          setTreeVisible(false)
+        }
       } catch (err) {
         setFileError(
           err instanceof Error ? err.message : 'Unable to open file'
@@ -434,8 +463,10 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
     const lang = activePath ? getLanguageExtension(activePath) : []
     const surface =
       theme === 'dark' ? flockDarkEditorTheme : flockLightEditorTheme
-    return [...lang, surface]
-  }, [activePath, theme])
+    return wordWrap
+      ? [...lang, surface, EditorView.lineWrapping]
+      : [...lang, surface]
+  }, [activePath, theme, wordWrap])
 
   const pathParts = activePath ? activePath.split('/') : []
 
@@ -529,10 +560,29 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
     })
 
   return (
-    <div className="relative flex h-full w-full min-w-0 bg-white dark:bg-[#09090B]">
-      {/* Left collapsible file tree */}
+    <div
+      ref={containerRef}
+      className="relative flex h-full w-full min-w-0 bg-white dark:bg-[#09090B]"
+    >
+      {/* Compact-mode backdrop when file tree overlays narrow editor */}
+      {isCompact && treeVisible && (
+        <div
+          onClick={() => setTreeVisible(false)}
+          className="absolute inset-0 z-10 bg-black/15 backdrop-blur-[1px] dark:bg-black/40"
+        />
+      )}
+
+      {/* Left collapsible file tree (overlays cleanly on narrow windows) */}
       {treeVisible && (
-        <div className="flex w-44 shrink-0 flex-col border-r border-black/[0.06] bg-[#FAFAFA] dark:border-white/[0.08] dark:bg-[#0F0F12]">
+        <div
+          className={`flex shrink-0 flex-col border-r border-black/[0.06] bg-[#FAFAFA] dark:border-white/[0.08] dark:bg-[#0F0F12] ${
+            isCompact
+              ? 'absolute inset-y-0 left-0 z-20 w-56 shadow-xl'
+              : isWide
+                ? 'w-52'
+                : 'w-44'
+          }`}
+        >
           <div className="flex h-10 shrink-0 items-center justify-between border-b border-black/[0.06] px-2.5 dark:border-white/[0.08]">
             <span className="text-[10px] font-medium uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
               Files
@@ -606,7 +656,7 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
 
       {/* Right CodeMirror 6 editor */}
       <div className="flex min-w-0 flex-1 flex-col bg-white dark:bg-[#09090B]">
-        {/* Editor Header: Tree Toggle + Breadcrumb + Save + Close */}
+        {/* Editor Header: Tree Toggle + Breadcrumb + Save + Maximize + Close */}
         <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] bg-white px-2.5 dark:border-white/[0.08] dark:bg-[#0F0F12]">
           <div className="flex min-w-0 items-center gap-1.5">
             <button
@@ -679,6 +729,20 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
                 )}
               </button>
             )}
+            {onToggleMaximize && (
+              <button
+                type="button"
+                onClick={onToggleMaximize}
+                className="flex h-6 w-6 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-black/[0.05] hover:text-neutral-700 dark:text-neutral-500 dark:hover:bg-white/[0.07] dark:hover:text-neutral-200"
+                title={maximized ? 'Restore split view' : 'Expand code editor'}
+              >
+                {maximized ? (
+                  <Minimize2 className="h-3.5 w-3.5" />
+                ) : (
+                  <Maximize2 className="h-3.5 w-3.5" />
+                )}
+              </button>
+            )}
             {onClose && (
               <button
                 type="button"
@@ -743,6 +807,17 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
               <span>{lineCount} lines</span>
             </div>
             <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setWordWrap((v) => !v)}
+                className={`inline-flex items-center gap-1 rounded px-1 py-0.25 transition-colors hover:bg-black/[0.05] hover:text-neutral-700 dark:hover:bg-white/[0.07] dark:hover:text-neutral-200 ${
+                  wordWrap ? 'text-neutral-700 dark:text-neutral-300' : ''
+                }`}
+                title="Toggle soft line wrapping"
+              >
+                <WrapText className="h-2.5 w-2.5" />
+                {wordWrap ? 'Wrap' : 'No wrap'}
+              </button>
               <span>UTF-8</span>
               {isDirty ? (
                 <span className="text-neutral-700 dark:text-neutral-300">

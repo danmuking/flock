@@ -160,6 +160,7 @@ export const BotStage: React.FC<BotStageProps> = ({
   onWriteFile,
   onDeleteFile
 }) => {
+  const splitContainerRef = useRef<HTMLDivElement | null>(null)
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const chatEndRef = useRef<HTMLDivElement | null>(null)
   const chatInputRef = useRef<HTMLTextAreaElement | null>(null)
@@ -173,7 +174,51 @@ export const BotStage: React.FC<BotStageProps> = ({
   const [rightPane, setRightPane] = useState<
     'hidden' | 'tasks' | 'preview' | 'code'
   >(hasLiveUrl ? 'preview' : 'hidden')
+  const [inspectorWidthPct, setInspectorWidthPct] = useState<number>(() => {
+    const raw = window.localStorage.getItem('flock:inspector_width_pct')
+    const num = raw ? Number(raw) : NaN
+    return Number.isFinite(num) ? Math.min(76, Math.max(26, num)) : 50
+  })
+  const [draggingSplit, setDraggingSplit] = useState(false)
+  const [inspectorMaximized, setInspectorMaximized] = useState(false)
   const [inspectedTaskId, setInspectedTaskId] = useState<string | null>(null)
+
+  useEffect(() => {
+    if (!draggingSplit) return
+    const onMove = (e: MouseEvent) => {
+      const rect = splitContainerRef.current?.getBoundingClientRect()
+      if (!rect || rect.width <= 0) return
+      const rightWidth = rect.right - e.clientX
+      const pct = Math.min(76, Math.max(26, (rightWidth / rect.width) * 100))
+      setInspectorWidthPct(Math.round(pct * 10) / 10)
+    }
+    const onUp = () => {
+      setDraggingSplit(false)
+    }
+    document.body.style.cursor = 'col-resize'
+    document.body.style.userSelect = 'none'
+    window.addEventListener('mousemove', onMove)
+    window.addEventListener('mouseup', onUp)
+    return () => {
+      document.body.style.cursor = ''
+      document.body.style.userSelect = ''
+      window.removeEventListener('mousemove', onMove)
+      window.removeEventListener('mouseup', onUp)
+    }
+  }, [draggingSplit])
+
+  useEffect(() => {
+    window.localStorage.setItem(
+      'flock:inspector_width_pct',
+      String(inspectorWidthPct)
+    )
+  }, [inspectorWidthPct])
+
+  useEffect(() => {
+    if (rightPane !== 'code' && inspectorMaximized) {
+      setInspectorMaximized(false)
+    }
+  }, [rightPane, inspectorMaximized])
   const [interactMode, setInteractMode] = useState<'interact' | 'annotate'>(
     'annotate'
   )
@@ -598,8 +643,12 @@ export const BotStage: React.FC<BotStageProps> = ({
       </header>
 
       {/* Main Content Area: Center AI Interaction + Optional Right Inspector */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div
+        ref={splitContainerRef}
+        className="flex min-h-0 flex-1 overflow-hidden"
+      >
         {/* CENTER STAGE: Core AI Interaction Canvas */}
+        {!(rightPane !== 'hidden' && inspectorMaximized) && (
         <section className="flex min-w-0 flex-1 flex-col bg-white dark:bg-[#09090B]">
           {centerTab === 'terminal' ? (
             <div className="flex-1 overflow-hidden p-3">
@@ -1003,14 +1052,37 @@ export const BotStage: React.FC<BotStageProps> = ({
             </>
           )}
         </section>
+        )}
+
+        {/* Draggable Split Resize Handle */}
+        {rightPane !== 'hidden' && !inspectorMaximized && (
+          <div
+            onMouseDown={(e) => {
+              e.preventDefault()
+              setDraggingSplit(true)
+            }}
+            onDoubleClick={() => setInspectorWidthPct(50)}
+            title="Drag to resize · Double-click to reset"
+            className={`group relative z-10 flex w-1 shrink-0 cursor-col-resize items-center justify-center transition-colors ${
+              draggingSplit
+                ? 'bg-neutral-900/20 dark:bg-white/25'
+                : 'bg-transparent hover:bg-black/[0.08] dark:hover:bg-white/[0.12]'
+            }`}
+          >
+            <div className="h-8 w-0.5 rounded-full bg-black/[0.1] opacity-0 transition-opacity group-hover:opacity-100 dark:bg-white/[0.2]" />
+          </div>
+        )}
 
         {/* RIGHT COLLAPSIBLE INSPECTOR: Delegated Tasks, Skydive Live Preview, or Code Editor */}
         {rightPane !== 'hidden' && (
           <aside
-            className={`flex shrink-0 flex-col border-l border-black/[0.06] bg-[#FAFAFA] dark:border-white/[0.08] dark:bg-[#09090B] ${
-              rightPane === 'code'
-                ? 'w-[50%] min-w-[420px] max-w-[780px]'
-                : 'w-[44%] min-w-[380px] max-w-[660px]'
+            style={
+              inspectorMaximized
+                ? undefined
+                : { width: `${inspectorWidthPct}%` }
+            }
+            className={`flex min-w-0 flex-col border-l border-black/[0.06] bg-[#FAFAFA] dark:border-white/[0.08] dark:bg-[#09090B] ${
+              inspectorMaximized ? 'flex-1 border-l-0' : 'shrink-0'
             }`}
           >
             {rightPane === 'tasks' ? (
@@ -1167,11 +1239,16 @@ export const BotStage: React.FC<BotStageProps> = ({
                 <CodeWorkspace
                   botId={bot.id}
                   theme={theme}
+                  maximized={inspectorMaximized}
+                  onToggleMaximize={() => setInspectorMaximized((v) => !v)}
                   onFetchTree={onFetchFileTree}
                   onReadFile={onReadFile}
                   onWriteFile={onWriteFile}
                   onDeleteFile={onDeleteFile}
-                  onClose={() => setRightPane('hidden')}
+                  onClose={() => {
+                    setInspectorMaximized(false)
+                    setRightPane('hidden')
+                  }}
                 />
               </div>
             )}

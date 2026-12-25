@@ -404,6 +404,11 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/bots", get(list_bots_handler).post(create_bot_handler))
         .route("/api/bots/{id}/model", patch(update_bot_model_handler))
         .route("/api/bots/{id}/message", post(message_bot_handler))
+        .route("/api/bots/{id}/attachments", post(upload_attachment_handler))
+        .route(
+            "/api/bots/{id}/checkpoints/{checkpoint_id}/rewind",
+            post(rewind_checkpoint_handler),
+        )
         .route("/api/bots/{id}/diff", get(diff_bot_handler))
         .route("/api/bots/{id}/diff/comment", post(diff_comment_handler))
         .route("/api/bots/{id}/merge", post(merge_bot_handler))
@@ -608,6 +613,35 @@ async fn message_bot_handler(
         .await
     {
         Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn upload_attachment_handler(
+    State(manager): State<BotManager>,
+    Path(bot_id): Path<String>,
+    Json(req): Json<protocol::UploadAttachmentRequest>,
+) -> impl IntoResponse {
+    match manager.upload_attachment(&bot_id, req).await {
+        Ok(res) => (StatusCode::CREATED, Json(res)).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn rewind_checkpoint_handler(
+    State(manager): State<BotManager>,
+    Path((bot_id, checkpoint_id)): Path<(String, String)>,
+) -> impl IntoResponse {
+    match manager.rewind_to_checkpoint(&bot_id, &checkpoint_id).await {
+        Ok(bot) => (StatusCode::OK, Json(bot)).into_response(),
         Err(err) => (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "error": err })),
@@ -1204,7 +1238,15 @@ async fn dispatch_command(manager: &BotManager, cmd: ClientCommand) -> Result<()
             manager.create_bot(request).await?;
             Ok(())
         }
-        ClientCommand::SendMessage { bot_id, text } => manager.send_message(&bot_id, text).await,
+        ClientCommand::SendMessage {
+            bot_id,
+            text,
+            attachments,
+        } => {
+            manager
+                .send_message_with_attachments(&bot_id, text, attachments)
+                .await
+        }
         ClientCommand::SendTerminalInput { bot_id, data } => {
             manager.send_terminal_input(&bot_id, data).await
         }

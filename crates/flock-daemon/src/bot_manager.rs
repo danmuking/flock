@@ -16,17 +16,18 @@ use crate::cli_parser::parse_cli_output;
 use crate::guard::{evaluate_command, GuardDecision};
 use crate::hooks::{load_flock_config, run_setup_hooks, run_verify_hooks};
 use crate::protocol::{
-    AgentRuntime, BotDiffSummary, BotOverlayHighlight, BotState, BotStatus, BotTimelineStep,
-    BrowserAction, CreateBotRequest, CreatePrRequest, DiffCommentRequest, HookRunResult,
-    MergeResult, NormalizedRect, PrResult, SandboxMode, ServerEvent,
-    VisualAnnotation, VisualTraceFrame,
+    AgentRuntime, BotCheckpoint, BotDiffSummary, BotOverlayHighlight, BotState, BotStatus,
+    BotTimelineStep, BrowserAction, CreateBotRequest, CreatePrRequest, DiffCommentRequest,
+    HookRunResult, MergeResult, NormalizedRect, PrResult, SandboxMode, ServerEvent,
+    StepAttachment, UploadAttachmentRequest, UploadAttachmentResponse, VisualAnnotation,
+    VisualTraceFrame,
 };
 use crate::sandbox::build_sandboxed_command;
 use crate::storage::Storage;
 use crate::vision::format_annotation_prompt;
 use crate::workspace::{
-    cleanup_workspace, create_pull_request, get_diff_summary, merge_worktree_to_main,
-    provision_workspace,
+    cleanup_workspace, create_git_checkpoint, create_pull_request, get_diff_summary,
+    merge_worktree_to_main, provision_workspace, restore_git_checkpoint, save_bot_attachment,
 };
 
 struct PtyHandle {
@@ -179,11 +180,26 @@ impl BotManager {
                 id: Uuid::new_v4().to_string(),
                 kind: "user".to_string(),
                 text: trimmed_goal.clone(),
+                attachments: vec![],
                 timestamp: now,
             })
         } else {
             None
         };
+
+        let initial_checkpoint = initial_step.as_ref().and_then(|step| {
+            let ckpt_id = Uuid::new_v4().to_string();
+            let label = truncate(&trimmed_goal, 60);
+            create_git_checkpoint(&isolated.workdir, &ckpt_id, &label)
+                .ok()
+                .map(|commit_sha| BotCheckpoint {
+                    id: ckpt_id,
+                    step_id: step.id.clone(),
+                    label,
+                    commit_sha,
+                    created_at: now,
+                })
+        });
 
         let depends_on = req.depends_on;
         let parent_bot_id = req.parent_bot_id.filter(|s| !s.trim().is_empty());
@@ -261,6 +277,7 @@ impl BotManager {
             diff_additions: 0,
             diff_deletions: 0,
             steps: initial_step.iter().cloned().collect(),
+            checkpoints: initial_checkpoint.iter().cloned().collect(),
             annotations: vec![],
             bot_highlights: vec![],
             created_at: now,
@@ -287,6 +304,9 @@ impl BotManager {
         let _ = self.storage.upsert_bot(&bot_state);
         if let Some(step) = &initial_step {
             let _ = self.storage.insert_step(&bot_id, step);
+        }
+        if let Some(ckpt) = &initial_checkpoint {
+            let _ = self.storage.insert_checkpoint(&bot_id, ckpt);
         }
 
         // Notify parent Lead Bot's timeline when a Worker is spawned under it
@@ -336,6 +356,7 @@ impl BotManager {
                     id: Uuid::new_v4().to_string(),
                     kind: "handoff".into(),
                     text: truncate(ctx, 180),
+                    attachments: vec![],
                     timestamp: entry.state.updated_at,
                 };
                 entry.state.steps.push(step.clone());
@@ -642,7 +663,18 @@ impl BotManager {
         }
     }
 
+    #[allow(dead_code)]
     pub async fn send_message(&self, bot_id: &str, text: String) -> Result<(), String> {
+        self.send_message_with_attachments(bot_id, text, vec![])
+            .await
+    }
+
+    pub async fn send_message_with_attachments(
+        &self,
+        bot_id: &str,
+        text: String,
+        attachments: Vec<StepAttachment>,
+    ) -> Result<(), String> {
         if let GuardDecision::Block { reason } = evaluate_command(&text) {
             self.push_step(
                 bot_id,
@@ -657,11 +689,38 @@ impl BotManager {
 
         let writer = self.ensure_pty_writer(bot_id).await?;
 
+        let now = Utc::now();
+        let step_id = Uuid::new_v4().to_string();
+
+        // Capture a non-destructive Git checkpoint of the worktree BEFORE this user turn runs
+        let workdir_for_ckpt = {
+            let map = self.bots.read().await;
+            map.get(bot_id).map(|e| PathBuf::from(&e.state.workdir))
+        };
+        let checkpoint = workdir_for_ckpt.and_then(|wd| {
+            let ckpt_id = Uuid::new_v4().to_string();
+            let label = if text.trim().is_empty() && !attachments.is_empty() {
+                format!("Image: {}", attachments[0].filename)
+            } else {
+                truncate(text.trim(), 60)
+            };
+            create_git_checkpoint(&wd, &ckpt_id, &label)
+                .ok()
+                .map(|commit_sha| BotCheckpoint {
+                    id: ckpt_id,
+                    step_id: step_id.clone(),
+                    label,
+                    commit_sha,
+                    created_at: now,
+                })
+        });
+
         let step = BotTimelineStep {
-            id: Uuid::new_v4().to_string(),
+            id: step_id,
             kind: "user".to_string(),
             text: text.clone(),
-            timestamp: Utc::now(),
+            attachments: attachments.clone(),
+            timestamp: now,
         };
 
         let (repo_path, workdir) = {
@@ -670,9 +729,17 @@ impl BotManager {
                 .get_mut(bot_id)
                 .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
             if entry.state.goal.trim().is_empty() {
-                entry.state.goal = text.clone();
+                entry.state.goal = if text.trim().is_empty() && !attachments.is_empty() {
+                    format!("Inspect attached image: {}", attachments[0].filename)
+                } else {
+                    text.clone()
+                };
             }
             entry.state.steps.push(step.clone());
+            if let Some(ckpt) = &checkpoint {
+                entry.state.checkpoints.push(ckpt.clone());
+                let _ = self.storage.insert_checkpoint(bot_id, ckpt);
+            }
             entry.state.status = BotStatus::Thinking;
             entry.state.pending_approval = None;
             entry.state.rate_limited = false;
@@ -690,9 +757,20 @@ impl BotManager {
             )
         };
 
-        let expanded = self
+        let mut expanded = self
             .expand_prompt_mentions(bot_id, &repo_path, &workdir, &text)
             .await;
+
+        if !attachments.is_empty() {
+            let mut att_lines = Vec::with_capacity(attachments.len());
+            for att in &attachments {
+                att_lines.push(format!("[Attached image ({}): {}]", att.filename, att.path));
+            }
+            if !expanded.is_empty() {
+                expanded.push_str("\n\n");
+            }
+            expanded.push_str(&att_lines.join("\n"));
+        }
 
         if let Some(writer) = writer {
             if let Ok(mut guard) = writer.lock() {
@@ -704,6 +782,104 @@ impl BotManager {
         }
 
         Ok(())
+    }
+
+    /// Saves an uploaded image attachment into the Bot's gitignored `.flock/attachments/` folder.
+    pub async fn upload_attachment(
+        &self,
+        bot_id: &str,
+        req: UploadAttachmentRequest,
+    ) -> Result<UploadAttachmentResponse, String> {
+        let workdir = {
+            let map = self.bots.read().await;
+            let entry = map
+                .get(bot_id)
+                .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+            PathBuf::from(&entry.state.workdir)
+        };
+        let b64 = req
+            .data_base64
+            .split_once(',')
+            .map(|(_, rest)| rest)
+            .unwrap_or(&req.data_base64);
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64.trim())
+            .map_err(|e| format!("Invalid base64 image payload: {e}"))?;
+        save_bot_attachment(&workdir, &req.filename, &req.mime_type, &bytes)
+    }
+
+    /// Rewinds a Bot's isolated Git worktree and conversation timeline back to just before
+    /// the target Checkpoint's turn.
+    pub async fn rewind_to_checkpoint(
+        &self,
+        bot_id: &str,
+        checkpoint_id: &str,
+    ) -> Result<BotState, String> {
+        let (workdir, commit_sha, ckpt_step_id, ckpt_label) = {
+            let map = self.bots.read().await;
+            let entry = map
+                .get(bot_id)
+                .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+            let ckpt = entry
+                .state
+                .checkpoints
+                .iter()
+                .find(|c| c.id == checkpoint_id)
+                .ok_or_else(|| format!("Checkpoint not found: {checkpoint_id}"))?;
+            (
+                PathBuf::from(&entry.state.workdir),
+                ckpt.commit_sha.clone(),
+                ckpt.step_id.clone(),
+                ckpt.label.clone(),
+            )
+        };
+
+        restore_git_checkpoint(&workdir, &commit_sha)?;
+
+        let snapshot = {
+            let mut map = self.bots.write().await;
+            let entry = map
+                .get_mut(bot_id)
+                .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+
+            if let Some(step_pos) = entry.state.steps.iter().position(|s| s.id == ckpt_step_id) {
+                entry.state.steps.truncate(step_pos);
+            }
+            if let Some(ckpt_pos) = entry
+                .state
+                .checkpoints
+                .iter()
+                .position(|c| c.id == checkpoint_id)
+            {
+                entry.state.checkpoints.truncate(ckpt_pos);
+            }
+
+            let now = Utc::now();
+            entry.state.steps.push(BotTimelineStep {
+                id: Uuid::new_v4().to_string(),
+                kind: "system".to_string(),
+                text: format!("Rewound workspace to before: {ckpt_label}"),
+                attachments: vec![],
+                timestamp: now,
+            });
+            entry.state.status = BotStatus::Idle;
+            entry.state.pending_approval = None;
+            entry.state.summary = format!("Rewound to checkpoint: {}", truncate(&ckpt_label, 48));
+            entry.state.updated_at = now;
+
+            let snap = entry.state.clone();
+            let _ = self.storage.upsert_bot(&snap);
+            let _ = self.storage.replace_steps_and_checkpoints(
+                bot_id,
+                &snap.steps,
+                &snap.checkpoints,
+            );
+            let _ = self.events.send(ServerEvent::BotUpdated { bot: snap.clone() });
+            snap
+        };
+
+        let _ = self.get_diff(bot_id).await;
+        Ok(self.get_bot(bot_id).await.unwrap_or(snapshot))
     }
 
     pub fn list_mcp_servers(&self) -> Vec<crate::extensions::McpServerConfig> {
@@ -983,6 +1159,7 @@ impl BotManager {
                 } else {
                     "Denied pending Bot action".into()
                 },
+                attachments: vec![],
                 timestamp: Utc::now(),
             };
             entry.state.steps.push(step.clone());
@@ -1099,6 +1276,7 @@ impl BotManager {
             id: Uuid::new_v4().to_string(),
             kind: "annotation".to_string(),
             text: step_label,
+            attachments: vec![],
             timestamp: now,
         };
 
@@ -1762,6 +1940,7 @@ impl BotManager {
                         id: Uuid::new_v4().to_string(),
                         kind: "bot".into(),
                         text: signal.summary,
+                        attachments: vec![],
                         timestamp: now,
                     };
                     entry.state.steps.push(step.clone());
@@ -1807,6 +1986,7 @@ impl BotManager {
                     id: Uuid::new_v4().to_string(),
                     kind: kind.to_string(),
                     text,
+                    attachments: vec![],
                     timestamp: now,
                 };
                 entry.state.steps.push(step.clone());
@@ -2308,5 +2488,95 @@ mod tests {
             handoff_found,
             "Expected parent Lead Bot to receive automatic handoff report from finished Worker Bot"
         );
+    }
+
+    #[tokio::test]
+    async fn rewind_to_checkpoint_restores_worktree_and_truncates_steps() {
+        let tmp = std::env::temp_dir().join(format!("flock-rewind-mgr-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        assert!(std::process::Command::new("git")
+            .arg("-C")
+            .arg(&tmp)
+            .args(["init", "-b", "main"])
+            .status()
+            .unwrap()
+            .success());
+        assert!(std::process::Command::new("git")
+            .arg("-C")
+            .arg(&tmp)
+            .args(["config", "user.email", "test@flock.dev"])
+            .status()
+            .unwrap()
+            .success());
+        assert!(std::process::Command::new("git")
+            .arg("-C")
+            .arg(&tmp)
+            .args(["config", "user.name", "Flock Test"])
+            .status()
+            .unwrap()
+            .success());
+        std::fs::write(tmp.join("index.ts"), "export const v = 1;\n").unwrap();
+        assert!(std::process::Command::new("git")
+            .arg("-C")
+            .arg(&tmp)
+            .args(["add", "."])
+            .status()
+            .unwrap()
+            .success());
+        assert!(std::process::Command::new("git")
+            .arg("-C")
+            .arg(&tmp)
+            .args(["commit", "-m", "init"])
+            .status()
+            .unwrap()
+            .success());
+
+        let store = Arc::new(Storage::open_in_memory().unwrap());
+        let mgr = BotManager::new(store, 17420);
+
+        let bot = mgr
+            .create_bot(CreateBotRequest {
+                name: Some("rewind-bot".into()),
+                goal: String::new(),
+                runtime: Some(AgentRuntime::Simulated),
+                model: None,
+                sandbox_mode: None,
+                parent_bot_id: None,
+                depends_on: vec![],
+                repo_path: Some(tmp.to_string_lossy().to_string()),
+                preview_url: None,
+                command: None,
+                enable_cdp: Some(false),
+            })
+            .await
+            .unwrap();
+
+        let workdir = PathBuf::from(&bot.workdir);
+        mgr.send_message(&bot.id, "Refactor index.ts".into())
+            .await
+            .unwrap();
+
+        let after_msg = mgr.get_bot(&bot.id).await.unwrap();
+        assert_eq!(after_msg.checkpoints.len(), 1);
+        let ckpt_id = after_msg.checkpoints[0].id.clone();
+
+        // Simulate agent editing index.ts and creating an extra file
+        std::fs::write(workdir.join("index.ts"), "export const v = 999;\n").unwrap();
+        std::fs::write(workdir.join("temp.ts"), "bad\n").unwrap();
+
+        let rewound = mgr.rewind_to_checkpoint(&bot.id, &ckpt_id).await.unwrap();
+        assert_eq!(
+            std::fs::read_to_string(workdir.join("index.ts")).unwrap(),
+            "export const v = 1;\n"
+        );
+        assert!(!workdir.join("temp.ts").exists());
+        assert!(rewound.checkpoints.is_empty());
+        assert!(rewound
+            .steps
+            .iter()
+            .any(|s| s.kind == "system" && s.text.contains("Rewound workspace")));
+
+        let _ = mgr.remove_bot(&bot.id).await;
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

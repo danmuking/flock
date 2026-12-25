@@ -17,6 +17,8 @@ import {
   GitMerge,
   GitPullRequest,
   Globe,
+  History,
+  ImagePlus,
   ListTodo,
   MessageSquare,
   Mic,
@@ -26,11 +28,11 @@ import {
   Pause,
   Play,
   RefreshCw,
+  RotateCcw,
   ShieldCheck,
   Sparkles,
   Square,
   Terminal,
-  User,
   X
 } from 'lucide-react'
 import type {
@@ -48,11 +50,14 @@ import type {
   PrResult,
   RuntimeInfo,
   SkillConfig,
+  StepAttachment,
+  UploadAttachmentResponse,
   VisualTraceFrame
 } from '../types/protocol'
 import { useVoiceInput } from '../hooks/useVoiceInput'
 import { getModelsForRuntime } from '../utils/models'
 import { AnnotationCanvas } from './AnnotationCanvas'
+import { ChatMessageStream } from './ChatMessageStream'
 import { CodeWorkspace } from './CodeWorkspace'
 import { DiffViewer } from './DiffViewer'
 import {
@@ -92,7 +97,13 @@ interface BotStageProps {
   onStopBot: (botId: string) => void
   onRemoveBot: (botId: string) => void
   onRespondBotApproval: (botId: string, approve: boolean) => void
-  onSendMessage: (text: string) => void
+  onSendMessage: (text: string, attachments?: StepAttachment[]) => void
+  onUploadAttachment: (
+    filename: string,
+    mimeType: string,
+    dataBase64: string
+  ) => Promise<UploadAttachmentResponse>
+  onRewindCheckpoint: (checkpointId: string) => Promise<void>
   onUpdateModel: (model: string | null) => Promise<void>
   onSendTerminalInput: (data: string) => void
   onResizeTerminal: (cols: number, rows: number) => void
@@ -140,6 +151,8 @@ export const BotStage: React.FC<BotStageProps> = ({
   onRemoveBot,
   onRespondBotApproval,
   onSendMessage,
+  onUploadAttachment,
+  onRewindCheckpoint,
   onUpdateModel,
   onSendTerminalInput,
   onResizeTerminal,
@@ -164,6 +177,7 @@ export const BotStage: React.FC<BotStageProps> = ({
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const chatEndRef = useRef<HTMLDivElement | null>(null)
   const chatInputRef = useRef<HTMLTextAreaElement | null>(null)
+  const imageInputRef = useRef<HTMLInputElement | null>(null)
 
   const hasLiveUrl =
     bot.preview_url &&
@@ -345,10 +359,89 @@ export const BotStage: React.FC<BotStageProps> = ({
     }, 0)
   }
 
+  const [pendingAttachments, setPendingAttachments] = useState<
+    StepAttachment[]
+  >([])
+  const [uploadingImage, setUploadingImage] = useState(false)
+  const [dragOverComposer, setDragOverComposer] = useState(false)
+  const [checkpointsOpen, setCheckpointsOpen] = useState(false)
+  const [rewindingId, setRewindingId] = useState<string | null>(null)
+
+  const attachImageFiles = async (files: FileList | File[]) => {
+    const imageFiles = Array.from(files).filter((f) =>
+      f.type.startsWith('image/')
+    )
+    if (imageFiles.length === 0) return
+    setUploadingImage(true)
+    try {
+      for (const file of imageFiles) {
+        const dataUrl = await new Promise<string>((resolve, reject) => {
+          const reader = new FileReader()
+          reader.onload = () => resolve(String(reader.result || ''))
+          reader.onerror = () => reject(new Error('Failed to read image'))
+          reader.readAsDataURL(file)
+        })
+        const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl
+        const uploaded = await onUploadAttachment(
+          file.name || 'pasted-image.png',
+          file.type || 'image/png',
+          base64
+        )
+        setPendingAttachments((prev) => [
+          ...prev,
+          {
+            id: uploaded.id,
+            filename: uploaded.filename,
+            mime_type: uploaded.mime_type,
+            path: uploaded.path,
+            data_url: dataUrl
+          }
+        ])
+      }
+    } catch (err) {
+      flashToast(
+        err instanceof Error ? err.message : 'Failed to attach image'
+      )
+    } finally {
+      setUploadingImage(false)
+    }
+  }
+
+  const handleComposerPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = Array.from(e.clipboardData?.items ?? [])
+    const imageFiles = items
+      .filter((item) => item.type.startsWith('image/'))
+      .map((item) => item.getAsFile())
+      .filter((f): f is File => f !== null)
+    if (imageFiles.length > 0) {
+      e.preventDefault()
+      void attachImageFiles(imageFiles)
+    }
+  }
+
+  const handleRewind = async (checkpointId: string) => {
+    setRewindingId(checkpointId)
+    try {
+      await onRewindCheckpoint(checkpointId)
+      setCheckpointsOpen(false)
+      flashToast('Workspace & conversation rewound to checkpoint')
+    } catch (err) {
+      flashToast(
+        err instanceof Error ? err.message : 'Failed to rewind checkpoint'
+      )
+    } finally {
+      setRewindingId(null)
+    }
+  }
+
   const submitChat = () => {
-    if (!chatInput.trim()) return
-    onSendMessage(chatInput.trim())
+    if (!chatInput.trim() && pendingAttachments.length === 0) return
+    const msg =
+      chatInput.trim() ||
+      `Please inspect the attached image${pendingAttachments.length > 1 ? 's' : ''}.`
+    onSendMessage(msg, pendingAttachments)
     setChatInput('')
+    setPendingAttachments([])
     setMentionTrigger(null)
   }
 
@@ -555,6 +648,71 @@ export const BotStage: React.FC<BotStageProps> = ({
 
         {/* Right Actions + Collapsible Right Inspector Switcher */}
         <div className="titlebar-no-drag flex shrink-0 items-center gap-1.5">
+          {(bot.checkpoints?.length ?? 0) > 0 && (
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setCheckpointsOpen((v) => !v)}
+                className={`flex h-7 items-center gap-1 rounded-lg border px-2 text-xs font-medium transition-colors ${
+                  checkpointsOpen
+                    ? 'border-neutral-900 bg-neutral-950 text-white dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-950'
+                    : 'border-black/[0.08] bg-white text-neutral-600 hover:text-neutral-950 dark:border-white/[0.1] dark:bg-transparent dark:text-neutral-300 dark:hover:bg-white/[0.06]'
+                }`}
+                title="View turn checkpoints & rewind workspace"
+              >
+                <History className="h-3.5 w-3.5" />
+                <span className="font-mono text-[10px]">
+                  {bot.checkpoints?.length}
+                </span>
+              </button>
+
+              {checkpointsOpen && (
+                <div className="absolute right-0 top-9 z-40 w-72 overflow-hidden rounded-xl border border-black/[0.08] bg-white shadow-xl dark:border-white/[0.1] dark:bg-[#141417]">
+                  <div className="flex items-center justify-between border-b border-black/[0.06] px-3 py-2 text-[11px] font-medium text-neutral-700 dark:border-white/[0.08] dark:text-neutral-200">
+                    <span>Checkpoints (Rewind)</span>
+                    <button
+                      type="button"
+                      onClick={() => setCheckpointsOpen(false)}
+                      className="text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                  <div className="max-h-60 overflow-y-auto p-1">
+                    {[...(bot.checkpoints ?? [])].reverse().map((ckpt) => (
+                      <div
+                        key={ckpt.id}
+                        className="flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-[11px] hover:bg-black/[0.04] dark:hover:bg-white/[0.05]"
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate font-medium text-neutral-800 dark:text-neutral-200">
+                            {ckpt.label}
+                          </p>
+                          <p className="font-mono text-[10px] text-neutral-400">
+                            {ckpt.commit_sha.slice(0, 7)} ·{' '}
+                            {new Date(ckpt.created_at).toLocaleTimeString([], {
+                              hour: '2-digit',
+                              minute: '2-digit'
+                            })}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={rewindingId === ckpt.id}
+                          onClick={() => void handleRewind(ckpt.id)}
+                          className="inline-flex shrink-0 items-center gap-1 rounded-md border border-black/[0.08] bg-white px-2 py-1 text-[10px] font-medium text-neutral-700 hover:bg-neutral-950 hover:text-white disabled:opacity-50 dark:border-white/[0.1] dark:bg-[#0F0F12] dark:text-neutral-200 dark:hover:bg-neutral-100 dark:hover:text-neutral-950"
+                        >
+                          <RotateCcw className="h-2.5 w-2.5" />
+                          {rewindingId === ckpt.id ? '…' : 'Rewind'}
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
           <button
             type="button"
             disabled={verifyBusy}
@@ -708,86 +866,14 @@ export const BotStage: React.FC<BotStageProps> = ({
                     </div>
                   ) : null}
 
-                  {/* Conversation & Activity Steps */}
-                  {bot.steps.map((step) => {
-                    if (step.kind === 'user') {
-                      return (
-                        <div key={step.id} className="flex justify-end">
-                          <div className="flex max-w-[82%] items-start gap-2.5 rounded-2xl rounded-tr-sm bg-neutral-950 dark:bg-neutral-100 dark:text-neutral-950 px-4 py-2.5 text-sm text-white shadow-xs">
-                            <p className="whitespace-pre-wrap leading-relaxed">
-                              {step.text}
-                            </p>
-                            <User className="mt-0.5 h-4 w-4 shrink-0 opacity-75" />
-                          </div>
-                        </div>
-                      )
-                    }
-
-                    const isAnnotation = step.kind === 'annotation'
-                    const isHandoff = step.kind === 'handoff'
-                    const isGuard = step.kind === 'guard'
-                    const isApproval = step.kind === 'approval'
-
-                    return (
-                      <div key={step.id} className="flex items-start gap-3">
-                        <div
-                          className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border ${
-                            isGuard
-                              ? 'border-rose-200 bg-rose-50 text-rose-600 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-300'
-                              : isAnnotation || isHandoff
-                                ? 'border-black/[0.12] dark:border-white/15/80 bg-black/[0.045] text-neutral-800 dark:text-neutral-200 dark:border-white/20 dark:bg-white/[0.08] dark:text-neutral-200'
-                                : 'border-slate-200/90 bg-[#FAFAFA] text-slate-600 dark:border-white/10 dark:bg-slate-900 dark:text-slate-300'
-                          }`}
-                        >
-                          {isAnnotation ? (
-                            <Crosshair className="h-3.5 w-3.5" />
-                          ) : (
-                            <Bot className="h-3.5 w-3.5" />
-                          )}
-                        </div>
-
-                        <div
-                          className={`min-w-0 flex-1 rounded-2xl border px-4 py-2.5 text-sm leading-relaxed ${
-                            isGuard
-                              ? 'border-rose-200 bg-rose-50/70 text-rose-900 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-100'
-                              : isAnnotation || isHandoff
-                                ? 'border-black/[0.12] dark:border-white/15/70 bg-black/[0.045]/40 text-slate-800 dark:border-neutral-200/25 dark:bg-neutral-100/8 dark:text-slate-100'
-                                : 'border-slate-200/80 bg-white text-slate-800 shadow-2xs dark:border-white/10 dark:bg-slate-900/70 dark:text-slate-200'
-                          }`}
-                        >
-                          <div className="mb-1 flex items-center justify-between gap-2 text-[10px] font-medium uppercase tracking-wider text-slate-400">
-                            <span
-                              className={
-                                isAnnotation || isHandoff
-                                  ? 'text-neutral-800 dark:text-neutral-200 dark:text-neutral-300'
-                                  : undefined
-                              }
-                            >
-                              {isAnnotation
-                                ? 'Visual / Diff Feedback'
-                                : isHandoff
-                                  ? 'Agent Handoff'
-                                  : isGuard
-                                    ? 'Command Guard'
-                                    : isApproval
-                                      ? 'Approval'
-                                      : step.kind === 'system'
-                                        ? 'System'
-                                        : bot.name}
-                            </span>
-                            <span className="font-mono font-normal">
-                              {new Date(step.timestamp).toLocaleTimeString([], {
-                                hour: '2-digit',
-                                minute: '2-digit',
-                                second: '2-digit'
-                              })}
-                            </span>
-                          </div>
-                          <p className="whitespace-pre-wrap">{step.text}</p>
-                        </div>
-                      </div>
-                    )
-                  })}
+                  {/* Structured Conversation Stream (Markdown + Copyable Code + Collapsible Activity + Rewind) */}
+                  <ChatMessageStream
+                    botName={bot.name}
+                    steps={bot.steps}
+                    checkpoints={bot.checkpoints ?? []}
+                    rewindingId={rewindingId}
+                    onRewindCheckpoint={handleRewind}
+                  />
 
                   {/* Prominent Inline Approval Card in Center Stream */}
                   {bot.pending_approval && (
@@ -921,7 +1007,29 @@ export const BotStage: React.FC<BotStageProps> = ({
                       e.preventDefault()
                       submitChat()
                     }}
-                    className="relative flex flex-col rounded-2xl border border-black/[0.09] bg-[#FAFAFA] transition-colors focus-within:border-neutral-900/30 focus-within:bg-white dark:border-white/[0.09] dark:bg-[#121216] dark:focus-within:border-white/25"
+                    onDragOver={(e) => {
+                      if (
+                        Array.from(e.dataTransfer?.items ?? []).some((i) =>
+                          i.type.startsWith('image/')
+                        )
+                      ) {
+                        e.preventDefault()
+                        setDragOverComposer(true)
+                      }
+                    }}
+                    onDragLeave={() => setDragOverComposer(false)}
+                    onDrop={(e) => {
+                      e.preventDefault()
+                      setDragOverComposer(false)
+                      if (e.dataTransfer?.files?.length) {
+                        void attachImageFiles(e.dataTransfer.files)
+                      }
+                    }}
+                    className={`relative flex flex-col rounded-2xl border transition-colors ${
+                      dragOverComposer
+                        ? 'border-neutral-900 bg-neutral-50 ring-2 ring-neutral-900/10 dark:border-neutral-100 dark:bg-[#18181B] dark:ring-white/10'
+                        : 'border-black/[0.09] bg-[#FAFAFA] focus-within:border-neutral-900/30 focus-within:bg-white dark:border-white/[0.09] dark:bg-[#121216] dark:focus-within:border-white/25'
+                    }`}
                   >
                     <MentionPopover
                       open={mentionTrigger !== null}
@@ -935,10 +1043,62 @@ export const BotStage: React.FC<BotStageProps> = ({
                       onSelect={insertMention}
                     />
 
+                    {/* Hidden image file picker */}
+                    <input
+                      ref={imageInputRef}
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      className="hidden"
+                      onChange={(e) => {
+                        if (e.target.files?.length) {
+                          void attachImageFiles(e.target.files)
+                          e.target.value = ''
+                        }
+                      }}
+                    />
+
+                    {/* Pending attached image thumbnails */}
+                    {pendingAttachments.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-2 px-3.5 pt-3">
+                        {pendingAttachments.map((att) => (
+                          <div
+                            key={att.id}
+                            className="group/att relative overflow-hidden rounded-lg border border-black/[0.08] bg-white dark:border-white/[0.1] dark:bg-[#0F0F12]"
+                          >
+                            {att.data_url ? (
+                              <img
+                                src={att.data_url}
+                                alt={att.filename}
+                                className="h-14 w-16 object-cover"
+                              />
+                            ) : (
+                              <div className="flex h-14 items-center px-2 font-mono text-[10px] text-neutral-500">
+                                {att.filename}
+                              </div>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setPendingAttachments((prev) =>
+                                  prev.filter((a) => a.id !== att.id)
+                                )
+                              }
+                              className="absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-black/70 text-white opacity-0 transition-opacity hover:bg-black group-hover/att:opacity-100"
+                              title="Remove image"
+                            >
+                              <X className="h-2.5 w-2.5" />
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
                     <textarea
                       ref={chatInputRef}
                       rows={2}
                       value={chatInput}
+                      onPaste={handleComposerPaste}
                       onChange={(e) =>
                         updateChatWithCaret(
                           e.target.value,
@@ -979,8 +1139,8 @@ export const BotStage: React.FC<BotStageProps> = ({
                           submitChat()
                         }
                       }}
-                      placeholder={`Message ${bot.name}… Type @ for files, skills, bots, @diff, @errors`}
-                      className="w-full resize-none bg-transparent px-4 pt-3 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-slate-100 dark:placeholder:text-slate-500"
+                      placeholder={`Message ${bot.name}… Paste/drop images, or type @ for files, skills, @diff`}
+                      className="w-full resize-none bg-transparent px-4 pt-3 text-sm text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:text-neutral-100 dark:placeholder:text-neutral-500"
                     />
 
                     <div className="flex items-center justify-between gap-2 px-3 pb-2.5 pt-1">
@@ -988,11 +1148,21 @@ export const BotStage: React.FC<BotStageProps> = ({
                         <button
                           type="button"
                           onClick={triggerAtSymbol}
-                          className="flex items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 transition-colors hover:border-black/20 dark:border-white/20 hover:text-neutral-900 dark:text-neutral-100 dark:border-white/10 dark:bg-white/5 dark:text-slate-300"
+                          className="flex items-center gap-1 rounded-lg border border-black/[0.08] bg-white px-2 py-1 text-[11px] font-medium text-neutral-600 transition-colors hover:border-black/20 hover:text-neutral-950 dark:border-white/[0.1] dark:bg-white/[0.05] dark:text-neutral-300 dark:hover:border-white/20 dark:hover:text-neutral-100"
                           title="Mention @file, @skill, @bot, @diff, or @errors"
                         >
-                          <AtSign className="h-3 w-3 text-neutral-800 dark:text-neutral-200 dark:text-neutral-300" />
+                          <AtSign className="h-3 w-3" />
                           Context
+                        </button>
+                        <button
+                          type="button"
+                          disabled={uploadingImage}
+                          onClick={() => imageInputRef.current?.click()}
+                          className="flex items-center gap-1 rounded-lg border border-black/[0.08] bg-white px-2 py-1 text-[11px] font-medium text-neutral-600 transition-colors hover:border-black/20 hover:text-neutral-950 disabled:opacity-50 dark:border-white/[0.1] dark:bg-white/[0.05] dark:text-neutral-300 dark:hover:border-white/20 dark:hover:text-neutral-100"
+                          title="Attach image (or Cmd+V paste / drag & drop)"
+                        >
+                          <ImagePlus className="h-3 w-3" />
+                          {uploadingImage ? 'Uploading…' : 'Image'}
                         </button>
                         <button
                           type="button"
@@ -1000,17 +1170,17 @@ export const BotStage: React.FC<BotStageProps> = ({
                             setRightPane('preview')
                             setInteractMode('annotate')
                           }}
-                          className="flex items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 transition-colors hover:border-black/20 dark:border-white/20 hover:text-neutral-900 dark:text-neutral-100 dark:border-white/10 dark:bg-white/5 dark:text-slate-300"
+                          className="flex items-center gap-1 rounded-lg border border-black/[0.08] bg-white px-2 py-1 text-[11px] font-medium text-neutral-600 transition-colors hover:border-black/20 hover:text-neutral-950 dark:border-white/[0.1] dark:bg-white/[0.05] dark:text-neutral-300 dark:hover:border-white/20 dark:hover:text-neutral-100"
                         >
-                          <Crosshair className="h-3 w-3 text-neutral-800 dark:text-neutral-200 dark:text-neutral-300" />
+                          <Crosshair className="h-3 w-3" />
                           Annotate UI
                         </button>
                         <button
                           type="button"
                           onClick={() => setRightPane('code')}
-                          className="flex items-center gap-1 rounded-lg border border-slate-200/90 bg-white px-2 py-1 text-[11px] font-medium text-slate-600 transition-colors hover:border-black/20 dark:border-white/20 hover:text-neutral-900 dark:text-neutral-100 dark:border-white/10 dark:bg-white/5 dark:text-slate-300"
+                          className="flex items-center gap-1 rounded-lg border border-black/[0.08] bg-white px-2 py-1 text-[11px] font-medium text-neutral-600 transition-colors hover:border-black/20 hover:text-neutral-950 dark:border-white/[0.1] dark:bg-white/[0.05] dark:text-neutral-300 dark:hover:border-white/20 dark:hover:text-neutral-100"
                         >
-                          <Code2 className="h-3 w-3 text-neutral-800 dark:text-neutral-200 dark:text-neutral-300" />
+                          <Code2 className="h-3 w-3" />
                           Inspect Code
                         </button>
                       </div>
@@ -1023,7 +1193,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                             className={`flex h-8 w-8 items-center justify-center rounded-xl border transition-colors ${
                               voice.listening
                                 ? 'border-rose-300 bg-rose-50 text-rose-600 animate-pulse dark:border-rose-500/60 dark:bg-rose-500/20 dark:text-rose-300'
-                                : 'border-slate-200/90 bg-white text-slate-500 hover:border-black/20 dark:border-white/20 hover:text-neutral-900 dark:text-neutral-100 dark:border-white/10 dark:bg-slate-900 dark:text-slate-400'
+                                : 'border-black/[0.08] bg-white text-neutral-500 hover:border-black/20 hover:text-neutral-950 dark:border-white/[0.1] dark:bg-[#141417] dark:text-neutral-400 dark:hover:text-neutral-100'
                             }`}
                             title={
                               voice.listening ? 'Stop voice input' : 'Talk to Bot'
@@ -1038,8 +1208,10 @@ export const BotStage: React.FC<BotStageProps> = ({
                         )}
                         <button
                           type="submit"
-                          disabled={!chatInput.trim()}
-                          className="flex h-8 w-8 items-center justify-center rounded-xl bg-neutral-950 dark:bg-neutral-100 dark:text-neutral-950 text-white shadow-xs transition-colors hover:bg-neutral-800 dark:hover:bg-white disabled:opacity-40 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white"
+                          disabled={
+                            !chatInput.trim() && pendingAttachments.length === 0
+                          }
+                          className="flex h-8 w-8 items-center justify-center rounded-xl bg-neutral-950 text-white shadow-xs transition-colors hover:bg-neutral-800 disabled:opacity-40 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white"
                           title="Send"
                         >
                           <ArrowUp className="h-4 w-4" />

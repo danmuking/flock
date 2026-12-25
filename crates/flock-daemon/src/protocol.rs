@@ -151,12 +151,53 @@ pub struct VisualTraceFrame {
     pub captured_at: DateTime<Utc>,
 }
 
+/// Image or file attachment attached to a user prompt in the Chat Composer.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct StepAttachment {
+    pub id: String,
+    pub filename: String,
+    pub mime_type: String,
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_url: Option<String>,
+}
+
+/// Automatic Git worktree snapshot taken before a user turn so the user can Rewind.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BotCheckpoint {
+    pub id: String,
+    pub step_id: String,
+    pub label: String,
+    pub commit_sha: String,
+    pub created_at: DateTime<Utc>,
+}
+
+/// Payload for uploading an image attachment into a Bot's isolated `.flock/attachments/` folder.
+#[derive(Debug, Clone, Deserialize)]
+pub struct UploadAttachmentRequest {
+    pub filename: String,
+    pub mime_type: String,
+    pub data_base64: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct UploadAttachmentResponse {
+    pub id: String,
+    pub filename: String,
+    pub mime_type: String,
+    pub path: String,
+    pub rel_path: String,
+    pub size_bytes: usize,
+}
+
 /// Compact human-readable timeline step (replaces noisy raw terminal walls by default).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BotTimelineStep {
     pub id: String,
-    pub kind: String, // "user" | "bot" | "annotation" | "system" | "guard" | "approval"
+    pub kind: String, // "user" | "bot" | "annotation" | "system" | "guard" | "approval" | "handoff"
     pub text: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attachments: Vec<StepAttachment>,
     pub timestamp: DateTime<Utc>,
 }
 
@@ -284,6 +325,8 @@ pub struct BotState {
     #[serde(default)]
     pub diff_deletions: usize,
     pub steps: Vec<BotTimelineStep>,
+    #[serde(default)]
+    pub checkpoints: Vec<BotCheckpoint>,
     pub annotations: Vec<VisualAnnotation>,
     #[serde(default)]
     pub bot_highlights: Vec<BotOverlayHighlight>,
@@ -479,6 +522,8 @@ pub enum ClientCommand {
     SendMessage {
         bot_id: String,
         text: String,
+        #[serde(default)]
+        attachments: Vec<StepAttachment>,
     },
     SendTerminalInput {
         bot_id: String,

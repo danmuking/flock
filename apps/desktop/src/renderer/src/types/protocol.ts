@@ -59,10 +59,44 @@ export interface VisualAnnotation {
   created_at: string
 }
 
+export interface StepAttachment {
+  id: string
+  filename: string
+  mime_type: string
+  path: string
+  data_url?: string
+}
+
+export interface BotCheckpoint {
+  id: string
+  step_id: string
+  label: string
+  commit_sha: string
+  created_at: string
+}
+
+export interface UploadAttachmentResponse {
+  id: string
+  filename: string
+  mime_type: string
+  path: string
+  rel_path: string
+  size_bytes: number
+}
+
 export interface BotTimelineStep {
   id: string
-  kind: 'user' | 'bot' | 'annotation' | 'system' | 'guard' | 'approval' | string
+  kind:
+    | 'user'
+    | 'bot'
+    | 'annotation'
+    | 'system'
+    | 'guard'
+    | 'approval'
+    | 'handoff'
+    | string
   text: string
+  attachments?: StepAttachment[]
   timestamp: string
 }
 
@@ -166,6 +200,7 @@ export interface BotState {
   diff_additions?: number
   diff_deletions?: number
   steps: BotTimelineStep[]
+  checkpoints?: BotCheckpoint[]
   annotations: VisualAnnotation[]
   bot_highlights?: BotOverlayHighlight[]
   created_at: string

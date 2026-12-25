@@ -550,6 +550,236 @@ pub fn inspect_workspace_git_info(raw_path: Option<&str>) -> crate::protocol::Wo
     }
 }
 
+/// Ensures `.flock/` is excluded from `git status` via the worktree/repo's local `info/exclude`
+/// so uploaded image attachments never pollute the user's diff.
+fn ensure_flock_git_excluded(workdir: &Path) {
+    if !is_git_repo(workdir) {
+        return;
+    }
+    let Ok(out) = Command::new("git")
+        .arg("-C")
+        .arg(workdir)
+        .args(["rev-parse", "--git-path", "info/exclude"])
+        .output()
+    else {
+        return;
+    };
+    if !out.status.success() {
+        return;
+    }
+    let rel = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if rel.is_empty() {
+        return;
+    }
+    let exclude_path = if Path::new(&rel).is_absolute() {
+        PathBuf::from(rel)
+    } else {
+        workdir.join(rel)
+    };
+    if let Some(parent) = exclude_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let existing = std::fs::read_to_string(&exclude_path).unwrap_or_default();
+    if !existing.lines().any(|l| l.trim() == ".flock/" || l.trim() == ".flock") {
+        let mut next = existing;
+        if !next.is_empty() && !next.ends_with('\n') {
+            next.push('\n');
+        }
+        next.push_str(".flock/\n");
+        let _ = std::fs::write(&exclude_path, next);
+    }
+}
+
+/// Takes a non-destructive Git tree+commit snapshot of `workdir` (capturing tracked AND
+/// untracked files without modifying the user's real Git index or working tree).
+pub fn create_git_checkpoint(
+    workdir: &Path,
+    checkpoint_id: &str,
+    label: &str,
+) -> Result<String, String> {
+    if !is_git_repo(workdir) {
+        return Err("Workspace is not a Git repository".into());
+    }
+    ensure_flock_git_excluded(workdir);
+
+    let tmp_index = std::env::temp_dir().join(format!(
+        "flock-ckpt-idx-{}.tmp",
+        uuid::Uuid::new_v4()
+    ));
+    let _ = std::fs::remove_file(&tmp_index);
+
+    let add_out = Command::new("git")
+        .arg("-C")
+        .arg(workdir)
+        .env("GIT_INDEX_FILE", &tmp_index)
+        .args(["add", "-A"])
+        .output()
+        .map_err(|e| format!("git add failed: {e}"))?;
+    if !add_out.status.success() {
+        let _ = std::fs::remove_file(&tmp_index);
+        return Err(format!(
+            "git add failed: {}",
+            String::from_utf8_lossy(&add_out.stderr).trim()
+        ));
+    }
+
+    let tree_out = Command::new("git")
+        .arg("-C")
+        .arg(workdir)
+        .env("GIT_INDEX_FILE", &tmp_index)
+        .args(["write-tree"])
+        .output()
+        .map_err(|e| format!("git write-tree failed: {e}"))?;
+    let _ = std::fs::remove_file(&tmp_index);
+    if !tree_out.status.success() {
+        return Err(format!(
+            "git write-tree failed: {}",
+            String::from_utf8_lossy(&tree_out.stderr).trim()
+        ));
+    }
+    let tree_sha = String::from_utf8_lossy(&tree_out.stdout).trim().to_string();
+
+    let head_sha = Command::new("git")
+        .arg("-C")
+        .arg(workdir)
+        .args(["rev-parse", "--verify", "HEAD"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|s| !s.is_empty());
+
+    let mut commit_cmd = Command::new("git");
+    commit_cmd
+        .arg("-C")
+        .arg(workdir)
+        .env("GIT_AUTHOR_NAME", "Flock Checkpoint")
+        .env("GIT_AUTHOR_EMAIL", "checkpoint@flock.local")
+        .env("GIT_COMMITTER_NAME", "Flock Checkpoint")
+        .env("GIT_COMMITTER_EMAIL", "checkpoint@flock.local")
+        .args(["commit-tree", &tree_sha]);
+    if let Some(parent) = &head_sha {
+        commit_cmd.args(["-p", parent]);
+    }
+    commit_cmd.args(["-m", &format!("flock checkpoint: {label}")]);
+
+    let commit_out = commit_cmd
+        .output()
+        .map_err(|e| format!("git commit-tree failed: {e}"))?;
+    if !commit_out.status.success() {
+        return Err(format!(
+            "git commit-tree failed: {}",
+            String::from_utf8_lossy(&commit_out.stderr).trim()
+        ));
+    }
+    let commit_sha = String::from_utf8_lossy(&commit_out.stdout)
+        .trim()
+        .to_string();
+
+    // Pin ref so git gc does not prune the snapshot
+    let safe_id: String = checkpoint_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .collect();
+    let _ = Command::new("git")
+        .arg("-C")
+        .arg(workdir)
+        .args([
+            "update-ref",
+            &format!("refs/flock/checkpoints/{safe_id}"),
+            &commit_sha,
+        ])
+        .output();
+
+    Ok(commit_sha)
+}
+
+/// Restores `workdir` to the exact tracked + untracked file state captured by `commit_sha`,
+/// while preserving `.flock/` attachments.
+pub fn restore_git_checkpoint(workdir: &Path, commit_sha: &str) -> Result<(), String> {
+    if !is_git_repo(workdir) {
+        return Err("Workspace is not a Git repository".into());
+    }
+    let rt = Command::new("git")
+        .arg("-C")
+        .arg(workdir)
+        .args(["read-tree", "--reset", "-u", commit_sha])
+        .output()
+        .map_err(|e| format!("git read-tree failed: {e}"))?;
+    if !rt.status.success() {
+        return Err(format!(
+            "git read-tree failed: {}",
+            String::from_utf8_lossy(&rt.stderr).trim()
+        ));
+    }
+
+    // Remove untracked files created after the checkpoint, keeping `.flock/` intact
+    let clean = Command::new("git")
+        .arg("-C")
+        .arg(workdir)
+        .args(["clean", "-fd", "-e", ".flock"])
+        .output()
+        .map_err(|e| format!("git clean failed: {e}"))?;
+    if !clean.status.success() {
+        return Err(format!(
+            "git clean failed: {}",
+            String::from_utf8_lossy(&clean.stderr).trim()
+        ));
+    }
+    Ok(())
+}
+
+/// Saves an uploaded image attachment into `<workdir>/.flock/attachments/` and excludes `.flock/`
+/// from `git status` so the Bot's diff remains clean.
+pub fn save_bot_attachment(
+    workdir: &Path,
+    filename: &str,
+    mime_type: &str,
+    bytes: &[u8],
+) -> Result<crate::protocol::UploadAttachmentResponse, String> {
+    const MAX_ATTACHMENT_BYTES: usize = 10 * 1024 * 1024;
+    if bytes.is_empty() {
+        return Err("Attachment is empty".into());
+    }
+    if bytes.len() > MAX_ATTACHMENT_BYTES {
+        return Err("Attachment exceeds 10 MB limit".into());
+    }
+
+    ensure_flock_git_excluded(workdir);
+
+    let dir = workdir.join(".flock").join("attachments");
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Failed to create attachments directory: {e}"))?;
+
+    let id = uuid::Uuid::new_v4().to_string();
+    let safe_name: String = filename
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    let final_name = if safe_name.trim_matches('_').is_empty() {
+        format!("image-{}.png", &id[..8])
+    } else {
+        format!("{}-{safe_name}", &id[..8])
+    };
+    let target = dir.join(&final_name);
+    std::fs::write(&target, bytes).map_err(|e| format!("Failed to save attachment: {e}"))?;
+
+    Ok(crate::protocol::UploadAttachmentResponse {
+        id,
+        filename: filename.to_string(),
+        mime_type: mime_type.to_string(),
+        path: target.to_string_lossy().to_string(),
+        rel_path: format!(".flock/attachments/{final_name}"),
+        size_bytes: bytes.len(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -608,6 +838,42 @@ mod tests {
         assert!(!info.is_git_repo);
         assert_eq!(info.branch, None);
         assert!(info.folder_name.starts_with("flock-nongit-"));
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn checkpoint_snapshots_and_restores_tracked_and_untracked_files_and_keeps_attachments_excluded() {
+        let tmp = std::env::temp_dir().join(format!("flock-ckpt-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        assert!(Command::new("git").arg("-C").arg(&tmp).args(["init", "-b", "main"]).status().unwrap().success());
+        assert!(Command::new("git").arg("-C").arg(&tmp).args(["config", "user.email", "test@flock.dev"]).status().unwrap().success());
+        assert!(Command::new("git").arg("-C").arg(&tmp).args(["config", "user.name", "Flock Test"]).status().unwrap().success());
+        std::fs::write(tmp.join("app.txt"), "v1\n").unwrap();
+        assert!(Command::new("git").arg("-C").arg(&tmp).args(["add", "."]).status().unwrap().success());
+        assert!(Command::new("git").arg("-C").arg(&tmp).args(["commit", "-m", "init"]).status().unwrap().success());
+
+        // Save an image attachment and verify git status stays clean
+        let att = save_bot_attachment(&tmp, "mockup.png", "image/png", &[0x89, 0x50, 0x4E, 0x47]).unwrap();
+        assert!(Path::new(&att.path).exists());
+        let st_out = Command::new("git").arg("-C").arg(&tmp).args(["status", "--porcelain"]).output().unwrap();
+        assert!(String::from_utf8_lossy(&st_out.stdout).trim().is_empty());
+
+        // Create checkpoint at v1 + an untracked note
+        std::fs::write(tmp.join("keep.txt"), "before\n").unwrap();
+        let sha = create_git_checkpoint(&tmp, "ckpt-1", "before refactor").unwrap();
+
+        // Mutate tracked file and add a new untracked file
+        std::fs::write(tmp.join("app.txt"), "v2 broken\n").unwrap();
+        std::fs::write(tmp.join("extra.txt"), "should vanish\n").unwrap();
+
+        // Rewind to ckpt-1
+        restore_git_checkpoint(&tmp, &sha).unwrap();
+        assert_eq!(std::fs::read_to_string(tmp.join("app.txt")).unwrap(), "v1\n");
+        assert_eq!(std::fs::read_to_string(tmp.join("keep.txt")).unwrap(), "before\n");
+        assert!(!tmp.join("extra.txt").exists());
+        // Attachment under .flock/ must survive rewind
+        assert!(Path::new(&att.path).exists());
+
         let _ = std::fs::remove_dir_all(&tmp);
     }
 }

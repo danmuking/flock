@@ -227,8 +227,17 @@ export function useDaemon() {
   )
 
   const sendMessage = useCallback(
-    (botId: string, text: string) =>
-      send({ type: 'send_message', bot_id: botId, text }),
+    (
+      botId: string,
+      text: string,
+      attachments?: import('../types/protocol').StepAttachment[]
+    ) =>
+      send({
+        type: 'send_message',
+        bot_id: botId,
+        text,
+        attachments: attachments ?? []
+      }),
     [send]
   )
 
@@ -695,6 +704,46 @@ export function useDaemon() {
     [apiFetch]
   )
 
+  const uploadAttachment = useCallback(
+    async (
+      botId: string,
+      filename: string,
+      mimeType: string,
+      dataBase64: string
+    ) => {
+      const res = await apiFetch(`/api/bots/${botId}/attachments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          filename,
+          mime_type: mimeType,
+          data_base64: dataBase64
+        })
+      })
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string }
+        throw new Error(err.error || 'Failed to upload image attachment')
+      }
+      return (await res.json()) as import('../types/protocol').UploadAttachmentResponse
+    },
+    [apiFetch]
+  )
+
+  const rewindCheckpoint = useCallback(
+    async (botId: string, checkpointId: string) => {
+      const res = await apiFetch(
+        `/api/bots/${botId}/checkpoints/${checkpointId}/rewind`,
+        { method: 'POST' }
+      )
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string }
+        throw new Error(err.error || 'Failed to rewind checkpoint')
+      }
+      return (await res.json()) as BotState
+    },
+    [apiFetch]
+  )
+
   return {
     connected,
     serverUrl: httpBase,
@@ -708,6 +757,8 @@ export function useDaemon() {
     viewportFrames,
     createBot,
     sendMessage,
+    uploadAttachment,
+    rewindCheckpoint,
     sendTerminalInput,
     resizeTerminal,
     respondApproval,

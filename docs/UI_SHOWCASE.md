@@ -112,3 +112,23 @@
 
 ![Entered Task Session in Sidebar Tree](./screenshots/09-entered-task-tree.png)
 
+---
+
+## 10. P0 核心对话体验：结构化折叠卡片、图片输入与 Checkpoint 回滚
+
+参考 Orca / Cursor 补齐的三大高频对话能力：
+- **结构化对话流**：AI 回复原生渲染 GFM Markdown 与带一键复制的代码块；中间工具/分析步骤自动归并折叠为单行活动卡片（如 `2 actions · Opened live browser...`），可随时点击展开详情；
+- **多模态图片输入**：输入框支持 `Cmd+V` 粘贴截图、直接拖拽图片或点击 `Image` 选择上传，自动存入 `.flock/attachments/`（已加入 Git 忽略不污染 Diff），在气泡内以缩略图展示并支持点击放大；
+- **每轮自动 Checkpoint & Rewind**：每轮发消息前自动创建无侵入 Git 快照，支持在消息悬浮按钮或顶栏 **Checkpoints (Rewind)** 弹窗中一键将代码与对话回滚到指定轮次之前。
+
+![P0 Structured Chat, Image Attachments, and Checkpoints Rewind](./screenshots/10-p0-chat-checkpoints-image.png)
+
+---
+
+## 11. 富文件预览（Markdown / 图片 / SVG / PDF / CSV 表格）
+
+内置编辑器支持 20+ 语言语法高亮与富预览：打开 `.md`、`.svg`、`.csv`、`.tsv` 时默认进入渲染预览视图，顶栏提供 **`Code | Preview`**（或 `Code | Table`）一键切换；打开 `.png`/`.jpg`/`.webp`/`.pdf` 时原生展示缩放画布或 PDF 阅读器。
+
+![Rich Markdown Preview in Built-in Editor](./screenshots/11-rich-markdown-preview.png)
+
+

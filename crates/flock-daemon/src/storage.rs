@@ -199,6 +199,26 @@ impl Storage {
         );
         let _ = conn.execute("ALTER TABLE routines ADD COLUMN last_run_status TEXT", []);
 
+        // P0 migrations: step attachments + per-turn Git checkpoints
+        let _ = conn.execute(
+            "ALTER TABLE bot_steps ADD COLUMN attachments_json TEXT NOT NULL DEFAULT '[]'",
+            [],
+        );
+        conn.execute_batch(
+            "
+            CREATE TABLE IF NOT EXISTS bot_checkpoints (
+                id TEXT PRIMARY KEY,
+                bot_id TEXT NOT NULL,
+                step_id TEXT NOT NULL,
+                label TEXT NOT NULL,
+                commit_sha TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (bot_id) REFERENCES bots(id) ON DELETE CASCADE
+            );
+            ",
+        )
+        .map_err(|e| format!("Failed to create bot_checkpoints table: {e}"))?;
+
         let skill_count: i64 = conn
             .query_row("SELECT COUNT(*) FROM skills", [], |r| r.get(0))
             .unwrap_or(0);
@@ -280,11 +300,73 @@ impl Storage {
 
     pub fn insert_step(&self, bot_id: &str, step: &BotTimelineStep) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let att_json = serde_json::to_string(&step.attachments).unwrap_or_else(|_| "[]".into());
         conn.execute(
-            "INSERT OR REPLACE INTO bot_steps (id, bot_id, kind, text, timestamp) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![step.id, bot_id, step.kind, step.text, step.timestamp.to_rfc3339()],
+            "INSERT OR REPLACE INTO bot_steps (id, bot_id, kind, text, attachments_json, timestamp) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![step.id, bot_id, step.kind, step.text, att_json, step.timestamp.to_rfc3339()],
         )
         .map_err(|e| format!("Failed to insert step: {e}"))?;
+        Ok(())
+    }
+
+    pub fn insert_checkpoint(
+        &self,
+        bot_id: &str,
+        ckpt: &crate::protocol::BotCheckpoint,
+    ) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT OR REPLACE INTO bot_checkpoints (id, bot_id, step_id, label, commit_sha, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                ckpt.id,
+                bot_id,
+                ckpt.step_id,
+                ckpt.label,
+                ckpt.commit_sha,
+                ckpt.created_at.to_rfc3339()
+            ],
+        )
+        .map_err(|e| format!("Failed to insert checkpoint: {e}"))?;
+        Ok(())
+    }
+
+    pub fn replace_steps_and_checkpoints(
+        &self,
+        bot_id: &str,
+        steps: &[BotTimelineStep],
+        checkpoints: &[crate::protocol::BotCheckpoint],
+    ) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM bot_steps WHERE bot_id = ?1", params![bot_id])
+            .map_err(|e| format!("Failed to clear steps: {e}"))?;
+        for step in steps {
+            let att_json =
+                serde_json::to_string(&step.attachments).unwrap_or_else(|_| "[]".into());
+            conn.execute(
+                "INSERT INTO bot_steps (id, bot_id, kind, text, attachments_json, timestamp) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![step.id, bot_id, step.kind, step.text, att_json, step.timestamp.to_rfc3339()],
+            )
+            .map_err(|e| format!("Failed to re-insert step: {e}"))?;
+        }
+        conn.execute(
+            "DELETE FROM bot_checkpoints WHERE bot_id = ?1",
+            params![bot_id],
+        )
+        .map_err(|e| format!("Failed to clear checkpoints: {e}"))?;
+        for ckpt in checkpoints {
+            conn.execute(
+                "INSERT INTO bot_checkpoints (id, bot_id, step_id, label, commit_sha, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    ckpt.id,
+                    bot_id,
+                    ckpt.step_id,
+                    ckpt.label,
+                    ckpt.commit_sha,
+                    ckpt.created_at.to_rfc3339()
+                ],
+            )
+            .map_err(|e| format!("Failed to re-insert checkpoint: {e}"))?;
+        }
         Ok(())
     }
 
@@ -387,6 +469,7 @@ impl Storage {
                     diff_additions: 0,
                     diff_deletions: 0,
                     steps: Vec::new(),
+                    checkpoints: Vec::new(),
                     annotations: Vec::new(),
                     bot_highlights: Vec::new(),
                     created_at: parse_dt(&created_str),
@@ -402,6 +485,7 @@ impl Storage {
 
         for bot in &mut bots {
             bot.steps = load_steps(&conn, &bot.id)?;
+            bot.checkpoints = load_checkpoints(&conn, &bot.id)?;
             bot.annotations = load_annotations(&conn, &bot.id)?;
         }
 
@@ -758,18 +842,50 @@ impl Storage {
 fn load_steps(conn: &Connection, bot_id: &str) -> Result<Vec<BotTimelineStep>, String> {
     let mut stmt = conn
         .prepare(
-            "SELECT id, kind, text, timestamp FROM bot_steps WHERE bot_id = ?1 ORDER BY timestamp ASC",
+            "SELECT id, kind, text, COALESCE(attachments_json, '[]'), timestamp FROM bot_steps WHERE bot_id = ?1 ORDER BY timestamp ASC",
         )
         .map_err(|e| e.to_string())?;
 
     let rows = stmt
         .query_map(params![bot_id], |row| {
-            let ts: String = row.get(3)?;
+            let att_json: String = row.get(3)?;
+            let ts: String = row.get(4)?;
             Ok(BotTimelineStep {
                 id: row.get(0)?,
                 kind: row.get(1)?,
                 text: row.get(2)?,
+                attachments: serde_json::from_str(&att_json).unwrap_or_default(),
                 timestamp: parse_dt(&ts),
+            })
+        })
+        .map_err(|e| e.to_string())?;
+
+    let mut out = Vec::new();
+    for r in rows {
+        out.push(r.map_err(|e| e.to_string())?);
+    }
+    Ok(out)
+}
+
+fn load_checkpoints(
+    conn: &Connection,
+    bot_id: &str,
+) -> Result<Vec<crate::protocol::BotCheckpoint>, String> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT id, step_id, label, commit_sha, created_at FROM bot_checkpoints WHERE bot_id = ?1 ORDER BY created_at ASC",
+        )
+        .map_err(|e| e.to_string())?;
+
+    let rows = stmt
+        .query_map(params![bot_id], |row| {
+            let ts: String = row.get(4)?;
+            Ok(crate::protocol::BotCheckpoint {
+                id: row.get(0)?,
+                step_id: row.get(1)?,
+                label: row.get(2)?,
+                commit_sha: row.get(3)?,
+                created_at: parse_dt(&ts),
             })
         })
         .map_err(|e| e.to_string())?;
@@ -862,6 +978,7 @@ mod tests {
             diff_additions: 0,
             diff_deletions: 0,
             steps: vec![],
+            checkpoints: vec![],
             annotations: vec![],
             bot_highlights: vec![],
             created_at: now,
@@ -876,6 +993,7 @@ mod tests {
                     id: "step-1".into(),
                     kind: "user".into(),
                     text: "Fix header alignment".into(),
+                    attachments: vec![],
                     timestamp: now,
                 },
             )

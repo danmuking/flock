@@ -104,7 +104,9 @@ export const App: React.FC = () => {
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [leftSidebarOpen, setLeftSidebarOpen] = useState(true)
   const [rightPane, setRightPane] = useState<RightPaneMode>('hidden')
-  const [lastRightPane, setLastRightPane] = useState<'tasks' | 'preview' | 'code'>('tasks')
+  const [lastRightPane, setLastRightPane] = useState<
+    'tasks' | 'review' | 'preview' | 'code'
+  >('tasks')
   const [skills, setSkills] = useState<SkillConfig[]>([])
 
   const handleChangeRightPane = (pane: RightPaneMode) => {

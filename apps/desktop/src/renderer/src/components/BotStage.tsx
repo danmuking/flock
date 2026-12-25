@@ -71,7 +71,7 @@ import {
 import { PinnedTasksBar, TasksInspectorPane } from './TaskPanel'
 import { TerminalPane } from './TerminalPane'
 
-export type RightPaneMode = 'hidden' | 'tasks' | 'preview' | 'code'
+export type RightPaneMode = 'hidden' | 'tasks' | 'review' | 'preview' | 'code'
 
 function flattenTreeFiles(nodes: FileTreeNode[]): string[] {
   const out: string[] = []
@@ -258,8 +258,7 @@ export const BotStage: React.FC<BotStageProps> = ({
   const [mentionIdx, setMentionIdx] = useState(0)
   const voice = useVoiceInput((transcript) => setChatInput(transcript))
 
-  // Review & Merge Drawer state
-  const [reviewOpen, setReviewOpen] = useState(false)
+  // Review & Merge Right Sidebar state
   const [diffSummary, setDiffSummary] = useState<BotDiffSummary | null>(null)
   const [traceFrames, setTraceFrames] = useState<VisualTraceFrame[]>([])
   const [traceIdx, setTraceIdx] = useState(0)
@@ -287,7 +286,6 @@ export const BotStage: React.FC<BotStageProps> = ({
         ? 'http://localhost:5173'
         : bot.preview_url
     )
-    setReviewOpen(false)
     setMergeResult(null)
     setPrResult(null)
     setVerifyResult(null)
@@ -504,8 +502,7 @@ export const BotStage: React.FC<BotStageProps> = ({
     }
   }
 
-  const openReviewDrawer = async () => {
-    setReviewOpen(true)
+  const loadReviewData = async () => {
     setMergeResult(null)
     setPrResult(null)
     setVerifyResult(null)
@@ -529,6 +526,15 @@ export const BotStage: React.FC<BotStageProps> = ({
       setDiffLoading(false)
     }
   }
+
+  useEffect(() => {
+    if (rightPane === 'review') {
+      void loadReviewData()
+    } else {
+      setTracePlaying(false)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rightPane, bot.id])
 
   const handleMerge = async () => {
     setMergeBusy(true)
@@ -730,24 +736,6 @@ export const BotStage: React.FC<BotStageProps> = ({
           >
             <ShieldCheck className="h-3.5 w-3.5 text-slate-500" />
             {verifyBusy ? '…' : 'Verify'}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void openReviewDrawer()}
-            className="flex h-7 items-center gap-1 rounded-lg border border-neutral-950 dark:border-neutral-200 bg-neutral-950 dark:bg-neutral-100 dark:text-neutral-950 px-2.5 text-xs font-medium text-white shadow-2xs transition-colors hover:bg-neutral-800 dark:hover:bg-white dark:border-neutral-200 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white"
-          >
-            <GitMerge className="h-3.5 w-3.5" />
-            Review
-          </button>
-
-          <button
-            type="button"
-            onClick={onStop}
-            className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200/90 bg-white text-slate-500 transition-colors hover:border-rose-300 hover:text-rose-600 dark:border-white/10 dark:bg-transparent dark:text-slate-400 dark:hover:text-rose-300"
-            title="Pause Bot (Ctrl+C)"
-          >
-            <Square className="h-3 w-3" />
           </button>
         </div>
       </header>
@@ -1275,6 +1263,23 @@ export const BotStage: React.FC<BotStageProps> = ({
                 </button>
                 <button
                   type="button"
+                  onClick={() => setRightPane('review')}
+                  className={`flex items-center gap-1 rounded-md px-2 py-1 transition-colors ${
+                    rightPane === 'review'
+                      ? 'bg-black/[0.06] font-medium text-neutral-950 dark:bg-white/[0.1] dark:text-neutral-100'
+                      : 'text-neutral-500 hover:bg-black/[0.03] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100'
+                  }`}
+                >
+                  <GitMerge className="h-3 w-3" />
+                  Review
+                  {(bot.diff_files ?? 0) > 0 && (
+                    <span className="rounded bg-black/[0.06] px-1 font-mono text-[10px] dark:bg-white/[0.1]">
+                      {bot.diff_files}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
                   onClick={() => setRightPane('code')}
                   className={`flex items-center gap-1 rounded-md px-2 py-1 transition-colors ${
                     rightPane === 'code'
@@ -1342,6 +1347,203 @@ export const BotStage: React.FC<BotStageProps> = ({
                 onRespondApproval={onRespondBotApproval}
                 onClose={() => setRightPane('hidden')}
               />
+            ) : rightPane === 'review' ? (
+              <div className="flex h-full flex-col bg-white dark:bg-[#09090B]">
+                <div className="flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.05] px-3 py-2 dark:border-white/[0.06]">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    {diffSummary?.branch ? (
+                      <span className="truncate rounded bg-black/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-neutral-600 dark:bg-white/[0.06] dark:text-neutral-300">
+                        {diffSummary.branch}
+                      </span>
+                    ) : (
+                      <span className="text-[11px] text-neutral-500">
+                        Workspace changes
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    type="button"
+                    disabled={diffLoading}
+                    onClick={() => void loadReviewData()}
+                    className="flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 disabled:opacity-50 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+                    title="Refresh diff & visual trace"
+                  >
+                    <RefreshCw
+                      className={`h-3 w-3 ${diffLoading ? 'animate-spin' : ''}`}
+                    />
+                    Refresh
+                  </button>
+                </div>
+
+                <div className="flex-1 overflow-y-auto p-3">
+                  {traceFrames.length > 0 && (
+                    <div className="mb-4 overflow-hidden rounded-xl border border-black/[0.08] bg-[#FAFAFA] dark:border-white/[0.08] dark:bg-[#121216]">
+                      <div className="flex items-center justify-between border-b border-black/[0.06] px-3 py-1.5 dark:border-white/[0.06]">
+                        <span className="flex items-center gap-1.5 text-[11px] font-medium text-neutral-700 dark:text-neutral-300">
+                          <Film className="h-3.5 w-3.5 text-neutral-500" />
+                          Visual Trace ({traceIdx + 1}/{traceFrames.length})
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setTracePlaying((p) => !p)}
+                          className="flex items-center gap-1 rounded-md border border-black/[0.08] bg-white px-2 py-0.5 text-[10px] font-medium text-neutral-700 hover:bg-neutral-50 dark:border-white/[0.1] dark:bg-white/[0.06] dark:text-neutral-200"
+                        >
+                          {tracePlaying ? (
+                            <>
+                              <Pause className="h-2.5 w-2.5" /> Pause
+                            </>
+                          ) : (
+                            <>
+                              <Play className="h-2.5 w-2.5" /> Replay
+                            </>
+                          )}
+                        </button>
+                      </div>
+                      <div className="bg-neutral-100 dark:bg-black">
+                        <img
+                          src={`data:${traceFrames[traceIdx].mime};base64,${traceFrames[traceIdx].data_base64}`}
+                          alt="Visual trace frame"
+                          className="max-h-52 w-full object-contain"
+                        />
+                      </div>
+                      {traceFrames.length > 1 && (
+                        <div className="px-3 py-2">
+                          <input
+                            type="range"
+                            min={0}
+                            max={traceFrames.length - 1}
+                            value={traceIdx}
+                            onChange={(e) => {
+                              setTracePlaying(false)
+                              setTraceIdx(Number(e.target.value))
+                            }}
+                            className="w-full accent-neutral-900 dark:accent-neutral-100"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  )}
+
+                  {diffLoading ? (
+                    <p className="text-xs text-neutral-500">
+                      Inspecting changes…
+                    </p>
+                  ) : !diffSummary || !diffSummary.has_changes ? (
+                    <p className="text-xs text-neutral-500">
+                      No file changes detected in this Bot&apos;s workspace yet.
+                    </p>
+                  ) : (
+                    <div className="flex flex-col gap-3">
+                      <div className="flex flex-col gap-1">
+                        {diffSummary.files.map((f) => (
+                          <div
+                            key={f.path}
+                            className="flex items-center justify-between rounded-lg border border-black/[0.06] bg-[#FAFAFA] px-2.5 py-1.5 text-[11px] dark:border-white/[0.08] dark:bg-[#121216]"
+                          >
+                            <span className="truncate font-mono text-neutral-800 dark:text-neutral-200">
+                              {f.path}
+                            </span>
+                            <span className="ml-3 shrink-0 font-mono text-[10px]">
+                              <span className="text-emerald-600 dark:text-emerald-400">
+                                +{f.additions}
+                              </span>{' '}
+                              <span className="text-rose-600 dark:text-rose-400">
+                                -{f.deletions}
+                              </span>
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+
+                      {diffSummary.unified_diff && (
+                        <DiffViewer
+                          unifiedDiff={diffSummary.unified_diff}
+                          onSubmitComment={onSendDiffComment}
+                        />
+                      )}
+                    </div>
+                  )}
+
+                  {verifyResult && (
+                    <div
+                      className={`mt-3 rounded-xl border p-2.5 text-xs ${
+                        verifyResult.passed
+                          ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-200'
+                          : 'border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-200'
+                      }`}
+                    >
+                      <div className="font-medium">
+                        {!verifyResult.ran
+                          ? 'Verify Hooks'
+                          : verifyResult.passed
+                            ? `Verify passed (${verifyResult.commands.join(', ')})`
+                            : `Verify failed — sent to Bot to self-heal`}
+                      </div>
+                      {verifyResult.output && (
+                        <pre className="mt-1.5 max-h-36 overflow-auto whitespace-pre-wrap font-mono text-[11px] opacity-90">
+                          {verifyResult.output}
+                        </pre>
+                      )}
+                    </div>
+                  )}
+
+                  {prResult && (
+                    <div
+                      className={`mt-3 rounded-xl border p-2.5 text-xs ${
+                        prResult.created
+                          ? 'border-violet-300 bg-violet-50 text-violet-900 dark:border-violet-500/40 dark:bg-violet-500/10 dark:text-violet-200'
+                          : 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200'
+                      }`}
+                    >
+                      <div>{prResult.message}</div>
+                      {prResult.url && (
+                        <a
+                          href={prResult.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="mt-1 inline-flex items-center gap-1 font-medium underline"
+                        >
+                          <ExternalLink className="h-3 w-3" />
+                          Open Pull Request
+                        </a>
+                      )}
+                    </div>
+                  )}
+
+                  {mergeResult && (
+                    <div
+                      className={`mt-3 rounded-xl border p-2.5 text-xs ${
+                        mergeResult.merged
+                          ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-200'
+                          : 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200'
+                      }`}
+                    >
+                      {mergeResult.message}
+                    </div>
+                  )}
+                </div>
+
+                <div className="flex shrink-0 items-center justify-end gap-2 border-t border-black/[0.06] px-3 py-2.5 dark:border-white/[0.08]">
+                  <button
+                    type="button"
+                    disabled={prBusy || !diffSummary?.has_changes}
+                    onClick={() => void handleCreatePr()}
+                    className="flex items-center gap-1.5 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs font-medium text-neutral-700 hover:border-black/25 hover:text-neutral-950 disabled:opacity-40 dark:border-white/[0.12] dark:bg-[#141417] dark:text-neutral-200"
+                  >
+                    <GitPullRequest className="h-3.5 w-3.5" />
+                    {prBusy ? 'Creating PR…' : 'Create PR'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={mergeBusy || !diffSummary?.has_changes}
+                    onClick={() => void handleMerge()}
+                    className="flex items-center gap-1.5 rounded-lg bg-neutral-950 px-3 py-1.5 text-xs font-medium text-white shadow-xs hover:bg-neutral-800 disabled:opacity-40 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white"
+                  >
+                    <GitMerge className="h-3.5 w-3.5" />
+                    {mergeBusy ? 'Merging…' : 'Merge to Main'}
+                  </button>
+                </div>
+              </div>
             ) : rightPane === 'preview' ? (
               <>
                 <div className="flex h-10 shrink-0 items-center gap-2 border-b border-slate-200/80 bg-white px-3 dark:border-white/10 dark:bg-slate-900/70">
@@ -1496,215 +1698,6 @@ export const BotStage: React.FC<BotStageProps> = ({
         )}
       </div>
 
-      {/* Review & Merge Slide-Over Drawer */}
-      {reviewOpen && (
-        <div className="absolute inset-0 z-40 flex justify-end bg-zinc-900/25 backdrop-blur-xs dark:bg-black/60">
-          <div className="flex h-full w-full max-w-xl flex-col border-l border-zinc-200 bg-white shadow-2xl dark:border-white/15 dark:bg-[#09090B]">
-            <div className="flex h-12 items-center justify-between border-b border-zinc-200 px-4 dark:border-white/10">
-              <div className="flex items-center gap-2">
-                <GitMerge className="h-4 w-4 text-indigo-600 dark:text-indigo-400" />
-                <span className="text-sm font-medium text-zinc-900 dark:text-zinc-100">
-                  Review & Merge
-                </span>
-                {diffSummary?.branch && (
-                  <span className="rounded bg-zinc-100 px-1.5 py-0.5 font-mono text-[11px] text-zinc-600 dark:bg-white/5 dark:text-zinc-400">
-                    {diffSummary.branch}
-                  </span>
-                )}
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setTracePlaying(false)
-                  setReviewOpen(false)
-                }}
-                className="rounded-lg p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-white/5 dark:hover:text-zinc-100"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="flex-1 overflow-y-auto p-4">
-              {traceFrames.length > 0 && (
-                <div className="mb-5 overflow-hidden rounded-xl border border-zinc-200 bg-zinc-50 dark:border-white/10 dark:bg-zinc-900/70">
-                  <div className="flex items-center justify-between border-b border-zinc-200 px-3 py-2 dark:border-white/5">
-                    <span className="flex items-center gap-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-300">
-                      <Film className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-                      Visual Trace ({traceIdx + 1}/{traceFrames.length})
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => setTracePlaying((p) => !p)}
-                      className="flex items-center gap-1 rounded-md border border-zinc-200 bg-white px-2 py-0.5 text-[11px] font-medium text-zinc-700 hover:bg-zinc-100 dark:border-transparent dark:bg-white/10 dark:text-zinc-100"
-                    >
-                      {tracePlaying ? (
-                        <>
-                          <Pause className="h-3 w-3" /> Pause
-                        </>
-                      ) : (
-                        <>
-                          <Play className="h-3 w-3" /> Replay
-                        </>
-                      )}
-                    </button>
-                  </div>
-                  <div className="bg-zinc-100 dark:bg-black">
-                    <img
-                      src={`data:${traceFrames[traceIdx].mime};base64,${traceFrames[traceIdx].data_base64}`}
-                      alt="Visual trace frame"
-                      className="max-h-56 w-full object-contain"
-                    />
-                  </div>
-                  {traceFrames.length > 1 && (
-                    <div className="px-3 py-2">
-                      <input
-                        type="range"
-                        min={0}
-                        max={traceFrames.length - 1}
-                        value={traceIdx}
-                        onChange={(e) => {
-                          setTracePlaying(false)
-                          setTraceIdx(Number(e.target.value))
-                        }}
-                        className="w-full accent-indigo-600"
-                      />
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {diffLoading ? (
-                <p className="text-xs text-zinc-500">Inspecting changes…</p>
-              ) : !diffSummary || !diffSummary.has_changes ? (
-                <p className="text-xs text-zinc-500">
-                  No file changes detected in this Bot&apos;s workspace yet.
-                </p>
-              ) : (
-                <div className="flex flex-col gap-4">
-                  <div className="flex flex-col gap-1.5">
-                    {diffSummary.files.map((f) => (
-                      <div
-                        key={f.path}
-                        className="flex items-center justify-between rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs dark:border-white/10 dark:bg-zinc-900/70"
-                      >
-                        <span className="truncate font-mono text-zinc-800 dark:text-zinc-200">
-                          {f.path}
-                        </span>
-                        <span className="ml-3 shrink-0 font-mono text-[11px]">
-                          <span className="text-emerald-600 dark:text-emerald-400">
-                            +{f.additions}
-                          </span>{' '}
-                          <span className="text-rose-600 dark:text-rose-400">
-                            -{f.deletions}
-                          </span>
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-
-                  {diffSummary.unified_diff && (
-                    <DiffViewer
-                      unifiedDiff={diffSummary.unified_diff}
-                      onSubmitComment={onSendDiffComment}
-                    />
-                  )}
-                </div>
-              )}
-
-              {verifyResult && (
-                <div
-                  className={`mt-4 rounded-xl border p-3 text-xs ${
-                    verifyResult.passed
-                      ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-200'
-                      : 'border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-200'
-                  }`}
-                >
-                  <div className="font-medium">
-                    {!verifyResult.ran
-                      ? 'Verify Hooks'
-                      : verifyResult.passed
-                        ? `Verify passed (${verifyResult.commands.join(', ')})`
-                        : `Verify failed — sent to Bot to self-heal`}
-                  </div>
-                  {verifyResult.output && (
-                    <pre className="mt-1.5 max-h-36 overflow-auto whitespace-pre-wrap font-mono text-[11px] opacity-90">
-                      {verifyResult.output}
-                    </pre>
-                  )}
-                </div>
-              )}
-
-              {prResult && (
-                <div
-                  className={`mt-4 rounded-xl border p-3 text-xs ${
-                    prResult.created
-                      ? 'border-violet-300 bg-violet-50 text-violet-900 dark:border-violet-500/40 dark:bg-violet-500/10 dark:text-violet-200'
-                      : 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200'
-                  }`}
-                >
-                  <div>{prResult.message}</div>
-                  {prResult.url && (
-                    <a
-                      href={prResult.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="mt-1 inline-flex items-center gap-1 font-medium underline"
-                    >
-                      <ExternalLink className="h-3 w-3" />
-                      Open Pull Request
-                    </a>
-                  )}
-                </div>
-              )}
-
-              {mergeResult && (
-                <div
-                  className={`mt-4 rounded-xl border p-3 text-xs ${
-                    mergeResult.merged
-                      ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-200'
-                      : 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200'
-                  }`}
-                >
-                  {mergeResult.message}
-                </div>
-              )}
-            </div>
-
-            <div className="flex items-center justify-between gap-2 border-t border-zinc-200/80 p-4 dark:border-white/10">
-              <button
-                type="button"
-                onClick={() => {
-                  setTracePlaying(false)
-                  setReviewOpen(false)
-                }}
-                className="rounded-lg border border-zinc-200/90 px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 dark:border-white/10 dark:text-zinc-300 dark:hover:bg-white/5"
-              >
-                Close
-              </button>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  disabled={prBusy || !diffSummary?.has_changes}
-                  onClick={() => void handleCreatePr()}
-                  className="flex items-center gap-1.5 rounded-lg border border-slate-200/90 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:border-black/20 dark:border-white/20 hover:text-neutral-900 dark:text-neutral-100 disabled:opacity-40 dark:border-white/15 dark:bg-slate-900 dark:text-slate-200"
-                >
-                  <GitPullRequest className="h-3.5 w-3.5 text-neutral-800 dark:text-neutral-200 dark:text-neutral-300" />
-                  {prBusy ? 'Creating PR…' : 'Create PR'}
-                </button>
-                <button
-                  type="button"
-                  disabled={mergeBusy || !diffSummary?.has_changes}
-                  onClick={() => void handleMerge()}
-                  className="flex items-center gap-1.5 rounded-lg bg-neutral-950 dark:bg-neutral-100 dark:text-neutral-950 px-4 py-1.5 text-xs font-medium text-white shadow-xs hover:bg-neutral-800 dark:hover:bg-white disabled:opacity-40 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white"
-                >
-                  <GitMerge className="h-3.5 w-3.5" />
-                  {mergeBusy ? 'Merging…' : 'Merge to Main'}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   )
 }

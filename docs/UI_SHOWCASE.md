@@ -1,0 +1,90 @@
+# Flock UI Showcase — 界面场景全景文档
+
+> 本文档持续维护 Flock 当前各核心业务场景的真实界面截图（Geist Monochrome Light + Stealth Dark 极简双色体系），方便快速回顾产品形态、验证视觉一致性与迭代回归。
+>
+> **最后更新**：2026-12-25（基于 `main` 最新构建，分辨率 `1280×800`）
+
+---
+
+## 场景总览
+
+| 序号 | 场景 | 核心能力展示 |
+| :--- | :--- | :--- |
+| 01 | [首次引导 & 新建 Bot 配置弹窗](#1-首次引导--新建-bot-配置弹窗) | 强制命名、Agent Runtime 检测、模型选择、项目目录 + 实时 Git 分支 |
+| 02 | [Bot 待命就绪工作区（Light）](#2-bot-待命就绪工作区geist-light) | 统一可拖拽顶栏、左侧多 Bot 列表、对话输入框上方目录/分支/模型切换栏 |
+| 03 | [AI 对话 + 内置代码编辑器](#3-ai-对话--内置文件树与代码编辑器) | 中央对话流 + 右侧可折叠文件树与 CodeMirror 6 代码编辑器 |
+| 04 | [Orca 风格定时任务 Automations](#4-orca-风格定时任务automations) | 7 种调度模式、Precheck Shell 守卫、双栏列表与运行历史回溯 |
+| 05 | [设置 · Agents & 默认模型](#5-设置--agents-检测与默认模型) | 居中弹窗、已安装 / 待安装 CLI 一键复制安装指引、全局默认模型 |
+| 06 | [设置 · MCP Servers & Skills](#6-设置--mcp-servers--skills) | MCP（stdio/HTTP）与 `@skill:` 收拢进设置弹窗统一管理 |
+| 07 | [Stealth Dark 暗色主题工作区](#7-stealth-dark-暗色主题工作区) | 纯黑微灰高对比暗色模式、多 Bot 并行运行状态 |
+
+---
+
+## 1. 首次引导 & 新建 Bot 配置弹窗
+
+首次启动（0 个 Bot）或点击侧边栏 `+ New Bot`（`⌘N`）时弹出独立配置框，集中完成：
+- **Bot Name（必填）**
+- **Agent Runtime**（自动按本机已安装 / 未安装分组，支持 Refresh 与一键复制安装命令）
+- **Model**（联动当前 CLI 模型目录，支持 `Default (CLI Auto)` 与 `Custom` 自定义输入）
+- **Project Folder + Git Branch**（实时解析当前目录的 Git 分支）
+- **Strict OS Sandbox** 与折叠式高级选项（Preview URL、串联上游 Bot、可选初始 Prompt）
+
+![New Bot Configuration Modal](./screenshots/01-new-bot-modal.png)
+
+---
+
+## 2. Bot 待命就绪工作区（Geist Light）
+
+无初始 Prompt 创建 Bot 后直接落入干净的 `Ready` 工作区：
+- **顶部统一标题栏**：原生 macOS 交通灯避让、全宽可拖拽、`⌘K` 命令面板、主题切换、设置与 HUD 浮窗入口；
+- **左侧 Bot 侧边栏**：展示状态灯、Bot 名称、Runtime 与模型标签、耗时统计与底部 `Automations` 入口；
+- **对话输入框上方上下文栏**：实时展示当前隔离 worktree 文件夹、Git 分支以及可随时切换的 **Model 下拉选择器**。
+
+![Bot Ready Workspace](./screenshots/02-bot-ready-workspace.png)
+
+---
+
+## 3. AI 对话 + 内置文件树与代码编辑器
+
+发送指令后，中央展示 Objective 与完整 AI 对话/工具步骤流；点击右上角 **Code** 可随时展开内置文件树与 CodeMirror 6 代码编辑器（同时支持 **Terminal**、**Verify**、**Review Diff** 与 **Live Browser Preview**）。
+
+![Active Chat and Built-in Code Editor](./screenshots/03-chat-and-code-editor.png)
+
+---
+
+## 4. Orca 风格定时任务（Automations）
+
+居中宽屏双栏 Automations 工作台：
+- 顶部支持按名称/目录/Prompt 搜索、状态筛选（`All` / `Active` / `Paused`）及 `+ New Automation`；
+- 左侧任务列表支持一键启停开关、调度标签、Precheck 守卫标识与 **Run / Edit / Delete**；
+- 右侧详情与 **Run History** 面板展示每次定时/手动触发结果（`Dispatched` / `Skipped (precheck)` / `Failed`），并支持点击 **`Open Bot workspace ↗`** 直达该次生成的 Bot 工作区。
+
+![Scheduled Automations Modal](./screenshots/04-scheduled-automations.png)
+
+---
+
+## 5. 设置 · Agents 检测与默认模型
+
+居中 Cursor 风格设置弹窗，**Agents & Defaults** 页面展示：
+- 本机 PATH 自动探测的 **Installed Agents** 与 **Available to install** 列表；
+- **Default Model** 快捷预设标签与自定义模型 ID 输入框。
+
+![Settings Agents and Default Model](./screenshots/05-settings-agents-models.png)
+
+---
+
+## 6. 设置 · MCP Servers & Skills
+
+MCP Servers 与 Skills 已统一收拢至设置弹窗的独立一级标签页：
+- **MCP Servers**：支持添加 `stdio` / `HTTP` 服务并自动同步到各 Bot 的 `.flock/mcp.json`；
+- **Skills**：支持创建自定义 `@skill:<name>` 及自动发现仓库 `.flock/skills/*/SKILL.md`。
+
+![Settings MCP Servers](./screenshots/06-settings-mcp-servers.png)
+
+---
+
+## 7. Stealth Dark 暗色主题工作区
+
+点击顶栏月亮图标一键切换至 **Stealth Dark**（`#09090B` 主画布 + `#0F0F12` 侧边栏 + 极细 1px 描边），高对比且克制，适合长时间并行编排多个 Bot。
+
+![Stealth Dark Mode Workspace](./screenshots/07-stealth-dark-workspace.png)

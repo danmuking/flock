@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Bot,
   Check,
@@ -147,23 +147,41 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   const installedRuntimes = runtimeList.filter((r) => r.installed)
   const availableRuntimes = runtimeList.filter((r) => !r.installed)
 
+  const extCallbacksRef = useRef({
+    onFetchMcpServers,
+    onFetchSkills,
+    onSkillsChanged
+  })
+  extCallbacksRef.current = {
+    onFetchMcpServers,
+    onFetchSkills,
+    onSkillsChanged
+  }
+
   const loadExtensions = useCallback(async () => {
     if (!connected) return
-    const [mcpList, skillList] = await Promise.all([
-      onFetchMcpServers(),
-      onFetchSkills()
-    ])
+    const {
+      onFetchMcpServers: fetchMcp,
+      onFetchSkills: fetchSk,
+      onSkillsChanged: notifySkills
+    } = extCallbacksRef.current
+    const [mcpList, skillList] = await Promise.all([fetchMcp(), fetchSk()])
     setMcpServers(mcpList)
     setSkills(skillList)
-    onSkillsChanged(skillList)
-  }, [connected, onFetchMcpServers, onFetchSkills, onSkillsChanged])
+    notifySkills(skillList)
+  }, [connected])
 
   useEffect(() => {
     if (open) {
       setTab(initialTab)
+    }
+  }, [open, initialTab])
+
+  useEffect(() => {
+    if (open) {
       void loadExtensions()
     }
-  }, [open, initialTab, loadExtensions])
+  }, [open, loadExtensions])
 
   const handleAddMcp = async (e: React.FormEvent) => {
     e.preventDefault()

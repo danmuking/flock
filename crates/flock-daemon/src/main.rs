@@ -485,8 +485,19 @@ pub fn build_router(state: AppState) -> Router {
     router.layer(CorsLayer::permissive()).with_state(state)
 }
 
-async fn list_runtimes_handler() -> impl IntoResponse {
-    Json(runtimes::detect_runtimes())
+#[derive(Deserialize)]
+struct RuntimesQuery {
+    refresh: Option<bool>,
+}
+
+async fn list_runtimes_handler(Query(q): Query<RuntimesQuery>) -> impl IntoResponse {
+    let force_refresh = q.refresh.unwrap_or(false);
+    let list = tokio::task::spawn_blocking(move || {
+        runtimes::detect_runtimes_with_refresh(force_refresh)
+    })
+    .await
+    .unwrap_or_default();
+    Json(list)
 }
 
 #[derive(Deserialize)]

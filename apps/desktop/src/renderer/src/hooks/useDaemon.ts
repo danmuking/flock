@@ -688,11 +688,16 @@ export function useDaemon() {
     [apiFetch]
   )
 
-  const fetchRuntimes = useCallback(async () => {
-    const res = await apiFetch('/api/runtimes')
-    if (!res.ok) return []
-    return (await res.json()) as import('../types/protocol').RuntimeInfo[]
-  }, [apiFetch])
+  const fetchRuntimes = useCallback(
+    async (refresh = false) => {
+      const res = await apiFetch(
+        refresh ? '/api/runtimes?refresh=true' : '/api/runtimes'
+      )
+      if (!res.ok) return []
+      return (await res.json()) as import('../types/protocol').RuntimeInfo[]
+    },
+    [apiFetch]
+  )
 
   const fetchWorkspaceInfo = useCallback(
     async (path?: string) => {

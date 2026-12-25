@@ -288,9 +288,27 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
 
             <div className="flex flex-col gap-1.5">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-medium text-neutral-800 dark:text-neutral-200">
-                  Model
-                </span>
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs font-medium text-neutral-800 dark:text-neutral-200">
+                    Model
+                  </span>
+                  {selectedRuntimeInfo?.models_source === 'cli' && (
+                    <span
+                      className="rounded bg-emerald-500/10 px-1.5 py-0.25 text-[9px] font-medium text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
+                      title={`Loaded live from ${selectedRuntimeInfo.binary}`}
+                    >
+                      from CLI
+                    </span>
+                  )}
+                  {selectedRuntimeInfo?.models_source === 'config' && (
+                    <span
+                      className="rounded bg-black/[0.05] px-1.5 py-0.25 text-[9px] font-medium text-neutral-500 dark:bg-white/[0.08] dark:text-neutral-400"
+                      title="Loaded from local CLI config"
+                    >
+                      from config
+                    </span>
+                  )}
+                </div>
                 {runtime !== 'shell' && (
                   <button
                     type="button"

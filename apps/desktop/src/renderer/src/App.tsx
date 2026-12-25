@@ -147,7 +147,7 @@ export const App: React.FC = () => {
   }
 
   const refreshRuntimes = async () => {
-    const list = await fetchRuntimes()
+    const list = await fetchRuntimes(true)
     setRuntimes(list)
   }
 

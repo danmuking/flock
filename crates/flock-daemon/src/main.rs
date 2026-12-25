@@ -41,7 +41,8 @@ use crate::bot_manager::BotManager;
 use crate::mcp::{handle_mcp_request, McpRequest};
 use crate::protocol::{
     BrowserAction, ClientCommand, CreateBotRequest, CreatePrRequest, CreateRoutineRequest,
-    DiffCommentRequest, ServerEvent, VerifyBotRequest,
+    DiffCommentRequest, OrchestrationReplyRequest, OrchestrationSendRequest, ServerEvent,
+    VerifyBotRequest,
 };
 use crate::scheduler::RoutineScheduler;
 use crate::storage::Storage;
@@ -297,6 +298,124 @@ async fn run_cli_subcommand(
             println!("{txt}");
             Ok(())
         }
+        "report-done" => {
+            let mut outcome = "succeeded".to_string();
+            let mut subject: Option<String> = None;
+            let mut body_text = String::new();
+            let mut dispatch_id: Option<String> = None;
+            let mut to_bot_id: Option<String> = None;
+            let from_bot_id: Option<String> = std::env::var("FLOCK_BOT_ID").ok();
+            let mut i = 1;
+            while i < args.len() {
+                match args[i].as_str() {
+                    "--outcome" if i + 1 < args.len() => {
+                        outcome = args[i + 1].clone();
+                        i += 2;
+                    }
+                    "--subject" if i + 1 < args.len() => {
+                        subject = Some(args[i + 1].clone());
+                        i += 2;
+                    }
+                    "--body" if i + 1 < args.len() => {
+                        body_text = args[i + 1].clone();
+                        i += 2;
+                    }
+                    "--dispatch-id" if i + 1 < args.len() => {
+                        dispatch_id = Some(args[i + 1].clone());
+                        i += 2;
+                    }
+                    "--to" if i + 1 < args.len() => {
+                        to_bot_id = Some(args[i + 1].clone());
+                        i += 2;
+                    }
+                    _ => i += 1,
+                }
+            }
+            let payload = serde_json::json!({
+                "to_bot_id": to_bot_id,
+                "from_bot_id": from_bot_id,
+                "kind": "worker_done",
+                "outcome": outcome,
+                "subject": subject,
+                "body": body_text,
+                "dispatch_id": dispatch_id,
+            });
+            let txt = client
+                .post(format!("{base}/api/orchestration/send"))
+                .json(&payload)
+                .send()
+                .await
+                .map_err(|e| e.to_string())?
+                .text()
+                .await
+                .map_err(|e| e.to_string())?;
+            println!("{txt}");
+            Ok(())
+        }
+        "ask" => {
+            let question = args[1..].join(" ");
+            if question.trim().is_empty() {
+                return Err("Usage: flock-daemon ask <question>".into());
+            }
+            let payload = serde_json::json!({
+                "from_bot_id": std::env::var("FLOCK_BOT_ID").ok(),
+                "kind": "question",
+                "body": question,
+            });
+            let txt = client
+                .post(format!("{base}/api/orchestration/send"))
+                .json(&payload)
+                .send()
+                .await
+                .map_err(|e| e.to_string())?
+                .text()
+                .await
+                .map_err(|e| e.to_string())?;
+            println!("{txt}");
+            Ok(())
+        }
+        "reply" => {
+            let reply_to_id = args
+                .get(1)
+                .ok_or_else(|| "Usage: flock-daemon reply <msg_id> <answer>".to_string())?;
+            let answer = args[2..].join(" ");
+            if answer.trim().is_empty() {
+                return Err("Usage: flock-daemon reply <msg_id> <answer>".into());
+            }
+            let payload = serde_json::json!({
+                "reply_to_id": reply_to_id,
+                "from_bot_id": std::env::var("FLOCK_BOT_ID").ok(),
+                "body": answer,
+            });
+            let txt = client
+                .post(format!("{base}/api/orchestration/reply"))
+                .json(&payload)
+                .send()
+                .await
+                .map_err(|e| e.to_string())?
+                .text()
+                .await
+                .map_err(|e| e.to_string())?;
+            println!("{txt}");
+            Ok(())
+        }
+        "inbox" => {
+            let bot_id = args
+                .get(1)
+                .cloned()
+                .or_else(|| std::env::var("FLOCK_BOT_ID").ok())
+                .ok_or_else(|| "Usage: flock-daemon inbox [bot_id]".to_string())?;
+            let txt = client
+                .get(format!("{base}/api/orchestration/inbox/{bot_id}"))
+                .send()
+                .await
+                .map_err(|e| e.to_string())?
+                .text()
+                .await
+                .map_err(|e| e.to_string())?;
+            println!("{txt}");
+            Ok(())
+        }
         "diff" => {
             let bot_id = args
                 .get(1)
@@ -405,6 +524,12 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/bots/{id}/model", patch(update_bot_model_handler))
         .route("/api/bots/{id}/sandbox", patch(update_bot_sandbox_handler))
         .route("/api/bots/{id}/message", post(message_bot_handler))
+        .route("/api/orchestration/send", post(orchestration_send_handler))
+        .route("/api/orchestration/reply", post(orchestration_reply_handler))
+        .route(
+            "/api/orchestration/inbox/{id}",
+            get(orchestration_inbox_handler),
+        )
         .route("/api/bots/{id}/attachments", post(upload_attachment_handler))
         .route(
             "/api/bots/{id}/checkpoints/{checkpoint_id}/rewind",
@@ -645,6 +770,61 @@ async fn message_bot_handler(
         .await
     {
         Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn orchestration_send_handler(
+    State(manager): State<BotManager>,
+    Json(req): Json<OrchestrationSendRequest>,
+) -> impl IntoResponse {
+    match manager.send_orchestration_message(req).await {
+        Ok(msg) => (StatusCode::OK, Json(serde_json::to_value(msg).unwrap())).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn orchestration_reply_handler(
+    State(manager): State<BotManager>,
+    Json(req): Json<OrchestrationReplyRequest>,
+) -> impl IntoResponse {
+    match manager.reply_orchestration_message(req).await {
+        Ok(msg) => (StatusCode::OK, Json(serde_json::to_value(msg).unwrap())).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct InboxQuery {
+    pending_only: Option<bool>,
+    limit: Option<usize>,
+}
+
+async fn orchestration_inbox_handler(
+    State(manager): State<BotManager>,
+    Path(bot_id): Path<String>,
+    Query(query): Query<InboxQuery>,
+) -> impl IntoResponse {
+    let pending_only = query.pending_only.unwrap_or(false);
+    let limit = query.limit.unwrap_or(50);
+    match manager.list_inbox(&bot_id, pending_only, limit).await {
+        Ok(messages) => (
+            StatusCode::OK,
+            Json(serde_json::json!({ "messages": messages })),
+        )
+            .into_response(),
         Err(err) => (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "error": err })),

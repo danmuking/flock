@@ -2,7 +2,10 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::bot_manager::BotManager;
-use crate::protocol::{AgentRuntime, BrowserAction, CreateBotRequest};
+use crate::protocol::{
+    AgentRuntime, BrowserAction, CreateBotRequest, OrchestrationReplyRequest,
+    OrchestrationSendRequest,
+};
 
 #[derive(Debug, Deserialize)]
 pub struct McpRequest {
@@ -239,6 +242,65 @@ pub fn mcp_tool_definitions() -> Value {
                 },
                 "required": ["bot_id"]
             }
+        },
+        {
+            "name": "flock_report_done",
+            "description": "Explicitly report worker task completion (worker_done) to the Coordinator Bot's durable mailbox and trigger burst-coalesced push-wake delivery. Fenced by dispatch_id so completion is reported at most once.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "from_bot_id": { "type": "string", "description": "Worker Bot ID ($FLOCK_BOT_ID)" },
+                    "to_bot_id": { "type": "string", "description": "Optional Coordinator Bot ID (defaults to worker's parent_bot_id)" },
+                    "dispatch_id": { "type": "string", "description": "Active Dispatch ID from the worker's Dispatch Preamble" },
+                    "outcome": { "type": "string", "enum": ["succeeded", "failed"], "description": "Use failed only if you could not finish; finished work with bugs/test failures is succeeded with findings in body." },
+                    "subject": { "type": "string", "description": "Short completion status line" },
+                    "body": { "type": "string", "description": "Concise 3-sentence summary: what you did, what you found, what remains" },
+                    "files_modified": { "type": "array", "items": { "type": "string" } },
+                    "report_path": { "type": "string" }
+                },
+                "required": ["from_bot_id", "outcome", "subject", "body"]
+            }
+        },
+        {
+            "name": "flock_ask_parent",
+            "description": "Ask the parent Coordinator Bot a question (kind=question), escalate a blocker (kind=escalation), or record a passive progress note (kind=status). Wakes the Coordinator for questions/escalations.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "from_bot_id": { "type": "string", "description": "Worker Bot ID ($FLOCK_BOT_ID)" },
+                    "to_bot_id": { "type": "string", "description": "Optional Coordinator Bot ID (defaults to worker's parent_bot_id)" },
+                    "kind": { "type": "string", "enum": ["question", "escalation", "status"] },
+                    "subject": { "type": "string" },
+                    "question": { "type": "string", "description": "Question, blocker details, or progress note" }
+                },
+                "required": ["from_bot_id", "question"]
+            }
+        },
+        {
+            "name": "flock_reply_message",
+            "description": "Reply to a Worker Bot's question or escalation by message ID, automatically waking that Worker with your answer.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "reply_to_id": { "type": "string", "description": "Message ID of the worker's question/escalation" },
+                    "from_bot_id": { "type": "string", "description": "Optional Coordinator Bot ID" },
+                    "body": { "type": "string", "description": "Answer or guidance for the worker" }
+                },
+                "required": ["reply_to_id", "body"]
+            }
+        },
+        {
+            "name": "flock_check_inbox",
+            "description": "Inspect pending or recent orchestration mailbox messages for a Bot.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "bot_id": { "type": "string", "description": "Target Bot ID ($FLOCK_BOT_ID)" },
+                    "pending_only": { "type": "boolean" },
+                    "limit": { "type": "integer", "minimum": 1, "maximum": 200 }
+                },
+                "required": ["bot_id"]
+            }
         }
     ])
 }
@@ -331,7 +393,7 @@ async fn execute_tool(manager: &BotManager, name: &str, args: &Value) -> Result<
             manager
                 .message_bot(from_bot_id, to_bot_id, text.to_string())
                 .await?;
-            Ok(json!([{ "type": "text", "text": format!("Delivered message to Bot {to_bot_id}") }]))
+            Ok(json!([{ "type": "text", "text": format!("Queued message to Bot {to_bot_id}") }]))
         }
         "flock_get_bot_diff" => {
             let bot_id = args
@@ -340,6 +402,109 @@ async fn execute_tool(manager: &BotManager, name: &str, args: &Value) -> Result<
                 .ok_or_else(|| "Missing required argument `bot_id`".to_string())?;
             let diff = manager.get_diff(bot_id).await?;
             Ok(json!([{ "type": "text", "text": serde_json::to_string_pretty(&diff).unwrap_or_default() }]))
+        }
+        "flock_report_done" => {
+            let from_bot_id = args
+                .get("from_bot_id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing required argument `from_bot_id`".to_string())?;
+            let outcome = args
+                .get("outcome")
+                .and_then(|v| v.as_str())
+                .unwrap_or("succeeded");
+            let subject = args
+                .get("subject")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing required argument `subject`".to_string())?;
+            let body = args
+                .get("body")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing required argument `body`".to_string())?;
+            let files_modified = args
+                .get("files_modified")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|x| x.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default();
+
+            let msg = manager
+                .send_orchestration_message(OrchestrationSendRequest {
+                    to_bot_id: args.get("to_bot_id").and_then(|v| v.as_str()).map(String::from),
+                    from_bot_id: Some(from_bot_id.to_string()),
+                    kind: Some("worker_done".into()),
+                    outcome: Some(outcome.to_string()),
+                    subject: Some(subject.to_string()),
+                    body: body.to_string(),
+                    dispatch_id: args.get("dispatch_id").and_then(|v| v.as_str()).map(String::from),
+                    reply_to_id: None,
+                    files_modified,
+                    report_path: args.get("report_path").and_then(|v| v.as_str()).map(String::from),
+                })
+                .await?;
+            Ok(json!([{ "type": "text", "text": serde_json::to_string_pretty(&msg).unwrap_or_default() }]))
+        }
+        "flock_ask_parent" => {
+            let from_bot_id = args
+                .get("from_bot_id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing required argument `from_bot_id`".to_string())?;
+            let question = args
+                .get("question")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing required argument `question`".to_string())?;
+            let kind = args
+                .get("kind")
+                .and_then(|v| v.as_str())
+                .unwrap_or("question");
+            let msg = manager
+                .send_orchestration_message(OrchestrationSendRequest {
+                    to_bot_id: args.get("to_bot_id").and_then(|v| v.as_str()).map(String::from),
+                    from_bot_id: Some(from_bot_id.to_string()),
+                    kind: Some(kind.to_string()),
+                    outcome: None,
+                    subject: args.get("subject").and_then(|v| v.as_str()).map(String::from),
+                    body: question.to_string(),
+                    dispatch_id: None,
+                    reply_to_id: None,
+                    files_modified: vec![],
+                    report_path: None,
+                })
+                .await?;
+            Ok(json!([{ "type": "text", "text": serde_json::to_string_pretty(&msg).unwrap_or_default() }]))
+        }
+        "flock_reply_message" => {
+            let reply_to_id = args
+                .get("reply_to_id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing required argument `reply_to_id`".to_string())?;
+            let body = args
+                .get("body")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing required argument `body`".to_string())?;
+            let msg = manager
+                .reply_orchestration_message(OrchestrationReplyRequest {
+                    reply_to_id: reply_to_id.to_string(),
+                    from_bot_id: args.get("from_bot_id").and_then(|v| v.as_str()).map(String::from),
+                    body: body.to_string(),
+                })
+                .await?;
+            Ok(json!([{ "type": "text", "text": serde_json::to_string_pretty(&msg).unwrap_or_default() }]))
+        }
+        "flock_check_inbox" => {
+            let bot_id = require_bot_id(args)?;
+            let pending_only = args
+                .get("pending_only")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let limit = args
+                .get("limit")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(50) as usize;
+            let msgs = manager.list_inbox(bot_id, pending_only, limit).await?;
+            Ok(json!([{ "type": "text", "text": serde_json::to_string_pretty(&msgs).unwrap_or_default() }]))
         }
         "flock_browser_navigate" => {
             let bot_id = require_bot_id(args)?;
@@ -458,7 +623,7 @@ mod tests {
         )
         .await;
         let tools = list.pointer("/result/tools").and_then(|v| v.as_array()).unwrap();
-        assert_eq!(tools.len(), 10);
+        assert_eq!(tools.len(), 14);
 
         let spawned = handle_mcp_request(
             &mgr,

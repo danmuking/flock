@@ -6,8 +6,8 @@ use rusqlite::{params, Connection};
 use tracing::info;
 
 use crate::protocol::{
-    AgentRuntime, BotState, BotStatus, BotTimelineStep, NormalizedRect, Routine, RoutineRun,
-    SandboxMode, ScheduleKind, VisualAnnotation,
+    AgentRuntime, BotState, BotStatus, BotTimelineStep, NormalizedRect, OrchestrationMessage,
+    Routine, RoutineRun, SandboxMode, ScheduleKind, VisualAnnotation,
 };
 
 /// Embedded SQLite store ensuring all Bots, timelines, orchestration relationships,
@@ -215,9 +215,29 @@ impl Storage {
                 created_at TEXT NOT NULL,
                 FOREIGN KEY (bot_id) REFERENCES bots(id) ON DELETE CASCADE
             );
+
+            CREATE TABLE IF NOT EXISTS orchestration_messages (
+                id TEXT PRIMARY KEY,
+                to_bot_id TEXT NOT NULL,
+                from_bot_id TEXT,
+                kind TEXT NOT NULL,
+                outcome TEXT,
+                subject TEXT NOT NULL,
+                body TEXT NOT NULL,
+                dispatch_id TEXT,
+                reply_to_id TEXT,
+                files_modified_json TEXT NOT NULL DEFAULT '[]',
+                report_path TEXT,
+                status TEXT NOT NULL DEFAULT 'pending',
+                created_at TEXT NOT NULL,
+                delivered_at TEXT
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_orch_msg_to_status
+                ON orchestration_messages (to_bot_id, status, created_at);
             ",
         )
-        .map_err(|e| format!("Failed to create bot_checkpoints table: {e}"))?;
+        .map_err(|e| format!("Failed to create bot_checkpoints/orchestration_messages tables: {e}"))?;
 
         let skill_count: i64 = conn
             .query_row("SELECT COUNT(*) FROM skills", [], |r| r.get(0))
@@ -837,6 +857,155 @@ impl Storage {
         }
         Ok(out)
     }
+
+    pub fn insert_orchestration_message(&self, msg: &OrchestrationMessage) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let files_json =
+            serde_json::to_string(&msg.files_modified).unwrap_or_else(|_| "[]".into());
+        conn.execute(
+            "INSERT INTO orchestration_messages (
+                id, to_bot_id, from_bot_id, kind, outcome, subject, body,
+                dispatch_id, reply_to_id, files_modified_json, report_path,
+                status, created_at, delivered_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+            params![
+                msg.id,
+                msg.to_bot_id,
+                msg.from_bot_id,
+                msg.kind,
+                msg.outcome,
+                msg.subject,
+                msg.body,
+                msg.dispatch_id,
+                msg.reply_to_id,
+                files_json,
+                msg.report_path,
+                msg.status,
+                msg.created_at.to_rfc3339(),
+                msg.delivered_at.map(|dt| dt.to_rfc3339()),
+            ],
+        )
+        .map_err(|e| format!("Failed to insert orchestration message: {e}"))?;
+        Ok(())
+    }
+
+    pub fn get_orchestration_message(
+        &self,
+        id: &str,
+    ) -> Result<Option<OrchestrationMessage>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, to_bot_id, from_bot_id, kind, outcome, subject, body,
+                        dispatch_id, reply_to_id, files_modified_json, report_path,
+                        status, created_at, delivered_at
+                 FROM orchestration_messages WHERE id = ?1",
+            )
+            .map_err(|e| e.to_string())?;
+        let mut rows = stmt
+            .query_map(params![id], map_orchestration_message_row)
+            .map_err(|e| e.to_string())?;
+        match rows.next() {
+            Some(Ok(msg)) => Ok(Some(msg)),
+            Some(Err(e)) => Err(e.to_string()),
+            None => Ok(None),
+        }
+    }
+
+    pub fn list_pending_mailbox_messages(
+        &self,
+        to_bot_id: &str,
+    ) -> Result<Vec<OrchestrationMessage>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, to_bot_id, from_bot_id, kind, outcome, subject, body,
+                        dispatch_id, reply_to_id, files_modified_json, report_path,
+                        status, created_at, delivered_at
+                 FROM orchestration_messages
+                 WHERE to_bot_id = ?1 AND status = 'pending'
+                 ORDER BY created_at ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![to_bot_id], map_orchestration_message_row)
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn list_mailbox_messages(
+        &self,
+        to_bot_id: &str,
+        limit: usize,
+    ) -> Result<Vec<OrchestrationMessage>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, to_bot_id, from_bot_id, kind, outcome, subject, body,
+                        dispatch_id, reply_to_id, files_modified_json, report_path,
+                        status, created_at, delivered_at
+                 FROM orchestration_messages
+                 WHERE to_bot_id = ?1
+                 ORDER BY created_at DESC
+                 LIMIT ?2",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![to_bot_id, limit as i64], map_orchestration_message_row)
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for item in rows {
+            out.push(item.map_err(|e| e.to_string())?);
+        }
+        out.reverse();
+        Ok(out)
+    }
+
+    pub fn mark_mailbox_messages_delivered(&self, ids: &[String]) -> Result<(), String> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let now = Utc::now().to_rfc3339();
+        for id in ids {
+            conn.execute(
+                "UPDATE orchestration_messages
+                 SET status = 'delivered', delivered_at = COALESCE(delivered_at, ?1)
+                 WHERE id = ?2",
+                params![now, id],
+            )
+            .map_err(|e| format!("Failed to mark orchestration message delivered: {e}"))?;
+        }
+        Ok(())
+    }
+}
+
+fn map_orchestration_message_row(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<OrchestrationMessage> {
+    let files_json: String = row.get(9)?;
+    let created: String = row.get(12)?;
+    let delivered: Option<String> = row.get(13)?;
+    Ok(OrchestrationMessage {
+        id: row.get(0)?,
+        to_bot_id: row.get(1)?,
+        from_bot_id: row.get(2)?,
+        kind: row.get(3)?,
+        outcome: row.get(4)?,
+        subject: row.get(5)?,
+        body: row.get(6)?,
+        dispatch_id: row.get(7)?,
+        reply_to_id: row.get(8)?,
+        files_modified: serde_json::from_str(&files_json).unwrap_or_default(),
+        report_path: row.get(10)?,
+        status: row.get(11)?,
+        created_at: parse_dt(&created),
+        delivered_at: delivered.as_deref().map(parse_dt),
+    })
 }
 
 fn load_steps(conn: &Connection, bot_id: &str) -> Result<Vec<BotTimelineStep>, String> {

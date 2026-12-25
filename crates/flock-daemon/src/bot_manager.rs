@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -19,9 +19,9 @@ use crate::hooks::{load_flock_config, run_setup_hooks, run_verify_hooks};
 use crate::protocol::{
     AgentRuntime, BotCheckpoint, BotDiffSummary, BotOverlayHighlight, BotState, BotStatus,
     BotTimelineStep, BrowserAction, CreateBotRequest, CreatePrRequest, DiffCommentRequest,
-    HookRunResult, MergeResult, NormalizedRect, PrResult, SandboxMode, ServerEvent,
-    StepAttachment, UploadAttachmentRequest, UploadAttachmentResponse, VisualAnnotation,
-    VisualTraceFrame,
+    HookRunResult, MergeResult, NormalizedRect, OrchestrationMessage, OrchestrationReplyRequest,
+    OrchestrationSendRequest, PrResult, SandboxMode, ServerEvent, StepAttachment,
+    UploadAttachmentRequest, UploadAttachmentResponse, VisualAnnotation, VisualTraceFrame,
 };
 use crate::sandbox::{build_sandboxed_command, build_std_command};
 use crate::storage::Storage;
@@ -45,6 +45,8 @@ struct LiveBotEntry {
     cdp: Option<Arc<CdpSession>>,
     trace: VecDeque<VisualTraceFrame>,
     verify_attempts: u8,
+    /// Unique per-attempt dispatch ID used to fence duplicate `worker_done` reports.
+    dispatch_id: String,
     notified_parent: bool,
 }
 
@@ -55,6 +57,8 @@ pub struct BotManager {
     storage: Arc<Storage>,
     daemon_port: u16,
     max_concurrency: Arc<AtomicUsize>,
+    /// Coalesces simultaneous incoming mailbox wakes per recipient Bot ID.
+    pending_wakes: Arc<StdMutex<HashSet<String>>>,
 }
 
 impl BotManager {
@@ -95,6 +99,7 @@ impl BotManager {
                             cdp: None,
                             trace: VecDeque::with_capacity(12),
                             verify_attempts: 0,
+                            dispatch_id: format!("disp-{}", &Uuid::new_v4().to_string()[..8]),
                             notified_parent: already_done,
                         },
                     );
@@ -109,6 +114,7 @@ impl BotManager {
             storage,
             daemon_port,
             max_concurrency: Arc::new(AtomicUsize::new(max_concurrency.max(1))),
+            pending_wakes: Arc::new(StdMutex::new(HashSet::new())),
         }
     }
 
@@ -300,6 +306,7 @@ impl BotManager {
                     cdp: None,
                     trace: VecDeque::with_capacity(12),
                     verify_attempts: 0,
+                    dispatch_id: format!("disp-{}", &Uuid::new_v4().to_string()[..8]),
                     notified_parent: false,
                 },
             );
@@ -349,12 +356,19 @@ impl BotManager {
     async fn start_bot_execution(&self, bot_id: &str, handoff_context: Option<String>) {
         let info = {
             let mut map = self.bots.write().await;
+            let parent_name_lookup = map
+                .get(bot_id)
+                .and_then(|e| e.state.parent_bot_id.clone())
+                .and_then(|pid| map.get(&pid).map(|p| (pid, p.state.name.clone())));
+
             let Some(entry) = map.get_mut(bot_id) else {
                 return;
             };
             entry.state.status = BotStatus::Thinking;
             entry.state.summary = format!("Starting task: {}", truncate(&entry.state.goal, 64));
             entry.state.updated_at = Utc::now();
+            entry.dispatch_id = format!("disp-{}", &Uuid::new_v4().to_string()[..8]);
+            entry.notified_parent = false;
             if let Some(ctx) = &handoff_context {
                 let step = BotTimelineStep {
                     id: Uuid::new_v4().to_string(),
@@ -380,6 +394,8 @@ impl BotManager {
                 entry.state.goal.clone(),
                 entry.state.preview_url.clone(),
                 entry.enable_cdp,
+                entry.dispatch_id.clone(),
+                parent_name_lookup,
             )
         };
 
@@ -393,6 +409,8 @@ impl BotManager {
             goal,
             preview_url,
             enable_cdp,
+            dispatch_id,
+            parent_info,
         ) = info;
 
         // Run optional `.flock.json` worktree setup hooks (e.g. copy `.env`, install deps)
@@ -422,9 +440,30 @@ impl BotManager {
             .expand_prompt_mentions(bot_id, &repo_path, &workdir, &goal)
             .await;
 
-        let effective_prompt = match handoff_context {
+        let base_prompt = match handoff_context {
             Some(ctx) => format!("{ctx}\n\n[YOUR TASK]\n{expanded_goal}"),
             None => expanded_goal,
+        };
+
+        // Orca-style Dispatch Preamble: injected for dispatched Worker Bots on real AI runtimes
+        // so they know their identity, dispatch fence ID, and explicit reporting commands.
+        let effective_prompt = if runtime != AgentRuntime::Simulated
+            && runtime != AgentRuntime::Shell
+        {
+            if let Some((parent_id, parent_name)) = parent_info {
+                build_worker_dispatch_preamble(
+                    bot_id,
+                    &dispatch_id,
+                    &parent_id,
+                    &parent_name,
+                    self.daemon_port,
+                    &base_prompt,
+                )
+            } else {
+                base_prompt
+            }
+        } else {
+            base_prompt
         };
 
         let should_attach_cdp = enable_cdp
@@ -559,47 +598,409 @@ impl BotManager {
         }
     }
 
-    /// Sends a direct Bot-to-Bot handoff message (used by Lead/Worker MCP tools and CLI).
+    /// Sends a direct Bot-to-Bot handoff message via the durable orchestration mailbox.
     pub async fn message_bot(
         &self,
         from_bot_id: Option<&str>,
         to_bot_id: &str,
         text: String,
     ) -> Result<(), String> {
-        let sender_label = match from_bot_id {
-            Some(fid) => self
-                .get_bot(fid)
-                .await
-                .map(|b| b.name)
-                .unwrap_or_else(|| fid.to_string()),
-            None => "Orchestrator".to_string(),
-        };
+        self.send_orchestration_message(OrchestrationSendRequest {
+            to_bot_id: Some(to_bot_id.to_string()),
+            from_bot_id: from_bot_id.map(String::from),
+            kind: Some("handoff".into()),
+            outcome: None,
+            subject: Some(truncate(&text, 64)),
+            body: text,
+            dispatch_id: None,
+            reply_to_id: None,
+            files_modified: vec![],
+            report_path: None,
+        })
+        .await?;
+        Ok(())
+    }
 
-        let formatted = format!("[MESSAGE FROM {sender_label}]: {text}");
-        if let GuardDecision::Block { reason } = evaluate_command(&text) {
+    /// Orca-aligned durable inter-agent messaging:
+    /// - Persists every message (`worker_done`, `question`, `escalation`, `reply`, `handoff`, `status`) to SQLite.
+    /// - Fences `worker_done` per `dispatch_id` so a worker never double-reports on turn exit.
+    /// - Parks messages while the target Bot is busy and coalesces bursts into a single wake turn.
+    pub async fn send_orchestration_message(
+        &self,
+        req: OrchestrationSendRequest,
+    ) -> Result<OrchestrationMessage, String> {
+        if let GuardDecision::Block { reason } = evaluate_command(&req.body) {
             return Err(reason);
         }
 
-        let writer = self.ensure_pty_writer(to_bot_id).await?;
-        self.push_step(
-            to_bot_id,
-            "handoff",
-            formatted.clone(),
-            Some(BotStatus::Thinking),
-            Some(format!("Message from {sender_label}: {}", truncate(&text, 48))),
-        )
-        .await;
-
-        if let Some(writer) = writer {
-            if let Ok(mut guard) = writer.lock() {
-                let _ = writeln!(guard, "{formatted}");
-                let _ = guard.flush();
-            }
-        } else {
-            self.spawn_simulated_turn(to_bot_id.to_string(), text);
+        let kind = req
+            .kind
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("handoff")
+            .to_lowercase();
+        if !matches!(
+            kind.as_str(),
+            "worker_done" | "question" | "escalation" | "reply" | "handoff" | "status"
+        ) {
+            return Err(format!(
+                "Invalid orchestration message kind `{kind}`. Expected one of: worker_done, question, escalation, reply, handoff, status."
+            ));
         }
 
-        Ok(())
+        let from_bot_id = req
+            .from_bot_id
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+
+        // Resolve target Bot ID: when omitted by a Worker, default to its parent Coordinator Bot.
+        let to_bot_id = match req
+            .to_bot_id
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+        {
+            Some(tid) => tid,
+            None => {
+                let fid = from_bot_id.as_deref().ok_or_else(|| {
+                    "Missing `to_bot_id` (and no `from_bot_id` to resolve parent coordinator)"
+                        .to_string()
+                })?;
+                let map = self.bots.read().await;
+                map.get(fid)
+                    .and_then(|e| e.state.parent_bot_id.clone())
+                    .ok_or_else(|| {
+                        format!("Worker `{fid}` has no parent coordinator; specify `to_bot_id`")
+                    })?
+            }
+        };
+
+        if !self.bots.read().await.contains_key(&to_bot_id) {
+            return Err(format!("Target Bot not found: {to_bot_id}"));
+        }
+
+        let outcome = if kind == "worker_done" {
+            let norm = req
+                .outcome
+                .as_deref()
+                .map(|s| s.trim().to_lowercase())
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| "succeeded".into());
+            if norm != "succeeded" && norm != "failed" {
+                return Err(format!(
+                    "Invalid worker_done outcome `{norm}`. Expected `succeeded` or `failed`."
+                ));
+            }
+            Some(norm)
+        } else {
+            req.outcome
+        };
+
+        let subject = req
+            .subject
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| match kind.as_str() {
+                "worker_done" => format!(
+                    "Worker finished ({})",
+                    outcome.as_deref().unwrap_or("succeeded")
+                ),
+                "question" => "Worker question".into(),
+                "escalation" => "Worker escalation".into(),
+                "reply" => "Coordinator reply".into(),
+                "status" => "Status update".into(),
+                _ => truncate(&req.body, 64),
+            });
+
+        // Dispatch fencing for explicit `worker_done`
+        let mut effective_dispatch_id = req.dispatch_id.clone();
+        if kind == "worker_done" {
+            if let Some(fid) = &from_bot_id {
+                let mut map = self.bots.write().await;
+                if let Some(entry) = map.get_mut(fid) {
+                    if let Some(provided) = req
+                        .dispatch_id
+                        .as_deref()
+                        .filter(|s| !s.trim().is_empty())
+                    {
+                        if entry.dispatch_id != provided {
+                            return Err(format!(
+                                "Stale dispatch_id `{provided}` (active dispatch is `{}`); worker_done fenced.",
+                                entry.dispatch_id
+                            ));
+                        }
+                    } else {
+                        effective_dispatch_id = Some(entry.dispatch_id.clone());
+                    }
+
+                    if entry.notified_parent {
+                        return Err(format!(
+                            "Worker `{}` already reported worker_done for dispatch `{}`.",
+                            entry.state.name, entry.dispatch_id
+                        ));
+                    }
+
+                    entry.notified_parent = true;
+                    entry.state.summary = subject.clone();
+                    entry.state.updated_at = Utc::now();
+                    if outcome.as_deref() == Some("failed") {
+                        entry.state.status = BotStatus::Error;
+                    }
+                    let step = BotTimelineStep {
+                        id: Uuid::new_v4().to_string(),
+                        kind: "system".into(),
+                        text: format!(
+                            "Reported worker_done ({}): {}",
+                            outcome.as_deref().unwrap_or("succeeded"),
+                            subject
+                        ),
+                        attachments: vec![],
+                        timestamp: entry.state.updated_at,
+                    };
+                    entry.state.steps.push(step.clone());
+                    let snapshot = entry.state.clone();
+                    let _ = self.storage.upsert_bot(&snapshot);
+                    let _ = self.storage.insert_step(fid, &step);
+                    let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
+                }
+            }
+        }
+
+        let is_passive = kind == "status";
+        let now = Utc::now();
+        let msg = OrchestrationMessage {
+            id: format!("msg-{}", &Uuid::new_v4().to_string()[..12]),
+            to_bot_id: to_bot_id.clone(),
+            from_bot_id: from_bot_id.clone(),
+            kind: kind.clone(),
+            outcome,
+            subject: subject.clone(),
+            body: req.body,
+            dispatch_id: effective_dispatch_id,
+            reply_to_id: req.reply_to_id,
+            files_modified: req.files_modified,
+            report_path: req.report_path,
+            status: if is_passive {
+                "handled".into()
+            } else {
+                "pending".into()
+            },
+            created_at: now,
+            delivered_at: if is_passive { Some(now) } else { None },
+        };
+
+        self.storage.insert_orchestration_message(&msg)?;
+
+        // Passive `status` updates are recorded on the worker/target without waking the coordinator
+        if is_passive {
+            if let Some(fid) = &from_bot_id {
+                self.push_step(
+                    fid,
+                    "system",
+                    format!("Progress note: {}", truncate(&msg.body, 140)),
+                    None,
+                    Some(truncate(&msg.subject, 80)),
+                )
+                .await;
+            }
+            return Ok(msg);
+        }
+
+        // Schedule burst-coalesced push-wake delivery to the recipient Bot
+        self.schedule_mailbox_wake(&to_bot_id);
+        Ok(msg)
+    }
+
+    /// Replies to a worker's `question` (or any orchestration message) and automatically wakes the asker.
+    pub async fn reply_orchestration_message(
+        &self,
+        req: OrchestrationReplyRequest,
+    ) -> Result<OrchestrationMessage, String> {
+        let orig = self
+            .storage
+            .get_orchestration_message(&req.reply_to_id)?
+            .ok_or_else(|| format!("Orchestration message not found: {}", req.reply_to_id))?;
+
+        let target_bot_id = orig.from_bot_id.ok_or_else(|| {
+            format!(
+                "Message `{}` has no sender Bot ID to reply to.",
+                req.reply_to_id
+            )
+        })?;
+
+        self.send_orchestration_message(OrchestrationSendRequest {
+            to_bot_id: Some(target_bot_id),
+            from_bot_id: req.from_bot_id.or(Some(orig.to_bot_id)),
+            kind: Some("reply".into()),
+            outcome: None,
+            subject: Some(format!("Re: {}", orig.subject)),
+            body: req.body,
+            dispatch_id: orig.dispatch_id,
+            reply_to_id: Some(orig.id),
+            files_modified: vec![],
+            report_path: None,
+        })
+        .await
+    }
+
+    pub async fn list_inbox(
+        &self,
+        bot_id: &str,
+        pending_only: bool,
+        limit: usize,
+    ) -> Result<Vec<OrchestrationMessage>, String> {
+        if pending_only {
+            self.storage.list_pending_mailbox_messages(bot_id)
+        } else {
+            self.storage.list_mailbox_messages(bot_id, limit.clamp(1, 200))
+        }
+    }
+
+    /// Schedules a short burst-coalescing wake timer for `bot_id` (120ms) so simultaneous
+    /// worker completions merge into a single coordinator turn instead of thrashing.
+    fn schedule_mailbox_wake(&self, bot_id: &str) {
+        {
+            let Ok(mut set) = self.pending_wakes.lock() else {
+                return;
+            };
+            if !set.insert(bot_id.to_string()) {
+                return;
+            }
+        }
+        let mgr = self.clone();
+        let target = bot_id.to_string();
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+            if let Ok(mut set) = mgr.pending_wakes.lock() {
+                set.remove(&target);
+            }
+            mgr.drain_mailbox_if_settled(&target).await;
+        });
+    }
+
+    /// Drains all pending SQLite mailbox messages for `bot_id` if (and only if) the Bot is
+    /// currently settled (not actively running a turn). If busy, messages remain safely parked
+    /// in SQLite and will be drained the moment the active turn finishes.
+    fn drain_mailbox_if_settled<'a>(
+        &'a self,
+        bot_id: &'a str,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
+        Box::pin(async move {
+            let pending = match self.storage.list_pending_mailbox_messages(bot_id) {
+                Ok(list) if !list.is_empty() => list,
+                _ => return,
+            };
+
+            // Check if target Bot is settled; if busy, park until turn completes
+            let target_info = {
+                let mut map = self.bots.write().await;
+                let Some(entry) = map.get_mut(bot_id) else {
+                    return;
+                };
+                if entry.state.status.is_active() {
+                    return;
+                }
+
+                // Resolve sender names while holding map lock
+                let mut sender_names: HashMap<String, String> = HashMap::new();
+                for msg in &pending {
+                    if let Some(fid) = &msg.from_bot_id {
+                        if let Some(sender) = map.get(fid) {
+                            sender_names.insert(fid.clone(), sender.state.name.clone());
+                        }
+                    }
+                }
+
+                let card = format_orchestration_mail_card(&pending, &sender_names);
+                let summary_label = if pending.len() == 1 {
+                    let m = &pending[0];
+                    let who = m
+                        .from_bot_id
+                        .as_deref()
+                        .and_then(|id| sender_names.get(id).map(String::as_str))
+                        .unwrap_or("Orchestrator");
+                    format!("Mail from {who} ({}): {}", m.kind, truncate(&m.subject, 48))
+                } else {
+                    format!("Received {} orchestration updates", pending.len())
+                };
+
+                let entry = map.get_mut(bot_id).unwrap();
+                let now = Utc::now();
+                let step = BotTimelineStep {
+                    id: Uuid::new_v4().to_string(),
+                    kind: "handoff".into(),
+                    text: card.clone(),
+                    attachments: vec![],
+                    timestamp: now,
+                };
+                entry.state.steps.push(step.clone());
+                entry.state.status = BotStatus::Thinking;
+                entry.state.pending_approval = None;
+                entry.state.rate_limited = false;
+                entry.verify_attempts = 0;
+                entry.dispatch_id = format!("disp-{}", &Uuid::new_v4().to_string()[..8]);
+                entry.notified_parent = false;
+                entry.state.summary = summary_label;
+                entry.state.updated_at = now;
+                let snapshot = entry.state.clone();
+                let _ = self.storage.upsert_bot(&snapshot);
+                let _ = self.storage.insert_step(bot_id, &step);
+                let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
+
+                (
+                    entry.state.runtime.clone(),
+                    entry.state.model.clone(),
+                    entry.state.sandbox_mode,
+                    PathBuf::from(&entry.state.workdir),
+                    entry.custom_command.clone(),
+                    card,
+                )
+            };
+
+            let ids: Vec<String> = pending.iter().map(|m| m.id.clone()).collect();
+            let _ = self.storage.mark_mailbox_messages_delivered(&ids);
+
+            let (runtime, model, sandbox_mode, workdir, custom_cmd, card) = target_info;
+
+            if runtime == AgentRuntime::Simulated {
+                self.spawn_simulated_turn(bot_id.to_string(), card);
+                return;
+            }
+
+            if supports_structured_headless(&runtime, custom_cmd.as_deref()) {
+                self.spawn_structured_turn(
+                    bot_id.to_string(),
+                    runtime,
+                    model,
+                    sandbox_mode,
+                    workdir,
+                    card,
+                );
+                return;
+            }
+
+            match self.ensure_pty_writer(bot_id).await {
+                Ok(Some(writer)) => {
+                    if let Ok(mut guard) = writer.lock() {
+                        let _ = writeln!(guard, "{card}");
+                        let _ = guard.flush();
+                    }
+                }
+                Ok(None) => {
+                    self.spawn_simulated_turn(bot_id.to_string(), card);
+                }
+                Err(err) => {
+                    self.push_step(
+                        bot_id,
+                        "error",
+                        err.clone(),
+                        Some(BotStatus::Error),
+                        Some(err),
+                    )
+                    .await;
+                }
+            }
+        })
     }
 
     /// Automatically re-spawns a real PTY for a persisted non-simulated Bot after daemon restart.
@@ -2215,22 +2616,39 @@ impl BotManager {
                         });
                     }
                     manager.finalize_native_subagent_tasks(&bot_id, ok).await;
-                    if !ok && !emitted_reply {
+                    if !ok {
                         let msg = if stderr_text.trim().is_empty() {
                             "CLI exited with a non-zero status without output.".to_string()
                         } else {
                             stderr_text.trim().to_string()
                         };
+                        if !emitted_reply {
+                            manager
+                                .push_step(
+                                    &bot_id,
+                                    "error",
+                                    msg.clone(),
+                                    Some(BotStatus::Error),
+                                    Some(truncate(&msg, 80)),
+                                )
+                                .await;
+                        } else {
+                            let mut map = manager.bots.write().await;
+                            if let Some(entry) = map.get_mut(&bot_id) {
+                                entry.state.status = BotStatus::Error;
+                                entry.state.updated_at = Utc::now();
+                                let snapshot = entry.state.clone();
+                                let _ = manager.storage.upsert_bot(&snapshot);
+                                let _ = manager
+                                    .events
+                                    .send(ServerEvent::BotUpdated { bot: snapshot });
+                            }
+                        }
                         manager
-                            .push_step(
-                                &bot_id,
-                                "error",
-                                msg.clone(),
-                                Some(BotStatus::Error),
-                                Some(truncate(&msg, 80)),
-                            )
+                            .settle_worker_turn_end(&bot_id, false, Some(msg))
                             .await;
-                    } else if ok {
+                        manager.schedule_queued_bots().await;
+                    } else {
                         let mut should_schedule = false;
                         {
                             let mut map = manager.bots.write().await;
@@ -2248,11 +2666,13 @@ impl BotManager {
                             }
                         }
                         let _ = manager.get_diff(&bot_id).await;
-                        manager.notify_parent_on_done(&bot_id).await;
+                        manager.settle_worker_turn_end(&bot_id, true, None).await;
                         if should_schedule {
                             manager.schedule_queued_bots().await;
                         }
                     }
+                    // Drain any orchestration mail that arrived while this Bot was busy
+                    manager.drain_mailbox_if_settled(&bot_id).await;
                 }
                 Ok(Err(err)) => {
                     manager.finalize_native_subagent_tasks(&bot_id, false).await;
@@ -2265,18 +2685,27 @@ impl BotManager {
                             Some(truncate(&err, 80)),
                         )
                         .await;
+                    manager
+                        .settle_worker_turn_end(&bot_id, false, Some(err))
+                        .await;
+                    manager.drain_mailbox_if_settled(&bot_id).await;
                 }
                 Err(join_err) => {
+                    let err_msg = format!("CLI runner task panicked: {join_err}");
                     manager.finalize_native_subagent_tasks(&bot_id, false).await;
                     manager
                         .push_step(
                             &bot_id,
                             "error",
-                            format!("CLI runner task panicked: {join_err}"),
+                            err_msg.clone(),
                             Some(BotStatus::Error),
                             Some("CLI runner failed".into()),
                         )
                         .await;
+                    manager
+                        .settle_worker_turn_end(&bot_id, false, Some(err_msg))
+                        .await;
+                    manager.drain_mailbox_if_settled(&bot_id).await;
                 }
             }
         });
@@ -2444,6 +2873,7 @@ impl BotManager {
                         cdp: None,
                         trace: VecDeque::with_capacity(4),
                         verify_attempts: 0,
+                        dispatch_id: format!("disp-{}", &Uuid::new_v4().to_string()[..8]),
                         notified_parent: true,
                     },
                 );
@@ -2484,6 +2914,7 @@ impl BotManager {
     async fn apply_cli_signal(&self, bot_id: &str, signal: crate::cli_parser::ParsedCliSignal) {
         let should_schedule = !signal.status.is_active();
         let reached_done = signal.status == BotStatus::Done;
+        let reached_error = signal.status == BotStatus::Error;
         let mut maybe_auto_verify: Option<PathBuf> = None;
         {
             let mut map = self.bots.write().await;
@@ -2520,15 +2951,18 @@ impl BotManager {
                 let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
             }
         }
-        if reached_done {
+        if reached_done || reached_error {
             let mgr = self.clone();
             let id_c = bot_id.to_string();
             tokio::spawn(async move {
-                let _ = mgr.get_diff(&id_c).await;
-                if maybe_auto_verify.is_some() {
-                    let _ = mgr.verify_bot(&id_c, true).await;
+                if reached_done {
+                    let _ = mgr.get_diff(&id_c).await;
+                    if maybe_auto_verify.is_some() {
+                        let _ = mgr.verify_bot(&id_c, true).await;
+                    }
                 }
-                mgr.notify_parent_on_done(&id_c).await;
+                mgr.settle_worker_turn_end(&id_c, reached_done, None).await;
+                mgr.drain_mailbox_if_settled(&id_c).await;
             });
         }
         if should_schedule {
@@ -2546,6 +2980,12 @@ impl BotManager {
     ) {
         let should_schedule = status.map(|s| !s.is_active()).unwrap_or(false);
         let reached_done = status == Some(BotStatus::Done);
+        let reached_error = status == Some(BotStatus::Error);
+        let error_text = if reached_error {
+            Some(text.clone())
+        } else {
+            None
+        };
         {
             let mut map = self.bots.write().await;
             if let Some(entry) = map.get_mut(bot_id) {
@@ -2577,12 +3017,16 @@ impl BotManager {
                 let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
             }
         }
-        if reached_done {
+        if reached_done || reached_error {
             let mgr = self.clone();
             let id_c = bot_id.to_string();
             tokio::spawn(async move {
-                let _ = mgr.get_diff(&id_c).await;
-                mgr.notify_parent_on_done(&id_c).await;
+                if reached_done {
+                    let _ = mgr.get_diff(&id_c).await;
+                }
+                mgr.settle_worker_turn_end(&id_c, reached_done, error_text)
+                    .await;
+                mgr.drain_mailbox_if_settled(&id_c).await;
             });
         }
         if should_schedule {
@@ -2590,31 +3034,31 @@ impl BotManager {
         }
     }
 
-    /// Automatically sends a structured completion report from a finished Worker Bot
-    /// back to its parent Lead Bot (both timeline handoff step and live PTY stdin).
-    fn notify_parent_on_done<'a>(
+    /// Automatic turn-end settlement for Worker Bots (Orca-aligned fallback):
+    /// - If the worker already explicitly called `worker_done` for this dispatch, does nothing (fenced).
+    /// - Otherwise synthesizes a `worker_done` (`succeeded` or `failed`) message into the parent
+    ///   Coordinator's persistent SQLite mailbox and triggers burst-coalesced push-wake delivery.
+    fn settle_worker_turn_end<'a>(
         &'a self,
         worker_id: &'a str,
+        succeeded: bool,
+        error_detail: Option<String>,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
         Box::pin(async move {
-            let payload: Option<(String, String)> = {
-                let mut map = self.bots.write().await;
-                let parent_id = match map.get(worker_id) {
-                    Some(entry) if !entry.notified_parent => {
-                        entry.state.parent_bot_id.clone()
-                    }
-                    _ => None,
+            let fallback: Option<OrchestrationSendRequest> = {
+                let map = self.bots.read().await;
+                let Some(entry) = map.get(worker_id) else {
+                    return;
                 };
-                let Some(parent_id) = parent_id else {
+                if entry.notified_parent {
+                    return;
+                }
+                let Some(parent_id) = entry.state.parent_bot_id.clone() else {
                     return;
                 };
                 if parent_id == worker_id || !map.contains_key(&parent_id) {
                     return;
                 }
-                let Some(entry) = map.get_mut(worker_id) else {
-                    return;
-                };
-                entry.notified_parent = true;
 
                 let st = &entry.state;
                 let model_label = st
@@ -2638,14 +3082,39 @@ impl BotManager {
                     .map(|s| s.text.trim().to_string())
                     .filter(|t| t != st.summary.trim());
 
+                let outcome = if succeeded { "succeeded" } else { "failed" };
+                let subject = if succeeded {
+                    format!("{} finished: {}", st.name, truncate(&st.summary, 64))
+                } else {
+                    format!(
+                        "{} failed: {}",
+                        st.name,
+                        truncate(
+                            error_detail.as_deref().unwrap_or(&st.summary),
+                            64
+                        )
+                    )
+                };
+
                 let mut lines = vec![
                     format!(
-                        "Sub-agent `{}` (id: {}) finished its task [{:?}{}].",
-                        st.name, st.id, st.runtime, model_label
+                        "Sub-agent `{}` (id: {}) {} [{:?}{}].",
+                        st.name,
+                        st.id,
+                        if succeeded {
+                            "finished its task"
+                        } else {
+                            "failed on an error"
+                        },
+                        st.runtime,
+                        model_label
                     ),
                     format!("Branch: {}", st.branch.as_deref().unwrap_or("(none)")),
                     format!("Summary: {}", st.summary),
                 ];
+                if let Some(err) = error_detail.as_deref().filter(|s| !s.trim().is_empty()) {
+                    lines.push(format!("Error: {}", truncate(err.trim(), 280)));
+                }
                 if let Some(note) = last_bot_note {
                     lines.push(format!("Latest output: {}", truncate(&note, 280)));
                 }
@@ -2655,14 +3124,25 @@ impl BotManager {
                     st.id
                 ));
 
-                Some((parent_id, lines.join("\n")))
+                Some(OrchestrationSendRequest {
+                    to_bot_id: Some(parent_id),
+                    from_bot_id: Some(worker_id.to_string()),
+                    kind: Some("worker_done".into()),
+                    outcome: Some(outcome.into()),
+                    subject: Some(subject),
+                    body: lines.join("\n"),
+                    dispatch_id: Some(entry.dispatch_id.clone()),
+                    reply_to_id: None,
+                    files_modified: vec![],
+                    report_path: None,
+                })
             };
 
-            if let Some((parent_id, report)) = payload {
-                if let Err(err) = self.message_bot(Some(worker_id), &parent_id, report).await {
+            if let Some(req) = fallback {
+                if let Err(err) = self.send_orchestration_message(req).await {
                     warn!(
-                        "Failed to send completion report from worker {} to parent {}: {}",
-                        worker_id, parent_id, err
+                        "Failed to settle completion report from worker {}: {}",
+                        worker_id, err
                     );
                 }
             }
@@ -2741,6 +3221,108 @@ impl BotManager {
                 .await;
         });
     }
+}
+
+/// Builds the Orca-style Dispatch Preamble injected into a dispatched Worker Bot's prompt.
+/// Gives the worker its identity, active dispatch fence ID, and explicit reporting protocol
+/// (`worker_done`, `question`, `escalation`, passive `status`), while instructing it to finish
+/// cleanly without polling loops.
+fn build_worker_dispatch_preamble(
+    worker_id: &str,
+    dispatch_id: &str,
+    parent_id: &str,
+    parent_name: &str,
+    daemon_port: u16,
+    task_spec: &str,
+) -> String {
+    format!(
+        "You are a dispatched Worker Bot inside Flock (multi-agent ADE).\n\
+         - Your Bot ID: `{worker_id}`\n\
+         - Active Dispatch ID: `{dispatch_id}`\n\
+         - Coordinator: `{parent_name}` (id: `{parent_id}`)\n\
+         \n\
+         === ORCHESTRATION PROTOCOL ===\n\
+         Your Coordinator cannot see your live terminal. Communicate via Flock MCP tools (preferred) or HTTP API (`http://127.0.0.1:{daemon_port}`):\n\
+         1. Ask a question (then stop your turn; Flock wakes you when Coordinator replies):\n\
+            `flock_ask_parent(from_bot_id=\"{worker_id}\", question=\"...\")`\n\
+         2. Report a blocker requiring Coordinator action:\n\
+            `flock_ask_parent(from_bot_id=\"{worker_id}\", kind=\"escalation\", question=\"Blocked: ...\")`\n\
+         3. Finish (send ONCE when done; use outcome=\"failed\" only if you could not finish — completed work with test failures is still \"succeeded\" with findings in body):\n\
+            `flock_report_done(from_bot_id=\"{worker_id}\", dispatch_id=\"{dispatch_id}\", outcome=\"succeeded\", subject=\"<short status>\", body=\"<3-sentence summary: what you did, what you found, what remains>\")`\n\
+         After calling `flock_report_done`, end your turn immediately. Do NOT poll or sleep in a loop.\n\
+         \n\
+         === TASK ===\n\
+         {task_spec}"
+    )
+}
+
+/// Formats one or more coalesced SQLite mailbox messages into a single structured Mail Card
+/// delivered to the Coordinator (or replying Worker) in one turn.
+fn format_orchestration_mail_card(
+    messages: &[OrchestrationMessage],
+    sender_names: &HashMap<String, String>,
+) -> String {
+    if messages.len() == 1 {
+        return format_single_orchestration_mail(&messages[0], sender_names);
+    }
+
+    let mut out = vec![format!(
+        "=== ORCHESTRATION MAILBOX ({} updates coalesced) ===",
+        messages.len()
+    )];
+    for (idx, msg) in messages.iter().enumerate() {
+        out.push(format!(
+            "\n--- [{}/{}] {} ---",
+            idx + 1,
+            messages.len(),
+            format_single_orchestration_mail(msg, sender_names)
+        ));
+    }
+    out.join("\n")
+}
+
+fn format_single_orchestration_mail(
+    msg: &OrchestrationMessage,
+    sender_names: &HashMap<String, String>,
+) -> String {
+    let sender_label = msg
+        .from_bot_id
+        .as_deref()
+        .map(|id| {
+            sender_names
+                .get(id)
+                .map(|n| format!("{n} ({id})"))
+                .unwrap_or_else(|| id.to_string())
+        })
+        .unwrap_or_else(|| "Orchestrator".to_string());
+
+    let header = match (msg.kind.as_str(), msg.outcome.as_deref()) {
+        ("worker_done", Some(outcome)) => {
+            format!("[WORKER_DONE ({outcome}) FROM {sender_label}]: {}", msg.subject)
+        }
+        ("question", _) => format!("[QUESTION FROM {sender_label} | msg_id={}]: {}", msg.id, msg.subject),
+        ("escalation", _) => format!("[ESCALATION FROM {sender_label} | msg_id={}]: {}", msg.id, msg.subject),
+        ("reply", _) => format!("[REPLY FROM {sender_label}]: {}", msg.subject),
+        _ => format!("[MESSAGE FROM {sender_label}]: {}", msg.subject),
+    };
+
+    let mut lines = vec![header];
+    if !msg.body.trim().is_empty() && msg.body.trim() != msg.subject.trim() {
+        lines.push(msg.body.trim().to_string());
+    }
+    if !msg.files_modified.is_empty() {
+        lines.push(format!("Files modified: {}", msg.files_modified.join(", ")));
+    }
+    if let Some(rp) = msg.report_path.as_deref().filter(|s| !s.trim().is_empty()) {
+        lines.push(format!("Report path: {rp}"));
+    }
+    if msg.kind == "question" || msg.kind == "escalation" {
+        lines.push(format!(
+            "Reply to wake this worker: flock_reply_message(reply_to_id=\"{}\", body=\"...\")",
+            msg.id
+        ));
+    }
+    lines.join("\n")
 }
 
 fn supports_structured_headless(runtime: &AgentRuntime, custom: Option<&str>) -> bool {
@@ -3420,15 +4002,27 @@ mod tests {
             "Expected upstream handoff context in Frontend-Bot steps"
         );
 
-        // Bot-to-Bot direct message
+        // Bot-to-Bot direct message (parks if Bot-B is busy, then delivers when settled)
         mgr.message_bot(Some(&bot_a.id), &bot_b.id, "Endpoint ready at /api/v1".into())
             .await
             .unwrap();
-        let b_msg = mgr.get_bot(&bot_b.id).await.unwrap();
-        assert!(b_msg
-            .steps
-            .iter()
-            .any(|s| s.text.contains("[MESSAGE FROM Backend-Bot]: Endpoint ready at /api/v1")));
+        let mut delivered = false;
+        for _ in 0..80 {
+            let b_msg = mgr.get_bot(&bot_b.id).await.unwrap();
+            if b_msg.steps.iter().any(|s| {
+                s.kind == "handoff"
+                    && s.text.contains("Backend-Bot")
+                    && s.text.contains("Endpoint ready at /api/v1")
+            }) {
+                delivered = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(30)).await;
+        }
+        assert!(
+            delivered,
+            "Expected Frontend-Bot to receive Backend-Bot direct handoff mail"
+        );
     }
 
     #[tokio::test]
@@ -3582,7 +4176,7 @@ mod tests {
                     .iter()
                     .find(|s| s.kind == "handoff" && s.text.contains("worker-tests"))
                 {
-                    assert!(step.text.contains("[MESSAGE FROM worker-tests]:"));
+                    assert!(step.text.contains("[WORKER_DONE (succeeded) FROM worker-tests"));
                     assert!(step.text.contains("gpt-5.2-codex"));
                     assert!(step.text.contains("All 12 tests passing"));
                     assert!(step.text.contains("flock_get_bot_diff"));
@@ -3772,5 +4366,218 @@ mod tests {
         assert!(cb_args.contains(&"deepseek-v4-pro".to_string()));
         assert!(cb_args.contains(&"--resume".to_string()));
         assert!(cb_args.contains(&"cb-sess-9".to_string()));
+    }
+
+    #[tokio::test]
+    async fn orchestration_worker_done_fences_duplicates_and_coalesces_busy_parent_burst() {
+        let storage = Arc::new(Storage::open_in_memory().unwrap());
+        let manager = BotManager::with_max_concurrency(storage, 17420, 4);
+
+        let lead = manager
+            .create_bot(CreateBotRequest {
+                name: Some("Lead-Coordinator".into()),
+                goal: String::new(),
+                runtime: Some(AgentRuntime::Simulated),
+                model: None,
+                sandbox_mode: None,
+                parent_bot_id: None,
+                depends_on: vec![],
+                repo_path: None,
+                preview_url: None,
+                command: None,
+                enable_cdp: Some(false),
+            })
+            .await
+            .unwrap();
+
+        let worker_a = manager
+            .create_bot(CreateBotRequest {
+                name: Some("Worker-API".into()),
+                goal: String::new(),
+                runtime: Some(AgentRuntime::Simulated),
+                model: None,
+                sandbox_mode: None,
+                parent_bot_id: Some(lead.id.clone()),
+                depends_on: vec![],
+                repo_path: None,
+                preview_url: None,
+                command: None,
+                enable_cdp: Some(false),
+            })
+            .await
+            .unwrap();
+
+        let worker_b = manager
+            .create_bot(CreateBotRequest {
+                name: Some("Worker-UI".into()),
+                goal: String::new(),
+                runtime: Some(AgentRuntime::Simulated),
+                model: None,
+                sandbox_mode: None,
+                parent_bot_id: Some(lead.id.clone()),
+                depends_on: vec![],
+                repo_path: None,
+                preview_url: None,
+                command: None,
+                enable_cdp: Some(false),
+            })
+            .await
+            .unwrap();
+
+        // Mark Lead as busy so incoming worker_done reports park in SQLite
+        {
+            let mut map = manager.bots.write().await;
+            map.get_mut(&lead.id).unwrap().state.status = BotStatus::Coding;
+        }
+
+        // Worker A reports explicit worker_done (omitting to_bot_id -> defaults to parent Lead)
+        let msg_a = manager
+            .send_orchestration_message(OrchestrationSendRequest {
+                to_bot_id: None,
+                from_bot_id: Some(worker_a.id.clone()),
+                kind: Some("worker_done".into()),
+                outcome: Some("succeeded".into()),
+                subject: Some("API endpoints implemented".into()),
+                body: "Added /api/health and unit tests. All green.".into(),
+                dispatch_id: None,
+                reply_to_id: None,
+                files_modified: vec!["src/api.rs".into()],
+                report_path: None,
+            })
+            .await
+            .unwrap();
+        assert_eq!(msg_a.to_bot_id, lead.id);
+        assert_eq!(msg_a.status, "pending");
+
+        // Duplicate worker_done for same active dispatch must be fenced
+        let dup = manager
+            .send_orchestration_message(OrchestrationSendRequest {
+                to_bot_id: None,
+                from_bot_id: Some(worker_a.id.clone()),
+                kind: Some("worker_done".into()),
+                outcome: Some("succeeded".into()),
+                subject: Some("Duplicate".into()),
+                body: "Should be rejected".into(),
+                dispatch_id: None,
+                reply_to_id: None,
+                files_modified: vec![],
+                report_path: None,
+            })
+            .await;
+        assert!(dup.is_err(), "Expected duplicate worker_done to be fenced");
+
+        // Worker B settles with a failure fallback -> parks alongside Worker A in Lead's inbox
+        manager
+            .settle_worker_turn_end(&worker_b.id, false, Some("tsc failed".into()))
+            .await;
+
+        let pending = manager.list_inbox(&lead.id, true, 20).await.unwrap();
+        assert_eq!(pending.len(), 2, "Both reports should park while Lead is busy");
+
+        // Lead settles -> drains both pending messages in ONE coalesced Mail Card
+        {
+            let mut map = manager.bots.write().await;
+            map.get_mut(&lead.id).unwrap().state.status = BotStatus::Done;
+        }
+        manager.drain_mailbox_if_settled(&lead.id).await;
+
+        let remaining = manager.list_inbox(&lead.id, true, 20).await.unwrap();
+        assert!(remaining.is_empty(), "Pending inbox should be drained");
+
+        let lead_after = manager.get_bot(&lead.id).await.unwrap();
+        let handoff_steps: Vec<_> = lead_after
+            .steps
+            .iter()
+            .filter(|s| s.kind == "handoff")
+            .collect();
+        assert_eq!(
+            handoff_steps.len(),
+            1,
+            "Burst of 2 worker reports must coalesce into 1 coordinator wake card"
+        );
+        assert!(handoff_steps[0].text.contains("2 updates coalesced"));
+        assert!(handoff_steps[0].text.contains("API endpoints implemented"));
+        assert!(handoff_steps[0].text.contains("WORKER_DONE (failed)"));
+    }
+
+    #[tokio::test]
+    async fn orchestration_question_and_reply_wakes_worker() {
+        let storage = Arc::new(Storage::open_in_memory().unwrap());
+        let manager = BotManager::with_max_concurrency(storage, 17420, 4);
+
+        let lead = manager
+            .create_bot(CreateBotRequest {
+                name: Some("Lead-Bot".into()),
+                goal: String::new(),
+                runtime: Some(AgentRuntime::Simulated),
+                model: None,
+                sandbox_mode: None,
+                parent_bot_id: None,
+                depends_on: vec![],
+                repo_path: None,
+                preview_url: None,
+                command: None,
+                enable_cdp: Some(false),
+            })
+            .await
+            .unwrap();
+
+        let worker = manager
+            .create_bot(CreateBotRequest {
+                name: Some("Worker-DB".into()),
+                goal: String::new(),
+                runtime: Some(AgentRuntime::Simulated),
+                model: None,
+                sandbox_mode: None,
+                parent_bot_id: Some(lead.id.clone()),
+                depends_on: vec![],
+                repo_path: None,
+                preview_url: None,
+                command: None,
+                enable_cdp: Some(false),
+            })
+            .await
+            .unwrap();
+
+        // Worker asks parent a question
+        let q = manager
+            .send_orchestration_message(OrchestrationSendRequest {
+                to_bot_id: None,
+                from_bot_id: Some(worker.id.clone()),
+                kind: Some("question".into()),
+                outcome: None,
+                subject: Some("Migration strategy".into()),
+                body: "Should we add an index on created_at?".into(),
+                dispatch_id: None,
+                reply_to_id: None,
+                files_modified: vec![],
+                report_path: None,
+            })
+            .await
+            .unwrap();
+
+        // Parent replies by message ID -> automatically routes back to Worker
+        let reply = manager
+            .reply_orchestration_message(OrchestrationReplyRequest {
+                reply_to_id: q.id.clone(),
+                from_bot_id: Some(lead.id.clone()),
+                body: "Yes, add a composite index on (to_bot_id, status, created_at).".into(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(reply.to_bot_id, worker.id);
+        assert_eq!(reply.kind, "reply");
+        assert_eq!(reply.reply_to_id.as_deref(), Some(q.id.as_str()));
+
+        // Wait for burst-coalesce wake timer (120ms) to deliver reply to Worker
+        tokio::time::sleep(std::time::Duration::from_millis(260)).await;
+        let worker_after = manager.get_bot(&worker.id).await.unwrap();
+        assert!(
+            worker_after
+                .steps
+                .iter()
+                .any(|s| s.kind == "handoff" && s.text.contains("composite index")),
+            "Expected worker to receive coordinator reply wake card"
+        );
     }
 }

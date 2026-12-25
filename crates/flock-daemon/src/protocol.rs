@@ -592,3 +592,64 @@ pub enum ServerEvent {
         message: String,
     },
 }
+
+/// Persistent inter-agent orchestration message stored in SQLite mailbox (Orca-aligned).
+/// Supports explicit `worker_done`, `question`, `escalation`, `reply`, `handoff`, and `status`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct OrchestrationMessage {
+    pub id: String,
+    pub to_bot_id: String,
+    #[serde(default)]
+    pub from_bot_id: Option<String>,
+    /// "worker_done" | "question" | "escalation" | "reply" | "handoff" | "status"
+    pub kind: String,
+    /// For `worker_done`: "succeeded" | "failed"
+    #[serde(default)]
+    pub outcome: Option<String>,
+    pub subject: String,
+    pub body: String,
+    /// Attempt-specific dispatch ID used to fence duplicate completion reports
+    #[serde(default)]
+    pub dispatch_id: Option<String>,
+    /// For `reply`: references the original `question` message ID
+    #[serde(default)]
+    pub reply_to_id: Option<String>,
+    #[serde(default)]
+    pub files_modified: Vec<String>,
+    #[serde(default)]
+    pub report_path: Option<String>,
+    /// "pending" | "delivered" | "handled"
+    pub status: String,
+    pub created_at: DateTime<Utc>,
+    #[serde(default)]
+    pub delivered_at: Option<DateTime<Utc>>,
+}
+
+/// Request payload for `POST /api/orchestration/send` and MCP/CLI orchestration messaging.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct OrchestrationSendRequest {
+    /// Target Bot ID. When omitted by a Worker (`from_bot_id` set), defaults to its parent Lead Bot.
+    pub to_bot_id: Option<String>,
+    pub from_bot_id: Option<String>,
+    /// "worker_done" | "question" | "escalation" | "reply" | "handoff" | "status"
+    pub kind: Option<String>,
+    /// Required for `worker_done`: "succeeded" | "failed"
+    pub outcome: Option<String>,
+    pub subject: Option<String>,
+    #[serde(default)]
+    pub body: String,
+    pub dispatch_id: Option<String>,
+    pub reply_to_id: Option<String>,
+    #[serde(default)]
+    pub files_modified: Vec<String>,
+    pub report_path: Option<String>,
+}
+
+/// Request payload for `POST /api/orchestration/reply` to answer a worker's question.
+#[derive(Debug, Clone, Deserialize)]
+pub struct OrchestrationReplyRequest {
+    pub reply_to_id: String,
+    pub from_bot_id: Option<String>,
+    pub body: String,
+}
+

@@ -381,6 +381,13 @@ export const App: React.FC = () => {
               terminalLog={terminalLogs[selectedBot.id] ?? ''}
               viewportFrame={viewportFrames[selectedBot.id]}
               onSelectBot={(id) => setSelectedBotId(id)}
+              onDelegateTask={(req) => createBot(req)}
+              onSendBotMessage={(id, text) => sendMessage(id, text)}
+              onStopBot={(id) => stopBot(id)}
+              onRemoveBot={handleRemoveBot}
+              onRespondBotApproval={(id, approve) =>
+                respondApproval(id, approve)
+              }
               onSendMessage={(text) => sendMessage(selectedBot.id, text)}
               onUpdateModel={async (model) => {
                 await updateBotModel(selectedBot.id, model)

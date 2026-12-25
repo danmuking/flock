@@ -17,6 +17,7 @@ import {
   GitMerge,
   GitPullRequest,
   Globe,
+  ListTodo,
   MessageSquare,
   Mic,
   MicOff,
@@ -37,6 +38,7 @@ import type {
   BotState,
   BotStatus,
   BrowserAction,
+  CreateBotRequest,
   DiffCommentRequest,
   FileContentResponse,
   FileTreeNode,
@@ -58,6 +60,7 @@ import {
   extractMentionTrigger,
   MentionPopover
 } from './MentionPopover'
+import { PinnedTasksBar, TasksInspectorPane } from './TaskPanel'
 import { TerminalPane } from './TerminalPane'
 
 function flattenTreeFiles(nodes: FileTreeNode[]): string[] {
@@ -84,6 +87,11 @@ interface BotStageProps {
   terminalLog: string
   viewportFrame?: string
   onSelectBot: (botId: string) => void
+  onDelegateTask: (req: CreateBotRequest) => void
+  onSendBotMessage: (botId: string, text: string) => void
+  onStopBot: (botId: string) => void
+  onRemoveBot: (botId: string) => void
+  onRespondBotApproval: (botId: string, approve: boolean) => void
   onSendMessage: (text: string) => void
   onUpdateModel: (model: string | null) => Promise<void>
   onSendTerminalInput: (data: string) => void
@@ -126,6 +134,11 @@ export const BotStage: React.FC<BotStageProps> = ({
   terminalLog,
   viewportFrame,
   onSelectBot,
+  onDelegateTask,
+  onSendBotMessage,
+  onStopBot,
+  onRemoveBot,
+  onRespondBotApproval,
   onSendMessage,
   onUpdateModel,
   onSendTerminalInput,
@@ -157,9 +170,10 @@ export const BotStage: React.FC<BotStageProps> = ({
     /^https?:\/\//i.test(bot.preview_url)
 
   const [centerTab, setCenterTab] = useState<'chat' | 'terminal'>('chat')
-  const [rightPane, setRightPane] = useState<'hidden' | 'preview' | 'code'>(
-    hasLiveUrl ? 'preview' : 'hidden'
-  )
+  const [rightPane, setRightPane] = useState<
+    'hidden' | 'tasks' | 'preview' | 'code'
+  >(hasLiveUrl ? 'preview' : 'hidden')
+  const [inspectedTaskId, setInspectedTaskId] = useState<string | null>(null)
   const [interactMode, setInteractMode] = useState<'interact' | 'annotate'>(
     'annotate'
   )
@@ -416,7 +430,6 @@ export const BotStage: React.FC<BotStageProps> = ({
   const childTasks = bots
     .filter((b) => b.parent_bot_id === bot.id)
     .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
-  const doneChildCount = childTasks.filter((t) => t.status === 'done').length
 
   return (
     <div className="relative flex h-full min-w-0 flex-1 flex-col bg-white dark:bg-[#09090B]">
@@ -528,8 +541,28 @@ export const BotStage: React.FC<BotStageProps> = ({
 
           <span className="mx-0.5 h-4 w-px bg-slate-200 dark:bg-white/10" />
 
-          {/* Right Inspector Panel Switcher: Preview | Code */}
+          {/* Right Inspector Panel Switcher: Tasks | Preview | Code */}
           <div className="flex shrink-0 items-center rounded-lg border border-slate-200/90 bg-[#FAFAFA] p-0.5 text-[11px] dark:border-white/10 dark:bg-slate-900">
+            <button
+              type="button"
+              onClick={() =>
+                setRightPane((p) => (p === 'tasks' ? 'hidden' : 'tasks'))
+              }
+              className={`flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors ${
+                rightPane === 'tasks'
+                  ? 'bg-white font-medium text-neutral-900 shadow-2xs dark:bg-white/[0.1] dark:text-neutral-200'
+                  : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
+              }`}
+              title="Toggle delegated Tasks panel"
+            >
+              <ListTodo className="h-3 w-3" />
+              Tasks
+              {childTasks.length > 0 && (
+                <span className="rounded bg-black/[0.06] px-1 font-mono text-[10px] dark:bg-white/[0.1]">
+                  {childTasks.length}
+                </span>
+              )}
+            </button>
             <button
               type="button"
               onClick={() =>
@@ -625,64 +658,6 @@ export const BotStage: React.FC<BotStageProps> = ({
                       </p>
                     </div>
                   ) : null}
-
-                  {/* Delegated Sub-Tasks Tree Card (when this Bot has spawned tasks) */}
-                  {childTasks.length > 0 && (
-                    <div className="rounded-2xl border border-black/[0.07] bg-[#FAFAFA] px-4 py-3 dark:border-white/[0.07] dark:bg-[#0F0F12]">
-                      <div className="mb-2 flex items-center justify-between gap-2 text-[11px]">
-                        <span className="flex items-center gap-1.5 font-medium text-neutral-900 dark:text-neutral-100">
-                          <GitFork className="h-3.5 w-3.5 opacity-75" />
-                          Delegated Tasks
-                        </span>
-                        <span className="font-mono text-[10px] text-neutral-400 dark:text-neutral-500">
-                          {doneChildCount}/{childTasks.length} completed
-                        </span>
-                      </div>
-                      <div className="flex flex-col gap-1 border-l border-black/[0.08] pl-2.5 dark:border-white/[0.08]">
-                        {childTasks.map((task) => {
-                          const taskStatus = STATUS_BADGE[task.status]
-                          return (
-                            <button
-                              key={task.id}
-                              type="button"
-                              onClick={() => onSelectBot(task.id)}
-                              className="group flex items-center justify-between gap-3 rounded-lg px-2.5 py-1.5 text-left transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.05]"
-                            >
-                              <div className="flex min-w-0 items-center gap-2">
-                                <span
-                                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${taskStatus.dot}`}
-                                  title={taskStatus.label}
-                                />
-                                <span className="truncate text-xs font-medium text-neutral-900 dark:text-neutral-100">
-                                  {task.name}
-                                </span>
-                                <span className="hidden truncate text-[11px] text-neutral-500 sm:inline dark:text-neutral-400">
-                                  {task.summary || task.goal}
-                                </span>
-                              </div>
-                              <div className="flex shrink-0 items-center gap-2 font-mono text-[10px] text-neutral-400 dark:text-neutral-500">
-                                <span className="uppercase">
-                                  {task.runtime.replace('_', ' ')}
-                                  {task.model ? ` · ${task.model}` : ''}
-                                </span>
-                                {(task.diff_files ?? 0) > 0 && (
-                                  <span>
-                                    <span className="text-emerald-600 dark:text-emerald-400">
-                                      +{task.diff_additions ?? 0}
-                                    </span>
-                                    <span className="text-rose-600 dark:text-rose-400">
-                                      /{-(task.diff_deletions ?? 0)}
-                                    </span>
-                                  </span>
-                                )}
-                                <ChevronRight className="h-3.5 w-3.5 text-neutral-300 transition-transform group-hover:translate-x-0.5 group-hover:text-neutral-600 dark:text-neutral-600 dark:group-hover:text-neutral-300" />
-                              </div>
-                            </button>
-                          )
-                        })}
-                      </div>
-                    </div>
-                  )}
 
                   {/* Conversation & Activity Steps */}
                   {bot.steps.map((step) => {
@@ -802,6 +777,18 @@ export const BotStage: React.FC<BotStageProps> = ({
               {/* Anchored Center AI Composer */}
               <div className="shrink-0 border-t border-black/[0.06] bg-white px-6 pb-5 pt-3 dark:border-white/[0.06] dark:bg-[#09090B]">
                 <div className="mx-auto w-full max-w-3xl">
+                  {/* Cursor-style Pinned Delegated Tasks Bar */}
+                  <PinnedTasksBar
+                    tasks={childTasks}
+                    onInspectTask={(taskId) => {
+                      setInspectedTaskId(taskId)
+                      setRightPane('tasks')
+                    }}
+                    onOpenTasksPane={() => setRightPane('tasks')}
+                    onStopTask={onStopBot}
+                    onRespondApproval={onRespondBotApproval}
+                  />
+
                   {/* Folder & Git Branch Bar above chat dialog */}
                   <div className="mb-1.5 flex items-center justify-between gap-2 px-1 text-[11px] text-neutral-500 dark:text-neutral-400">
                     <div className="flex min-w-0 items-center gap-2">
@@ -1016,10 +1003,28 @@ export const BotStage: React.FC<BotStageProps> = ({
           )}
         </section>
 
-        {/* RIGHT COLLAPSIBLE INSPECTOR: Skydive Live Preview or Sandboxed Code Editor */}
+        {/* RIGHT COLLAPSIBLE INSPECTOR: Delegated Tasks, Skydive Live Preview, or Code Editor */}
         {rightPane !== 'hidden' && (
           <aside className="flex w-[44%] min-w-[380px] max-w-[660px] shrink-0 flex-col border-l border-slate-200/90 bg-[#FAFAFA] dark:border-white/10 dark:bg-[#09090B]">
-            {rightPane === 'preview' ? (
+            {rightPane === 'tasks' ? (
+              <TasksInspectorPane
+                parentBot={bot}
+                tasks={childTasks}
+                runtimes={runtimes}
+                selectedTaskId={inspectedTaskId}
+                onSelectTask={setInspectedTaskId}
+                onOpenFullTask={(taskId) => {
+                  setRightPane('hidden')
+                  onSelectBot(taskId)
+                }}
+                onDelegateTask={onDelegateTask}
+                onSendTaskMessage={onSendBotMessage}
+                onStopTask={onStopBot}
+                onRemoveTask={onRemoveBot}
+                onRespondApproval={onRespondBotApproval}
+                onClose={() => setRightPane('hidden')}
+              />
+            ) : rightPane === 'preview' ? (
               <>
                 <div className="flex h-10 shrink-0 items-center gap-2 border-b border-slate-200/80 bg-white px-3 dark:border-white/10 dark:bg-slate-900/70">
                   <form

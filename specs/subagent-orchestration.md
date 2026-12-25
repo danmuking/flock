@@ -15,13 +15,17 @@ Complete Flock's Lead/Worker sub-agent orchestration so that:
 - **Automatic Parent Notification (`crates/flock-daemon/src/bot_manager.rs`)**:
   - Track `notified_parent: bool` on `LiveBotEntry` (reset when a new user message resumes the worker).
   - On `BotStatus::Done`, refresh diff stats and automatically call `message_bot(Some(worker_id), parent_id, report)`.
-- **UI (`BotSidebar.tsx`, `BotStage.tsx`, `App.tsx`)**:
+- **UI (`BotSidebar.tsx`, `BotStage.tsx`, `TaskPanel.tsx`, `App.tsx`)**:
   - `BotSidebar`: Render root Bots at top level and recursively nest spawned sub-agents (`parent_bot_id`) as collapsible Task nodes with vertical tree guide rails, progress badge (`done/total`), and footer count (`N bots · M tasks`).
-  - `BotStage`: Show clickable `Parent Bot > [Task] Name` breadcrumb when inspecting a delegated Task, and render a clickable `Delegated Tasks` tree card inside the parent Bot's conversation view.
+  - `TaskPanel` (`PinnedTasksBar` + `TasksInspectorPane`):
+    - **Pinned Tasks Bar** anchored directly above the Chat Composer (Cursor-style), staying visible during long conversations with live running/completed/waiting counts, lifecycle icons, inline Approve/Deny/Stop actions, and click-to-inspect.
+    - **Side-by-side `Tasks` Inspector Pane** (`Tasks | Preview | Code`) allowing users to monitor all delegated tasks, manually dispatch new sub-tasks (choosing CLI + Model), view live task steps, approve/stop, or reply inline without leaving the parent Bot's conversation — plus a `Full View` jump button.
+  - `BotStage`: Show clickable `Parent Bot > [Task] Name` breadcrumb when inspecting a delegated Task in full view.
 
 ## 3. Acceptance Criteria
 - `flock_spawn_bot` schema exposes all 10 runtimes and `model`.
 - `flock-daemon spawn` forwards `--runtime`, `--model`, and `--repo` to `POST /api/bots`.
 - Unit test verifies that when a Worker Bot completes, its Parent Bot automatically receives the completion report message.
 - Sub-agents render as nested collapsible Tasks under their parent Bot in `BotSidebar`, never as flat peer Bots.
+- Parent Bot maintains a Cursor-style persistent `PinnedTasksBar` above the composer and a side-by-side `Tasks` Inspector Pane.
 - `cargo clippy --all-targets -- -D warnings`, `cargo test`, and `pnpm --filter @flock/desktop typecheck && build && build:web` all pass.

@@ -112,7 +112,12 @@ export function useDaemon() {
   )
 
   const connect = useCallback(async () => {
-    if (wsRef.current?.readyState === WebSocket.OPEN) return
+    if (
+      wsRef.current?.readyState === WebSocket.OPEN ||
+      wsRef.current?.readyState === WebSocket.CONNECTING
+    ) {
+      return
+    }
 
     // Probe /api/health first so protected remote servers can prompt for token cleanly
     try {

@@ -199,6 +199,12 @@ export const BotStage: React.FC<BotStageProps> = ({
   const chatEndRef = useRef<HTMLDivElement | null>(null)
   const chatInputRef = useRef<HTMLTextAreaElement | null>(null)
   const imageInputRef = useRef<HTMLInputElement | null>(null)
+  const isComposingRef = useRef(false)
+  const lastCompositionEndRef = useRef(0)
+  const lastSubmitRef = useRef<{ text: string; at: number }>({
+    text: '',
+    at: 0
+  })
 
   const hasLiveUrl =
     bot.preview_url &&
@@ -457,10 +463,22 @@ export const BotStage: React.FC<BotStageProps> = ({
     const msg =
       chatInput.trim() ||
       `Please inspect the attached image${pendingAttachments.length > 1 ? 's' : ''}.`
-    onSendMessage(msg, pendingAttachments)
+    const now = Date.now()
+    if (
+      pendingAttachments.length === 0 &&
+      lastSubmitRef.current.text === msg &&
+      now - lastSubmitRef.current.at < 350
+    ) {
+      return
+    }
+    lastSubmitRef.current = { text: msg, at: now }
     setChatInput('')
     setPendingAttachments([])
     setMentionTrigger(null)
+    if (chatInputRef.current) {
+      chatInputRef.current.style.height = 'auto'
+    }
+    onSendMessage(msg, pendingAttachments)
   }
 
   const handleUrlSubmit = (e: React.FormEvent) => {
@@ -911,7 +929,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                               await onUpdateSandbox('standard')
                               const lastUserStep = [...bot.steps]
                                 .reverse()
-                                .find((s) => s.kind === 'user_message')
+                                .find((s) => s.kind === 'user')
                               if (lastUserStep?.text.trim()) {
                                 onSendMessage(lastUserStep.text)
                                 flashToast(
@@ -1160,6 +1178,13 @@ export const BotStage: React.FC<BotStageProps> = ({
                         rows={1}
                         value={chatInput}
                         onPaste={handleComposerPaste}
+                        onCompositionStart={() => {
+                          isComposingRef.current = true
+                        }}
+                        onCompositionEnd={() => {
+                          isComposingRef.current = false
+                          lastCompositionEndRef.current = Date.now()
+                        }}
                         onChange={(e) => {
                           updateChatWithCaret(
                             e.target.value,
@@ -1170,6 +1195,14 @@ export const BotStage: React.FC<BotStageProps> = ({
                           el.style.height = `${Math.min(el.scrollHeight, 144)}px`
                         }}
                         onKeyDown={(e) => {
+                          if (
+                            e.nativeEvent.isComposing ||
+                            isComposingRef.current ||
+                            e.keyCode === 229 ||
+                            e.repeat
+                          ) {
+                            return
+                          }
                           if (mentionTrigger && mentionOptions.length > 0) {
                             if (e.key === 'ArrowDown') {
                               e.preventDefault()
@@ -1199,11 +1232,13 @@ export const BotStage: React.FC<BotStageProps> = ({
                             }
                           }
                           if (e.key === 'Enter' && !e.shiftKey) {
+                            if (
+                              Date.now() - lastCompositionEndRef.current < 80
+                            ) {
+                              return
+                            }
                             e.preventDefault()
                             submitChat()
-                            if (chatInputRef.current) {
-                              chatInputRef.current.style.height = 'auto'
-                            }
                           }
                         }}
                         placeholder={`Message ${bot.name}…`}

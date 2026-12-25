@@ -29,6 +29,7 @@ import {
   PanelRightClose,
   Pause,
   Play,
+  Plus,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
@@ -370,6 +371,7 @@ export const BotStage: React.FC<BotStageProps> = ({
   >([])
   const [uploadingImage, setUploadingImage] = useState(false)
   const [dragOverComposer, setDragOverComposer] = useState(false)
+  const [composerMenuOpen, setComposerMenuOpen] = useState(false)
   const [checkpointsOpen, setCheckpointsOpen] = useState(false)
   const [rewindingId, setRewindingId] = useState<string | null>(null)
 
@@ -938,10 +940,10 @@ export const BotStage: React.FC<BotStageProps> = ({
                         void attachImageFiles(e.dataTransfer.files)
                       }
                     }}
-                    className={`relative flex flex-col rounded-2xl border transition-colors ${
+                    className={`relative flex flex-col rounded-[26px] border transition-colors ${
                       dragOverComposer
                         ? 'border-neutral-900 bg-neutral-50 ring-2 ring-neutral-900/10 dark:border-neutral-100 dark:bg-[#18181B] dark:ring-white/10'
-                        : 'border-black/[0.09] bg-[#FAFAFA] focus-within:border-neutral-900/25 focus-within:bg-white dark:border-white/[0.09] dark:bg-[#121216] dark:focus-within:border-white/25'
+                        : 'border-black/[0.1] bg-white shadow-2xs focus-within:border-neutral-900/25 dark:border-white/[0.1] dark:bg-[#121216] dark:focus-within:border-white/25'
                     }`}
                   >
                     <MentionPopover
@@ -973,7 +975,7 @@ export const BotStage: React.FC<BotStageProps> = ({
 
                     {/* Pending attached image thumbnails */}
                     {pendingAttachments.length > 0 && (
-                      <div className="flex flex-wrap items-center gap-2 px-3.5 pt-2.5">
+                      <div className="flex flex-wrap items-center gap-2 px-4 pt-2.5">
                         {pendingAttachments.map((att) => (
                           <div
                             key={att.id}
@@ -1007,96 +1009,135 @@ export const BotStage: React.FC<BotStageProps> = ({
                       </div>
                     )}
 
-                    <textarea
-                      ref={chatInputRef}
-                      rows={2}
-                      value={chatInput}
-                      onPaste={handleComposerPaste}
-                      onChange={(e) =>
-                        updateChatWithCaret(
-                          e.target.value,
-                          e.target.selectionStart
-                        )
-                      }
-                      onKeyDown={(e) => {
-                        if (mentionTrigger && mentionOptions.length > 0) {
-                          if (e.key === 'ArrowDown') {
-                            e.preventDefault()
-                            setMentionIdx(
-                              (i) => (i + 1) % mentionOptions.length
-                            )
-                            return
-                          }
-                          if (e.key === 'ArrowUp') {
-                            e.preventDefault()
-                            setMentionIdx(
-                              (i) =>
-                                (i - 1 + mentionOptions.length) %
-                                mentionOptions.length
-                            )
-                            return
-                          }
-                          if (e.key === 'Enter' || e.key === 'Tab') {
-                            e.preventDefault()
-                            insertMention(mentionOptions[mentionIdx].token)
-                            return
-                          }
-                          if (e.key === 'Escape') {
-                            e.preventDefault()
-                            setMentionTrigger(null)
-                            return
-                          }
-                        }
-                        if (e.key === 'Enter' && !e.shiftKey) {
-                          e.preventDefault()
-                          submitChat()
-                        }
-                      }}
-                      placeholder={`Message ${bot.name}…`}
-                      className="w-full resize-none bg-transparent px-3.5 pt-2.5 text-sm text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:text-neutral-100 dark:placeholder:text-neutral-500"
-                    />
+                    {/* Single sleek Cursor-style pill row: (+) Input ... Model ▾ (🎤) (↑/■) */}
+                    <div className="flex items-end gap-2 px-2 py-1.5">
+                      <div className="relative shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => setComposerMenuOpen((v) => !v)}
+                          className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
+                            composerMenuOpen
+                              ? 'bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-950'
+                              : 'bg-black/[0.05] text-neutral-600 hover:bg-black/[0.09] hover:text-neutral-950 dark:bg-white/[0.08] dark:text-neutral-300 dark:hover:bg-white/[0.14] dark:hover:text-neutral-100'
+                          }`}
+                          title="Add context, image, or tools"
+                          aria-label="Composer actions"
+                        >
+                          <Plus
+                            className={`h-4 w-4 transition-transform ${
+                              composerMenuOpen ? 'rotate-45' : ''
+                            }`}
+                          />
+                        </button>
 
-                    <div className="flex items-center justify-between gap-2 px-2.5 pb-2 pt-0.5">
-                      <div className="flex items-center gap-0.5">
-                        <button
-                          type="button"
-                          onClick={triggerAtSymbol}
-                          className="flex h-7 w-7 items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.07] dark:hover:text-neutral-100"
-                          title="Mention @file, @skill, @bot, @diff, or @errors"
-                        >
-                          <AtSign className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={uploadingImage}
-                          onClick={() => imageInputRef.current?.click()}
-                          className="flex h-7 w-7 items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 disabled:opacity-50 dark:text-neutral-400 dark:hover:bg-white/[0.07] dark:hover:text-neutral-100"
-                          title="Attach image (or Cmd+V paste / drag & drop)"
-                        >
-                          <ImagePlus className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setRightPane('preview')
-                            setInteractMode('annotate')
-                          }}
-                          className="flex h-7 w-7 items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.07] dark:hover:text-neutral-100"
-                          title="Annotate UI in live preview"
-                        >
-                          <Crosshair className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setRightPane('code')}
-                          className="flex h-7 w-7 items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.07] dark:hover:text-neutral-100"
-                          title="Inspect workspace code"
-                        >
-                          <Code2 className="h-3.5 w-3.5" />
-                        </button>
+                        {composerMenuOpen && (
+                          <div className="absolute bottom-10 left-0 z-30 w-44 overflow-hidden rounded-xl border border-black/[0.08] bg-white p-1 shadow-lg dark:border-white/[0.1] dark:bg-[#141417]">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setComposerMenuOpen(false)
+                                triggerAtSymbol()
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-neutral-700 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-200 dark:hover:bg-white/[0.07]"
+                            >
+                              <AtSign className="h-3.5 w-3.5 text-neutral-400" />
+                              Mention Context
+                            </button>
+                            <button
+                              type="button"
+                              disabled={uploadingImage}
+                              onClick={() => {
+                                setComposerMenuOpen(false)
+                                imageInputRef.current?.click()
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-neutral-700 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 disabled:opacity-50 dark:text-neutral-200 dark:hover:bg-white/[0.07]"
+                            >
+                              <ImagePlus className="h-3.5 w-3.5 text-neutral-400" />
+                              {uploadingImage ? 'Uploading…' : 'Attach Image'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setComposerMenuOpen(false)
+                                setRightPane('preview')
+                                setInteractMode('annotate')
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-neutral-700 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-200 dark:hover:bg-white/[0.07]"
+                            >
+                              <Crosshair className="h-3.5 w-3.5 text-neutral-400" />
+                              Annotate UI
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setComposerMenuOpen(false)
+                                setRightPane('code')
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-neutral-700 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-200 dark:hover:bg-white/[0.07]"
+                            >
+                              <Code2 className="h-3.5 w-3.5 text-neutral-400" />
+                              Inspect Code
+                            </button>
+                          </div>
+                        )}
                       </div>
 
-                      <div className="flex items-center gap-1">
+                      <textarea
+                        ref={chatInputRef}
+                        rows={1}
+                        value={chatInput}
+                        onPaste={handleComposerPaste}
+                        onChange={(e) => {
+                          updateChatWithCaret(
+                            e.target.value,
+                            e.target.selectionStart
+                          )
+                          const el = e.target
+                          el.style.height = 'auto'
+                          el.style.height = `${Math.min(el.scrollHeight, 144)}px`
+                        }}
+                        onKeyDown={(e) => {
+                          if (mentionTrigger && mentionOptions.length > 0) {
+                            if (e.key === 'ArrowDown') {
+                              e.preventDefault()
+                              setMentionIdx(
+                                (i) => (i + 1) % mentionOptions.length
+                              )
+                              return
+                            }
+                            if (e.key === 'ArrowUp') {
+                              e.preventDefault()
+                              setMentionIdx(
+                                (i) =>
+                                  (i - 1 + mentionOptions.length) %
+                                  mentionOptions.length
+                              )
+                              return
+                            }
+                            if (e.key === 'Enter' || e.key === 'Tab') {
+                              e.preventDefault()
+                              insertMention(mentionOptions[mentionIdx].token)
+                              return
+                            }
+                            if (e.key === 'Escape') {
+                              e.preventDefault()
+                              setMentionTrigger(null)
+                              return
+                            }
+                          }
+                          if (e.key === 'Enter' && !e.shiftKey) {
+                            e.preventDefault()
+                            submitChat()
+                            if (chatInputRef.current) {
+                              chatInputRef.current.style.height = 'auto'
+                            }
+                          }
+                        }}
+                        placeholder={`Message ${bot.name}…`}
+                        className="max-h-36 min-h-[32px] flex-1 resize-none bg-transparent py-1.5 text-sm leading-5 text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:text-neutral-100 dark:placeholder:text-neutral-500"
+                      />
+
+                      <div className="flex shrink-0 items-center gap-1.5">
                         {bot.runtime !== 'shell' &&
                           bot.runtime !== 'simulated' && (
                             <select
@@ -1105,7 +1146,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                                 void onUpdateModel(e.target.value || null)
                               }
                               title="Select AI model for this Bot"
-                              className="max-w-[150px] cursor-pointer truncate rounded-lg border-0 bg-transparent px-2 py-1 text-[11px] font-medium text-neutral-500 transition-colors hover:bg-black/[0.04] hover:text-neutral-900 focus:outline-none dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+                              className="max-w-[165px] cursor-pointer truncate rounded-lg border-0 bg-transparent px-1.5 py-1 text-xs font-medium text-neutral-500 transition-colors hover:bg-black/[0.04] hover:text-neutral-900 focus:outline-none dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
                             >
                               <option value="">Default</option>
                               {bot.model &&
@@ -1129,10 +1170,10 @@ export const BotStage: React.FC<BotStageProps> = ({
                           <button
                             type="button"
                             onClick={voice.toggle}
-                            className={`flex h-7 w-7 items-center justify-center rounded-full transition-colors ${
+                            className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
                               voice.listening
                                 ? 'bg-rose-50 text-rose-600 animate-pulse dark:bg-rose-500/20 dark:text-rose-300'
-                                : 'text-neutral-500 hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.07] dark:hover:text-neutral-100'
+                                : 'bg-black/[0.05] text-neutral-600 hover:bg-black/[0.09] hover:text-neutral-950 dark:bg-white/[0.08] dark:text-neutral-300 dark:hover:bg-white/[0.14] dark:hover:text-neutral-100'
                             }`}
                             title={
                               voice.listening ? 'Stop voice input' : 'Talk to Bot'
@@ -1145,16 +1186,32 @@ export const BotStage: React.FC<BotStageProps> = ({
                             )}
                           </button>
                         )}
-                        <button
-                          type="submit"
-                          disabled={
-                            !chatInput.trim() && pendingAttachments.length === 0
-                          }
-                          className="flex h-7 w-7 items-center justify-center rounded-full bg-neutral-950 text-white transition-colors hover:bg-neutral-800 disabled:opacity-35 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white"
-                          title="Send"
-                        >
-                          <ArrowUp className="h-3.5 w-3.5" />
-                        </button>
+
+                        {!chatInput.trim() &&
+                        pendingAttachments.length === 0 &&
+                        (bot.status === 'thinking' ||
+                          bot.status === 'coding' ||
+                          bot.status === 'inspecting_ui') ? (
+                          <button
+                            type="button"
+                            onClick={onStop}
+                            className="flex h-8 w-8 items-center justify-center rounded-full bg-neutral-950 text-white transition-colors hover:bg-neutral-800 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white"
+                            title="Stop Bot"
+                          >
+                            <Square className="h-3 w-3 fill-current" />
+                          </button>
+                        ) : (
+                          <button
+                            type="submit"
+                            disabled={
+                              !chatInput.trim() && pendingAttachments.length === 0
+                            }
+                            className="flex h-8 w-8 items-center justify-center rounded-full bg-neutral-950 text-white transition-colors hover:bg-neutral-800 disabled:opacity-35 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white"
+                            title="Send"
+                          >
+                            <ArrowUp className="h-4 w-4" />
+                          </button>
+                        )}
                       </div>
                     </div>
                   </form>

@@ -20,9 +20,11 @@ import {
   History,
   ImagePlus,
   ListTodo,
+  Maximize2,
   MessageSquare,
   Mic,
   MicOff,
+  Minimize2,
   MousePointerClick,
   PanelRightClose,
   Pause,
@@ -68,6 +70,8 @@ import {
 import { PinnedTasksBar, TasksInspectorPane } from './TaskPanel'
 import { TerminalPane } from './TerminalPane'
 
+export type RightPaneMode = 'hidden' | 'tasks' | 'preview' | 'code'
+
 function flattenTreeFiles(nodes: FileTreeNode[]): string[] {
   const out: string[] = []
   const walk = (list: FileTreeNode[]) => {
@@ -89,6 +93,8 @@ interface BotStageProps {
   runtimes: RuntimeInfo[]
   skills: SkillConfig[]
   theme: 'light' | 'dark'
+  rightPane: RightPaneMode
+  onChangeRightPane: (pane: RightPaneMode) => void
   terminalLog: string
   viewportFrame?: string
   onSelectBot: (botId: string) => void
@@ -142,6 +148,8 @@ export const BotStage: React.FC<BotStageProps> = ({
   runtimes,
   skills,
   theme,
+  rightPane,
+  onChangeRightPane,
   terminalLog,
   viewportFrame,
   onSelectBot,
@@ -185,9 +193,7 @@ export const BotStage: React.FC<BotStageProps> = ({
     /^https?:\/\//i.test(bot.preview_url)
 
   const [centerTab, setCenterTab] = useState<'chat' | 'terminal'>('chat')
-  const [rightPane, setRightPane] = useState<
-    'hidden' | 'tasks' | 'preview' | 'code'
-  >(hasLiveUrl ? 'preview' : 'hidden')
+  const setRightPane = onChangeRightPane
   const [inspectorWidthPct, setInspectorWidthPct] = useState<number>(() => {
     const raw = window.localStorage.getItem('flock:inspector_width_pct')
     const num = raw ? Number(raw) : NaN
@@ -741,62 +747,6 @@ export const BotStage: React.FC<BotStageProps> = ({
           >
             <Square className="h-3 w-3" />
           </button>
-
-          <span className="mx-0.5 h-4 w-px bg-slate-200 dark:bg-white/10" />
-
-          {/* Right Inspector Panel Switcher: Tasks | Preview | Code */}
-          <div className="flex shrink-0 items-center rounded-lg border border-slate-200/90 bg-[#FAFAFA] p-0.5 text-[11px] dark:border-white/10 dark:bg-slate-900">
-            <button
-              type="button"
-              onClick={() =>
-                setRightPane((p) => (p === 'tasks' ? 'hidden' : 'tasks'))
-              }
-              className={`flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors ${
-                rightPane === 'tasks'
-                  ? 'bg-white font-medium text-neutral-900 shadow-2xs dark:bg-white/[0.1] dark:text-neutral-200'
-                  : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
-              }`}
-              title="Toggle delegated Tasks panel"
-            >
-              <ListTodo className="h-3 w-3" />
-              Tasks
-              {childTasks.length > 0 && (
-                <span className="rounded bg-black/[0.06] px-1 font-mono text-[10px] dark:bg-white/[0.1]">
-                  {childTasks.length}
-                </span>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setRightPane((p) => (p === 'preview' ? 'hidden' : 'preview'))
-              }
-              className={`flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors ${
-                rightPane === 'preview'
-                  ? 'bg-white font-medium text-neutral-900 dark:text-neutral-100 shadow-2xs dark:bg-white/[0.1] dark:text-neutral-200'
-                  : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
-              }`}
-              title="Toggle live Chromium preview & Skydive annotations"
-            >
-              <Eye className="h-3 w-3" />
-              Preview
-            </button>
-            <button
-              type="button"
-              onClick={() =>
-                setRightPane((p) => (p === 'code' ? 'hidden' : 'code'))
-              }
-              className={`flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors ${
-                rightPane === 'code'
-                  ? 'bg-white font-medium text-neutral-900 dark:text-neutral-100 shadow-2xs dark:bg-white/[0.1] dark:text-neutral-200'
-                  : 'text-slate-500 hover:text-slate-800 dark:text-slate-400'
-              }`}
-              title="Toggle workspace file tree & code editor"
-            >
-              <Code2 className="h-3 w-3" />
-              Code
-            </button>
-          </div>
         </div>
       </header>
 
@@ -1257,6 +1207,77 @@ export const BotStage: React.FC<BotStageProps> = ({
               inspectorMaximized ? 'flex-1 border-l-0' : 'shrink-0'
             }`}
           >
+            {/* Unified Right Sidebar Tab Switcher */}
+            <div className="flex h-9 shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] bg-white px-2.5 dark:border-white/[0.08] dark:bg-[#0F0F12]">
+              <div className="flex items-center gap-0.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => setRightPane('tasks')}
+                  className={`flex items-center gap-1 rounded-md px-2 py-1 transition-colors ${
+                    rightPane === 'tasks'
+                      ? 'bg-black/[0.06] font-medium text-neutral-950 dark:bg-white/[0.1] dark:text-neutral-100'
+                      : 'text-neutral-500 hover:bg-black/[0.03] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100'
+                  }`}
+                >
+                  <ListTodo className="h-3 w-3" />
+                  Tasks
+                  {childTasks.length > 0 && (
+                    <span className="rounded bg-black/[0.06] px-1 font-mono text-[10px] dark:bg-white/[0.1]">
+                      {childTasks.length}
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRightPane('code')}
+                  className={`flex items-center gap-1 rounded-md px-2 py-1 transition-colors ${
+                    rightPane === 'code'
+                      ? 'bg-black/[0.06] font-medium text-neutral-950 dark:bg-white/[0.1] dark:text-neutral-100'
+                      : 'text-neutral-500 hover:bg-black/[0.03] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100'
+                  }`}
+                >
+                  <Code2 className="h-3 w-3" />
+                  Code
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRightPane('preview')}
+                  className={`flex items-center gap-1 rounded-md px-2 py-1 transition-colors ${
+                    rightPane === 'preview'
+                      ? 'bg-black/[0.06] font-medium text-neutral-950 dark:bg-white/[0.1] dark:text-neutral-100'
+                      : 'text-neutral-500 hover:bg-black/[0.03] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100'
+                  }`}
+                >
+                  <Eye className="h-3 w-3" />
+                  Preview
+                </button>
+              </div>
+
+              <div className="flex items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={() => setInspectorMaximized((v) => !v)}
+                  className="flex h-6 w-6 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+                  title={inspectorMaximized ? 'Restore split view' : 'Expand panel'}
+                >
+                  {inspectorMaximized ? (
+                    <Minimize2 className="h-3.5 w-3.5" />
+                  ) : (
+                    <Maximize2 className="h-3.5 w-3.5" />
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setRightPane('hidden')}
+                  className="flex h-6 w-6 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+                  title="Collapse right sidebar (⌘\)"
+                >
+                  <PanelRightClose className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            </div>
+
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             {rightPane === 'tasks' ? (
               <TasksInspectorPane
                 parentBot={bot}
@@ -1424,6 +1445,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                 />
               </div>
             )}
+            </div>
           </aside>
         )}
       </div>

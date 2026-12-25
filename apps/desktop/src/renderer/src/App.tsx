@@ -1,9 +1,19 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
-import { Bot, Minimize2, Moon, Plus, Search, Settings, Sun } from 'lucide-react'
+import {
+  Bot,
+  Minimize2,
+  Moon,
+  PanelLeft,
+  PanelRight,
+  Plus,
+  Search,
+  Settings,
+  Sun
+} from 'lucide-react'
 import { useDaemon } from './hooks/useDaemon'
 import { useSettings } from './hooks/useSettings'
 import { BotSidebar } from './components/BotSidebar'
-import { BotStage } from './components/BotStage'
+import { BotStage, type RightPaneMode } from './components/BotStage'
 import { NewBotModal } from './components/NewBotModal'
 import { SettingsPage, type SettingsTab } from './components/SettingsPage'
 import { RemoteAuthGate } from './components/RemoteAuthGate'
@@ -92,7 +102,21 @@ export const App: React.FC = () => {
   const [hudMode, setHudMode] = useState(false)
   const [routinesOpen, setRoutinesOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [leftSidebarOpen, setLeftSidebarOpen] = useState(true)
+  const [rightPane, setRightPane] = useState<RightPaneMode>('hidden')
+  const [lastRightPane, setLastRightPane] = useState<'tasks' | 'preview' | 'code'>('tasks')
   const [skills, setSkills] = useState<SkillConfig[]>([])
+
+  const handleChangeRightPane = (pane: RightPaneMode) => {
+    setRightPane(pane)
+    if (pane !== 'hidden') {
+      setLastRightPane(pane)
+    }
+  }
+
+  const toggleRightSidebar = () => {
+    setRightPane((cur) => (cur === 'hidden' ? lastRightPane : 'hidden'))
+  }
   const [runtimes, setRuntimes] = useState<RuntimeInfo[]>([])
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     const saved = window.localStorage.getItem(THEME_STORAGE_KEY)
@@ -189,7 +213,7 @@ export const App: React.FC = () => {
     prevBotIdsRef.current = new Set(bots.map((b) => b.id))
   }, [bots])
 
-  // Global shortcuts: ⌘K (Command Palette), ⌘N (New Bot Modal), ⌘, (Settings)
+  // Global shortcuts: ⌘K (Command Palette), ⌘N (New Bot), ⌘, (Settings), ⌘B (Left Sidebar), ⌘\ (Right Sidebar)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
@@ -203,6 +227,12 @@ export const App: React.FC = () => {
         e.preventDefault()
         setSettingsOpen(false)
         setNewBotModalOpen(true)
+      } else if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'b') {
+        e.preventDefault()
+        setLeftSidebarOpen((v) => !v)
+      } else if ((e.metaKey || e.ctrlKey) && e.key === '\\') {
+        e.preventDefault()
+        setRightPane((cur) => (cur === 'hidden' ? lastRightPane : 'hidden'))
       } else if (e.key === 'Escape' && !paletteOpen) {
         if (routinesOpen) {
           setRoutinesOpen(false)
@@ -215,7 +245,7 @@ export const App: React.FC = () => {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [routinesOpen, settingsOpen, newBotModalOpen, paletteOpen])
+  }, [routinesOpen, settingsOpen, newBotModalOpen, paletteOpen, lastRightPane])
 
   const handleDispatch = (req: CreateBotRequest) => {
     pendingAutoSelectRef.current = true
@@ -294,11 +324,25 @@ export const App: React.FC = () => {
     <div className="flex h-full w-full flex-col overflow-hidden bg-white text-neutral-900 dark:bg-[#09090B] dark:text-neutral-100">
       {/* UNIFIED FULL-WIDTH TOP TITLEBAR (Draggable across full window width) */}
       <header
-        className={`titlebar-drag flex h-[38px] shrink-0 items-center justify-between border-b border-black/[0.06] bg-[#FAFAFA] pr-3 dark:border-white/[0.06] dark:bg-[#0F0F12] ${
-          isMacDesktop ? 'pl-[78px]' : 'pl-3.5'
+        className={`titlebar-drag flex h-[38px] shrink-0 items-center justify-between border-b border-black/[0.06] bg-[#FAFAFA] pr-2.5 dark:border-white/[0.06] dark:bg-[#0F0F12] ${
+          isMacDesktop ? 'pl-[78px]' : 'pl-2.5'
         }`}
       >
-        <div className="flex items-center gap-2">
+        <div className="titlebar-no-drag flex items-center gap-2">
+          {!isOnboarding && (
+            <button
+              type="button"
+              onClick={() => setLeftSidebarOpen((v) => !v)}
+              className={`flex h-6 w-6 items-center justify-center rounded-md transition-colors ${
+                leftSidebarOpen
+                  ? 'text-neutral-600 hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-300 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100'
+                  : 'bg-black/[0.06] text-neutral-950 dark:bg-white/[0.1] dark:text-neutral-100'
+              }`}
+              title={leftSidebarOpen ? 'Collapse Left Sidebar (⌘B)' : 'Expand Left Sidebar (⌘B)'}
+            >
+              <PanelLeft className="h-3.5 w-3.5" />
+            </button>
+          )}
           <span
             className={`h-1.5 w-1.5 rounded-full ${
               isOnboarding
@@ -386,12 +430,39 @@ export const App: React.FC = () => {
               HUD
             </button>
           )}
+
+          {!isOnboarding && selectedBot && (
+            <>
+              <span className="mx-0.5 h-3.5 w-px bg-black/[0.08] dark:bg-white/[0.1]" />
+              <button
+                type="button"
+                onClick={toggleRightSidebar}
+                className={`relative flex h-6 w-6 items-center justify-center rounded-md transition-colors ${
+                  rightPane !== 'hidden'
+                    ? 'bg-black/[0.08] text-neutral-950 dark:bg-white/[0.12] dark:text-neutral-100'
+                    : 'text-neutral-500 hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100'
+                }`}
+                title={
+                  rightPane !== 'hidden'
+                    ? 'Collapse Right Sidebar (⌘\\)'
+                    : 'Expand Right Sidebar — Tasks / Code / Preview (⌘\\)'
+                }
+                aria-label="Toggle Right Sidebar"
+              >
+                <PanelRight className="h-3.5 w-3.5" />
+                {rightPane === 'hidden' &&
+                  bots.some((b) => b.parent_bot_id === selectedBot.id) && (
+                    <span className="absolute right-0.5 top-0.5 h-1.5 w-1.5 rounded-full bg-neutral-900 dark:bg-neutral-100" />
+                  )}
+              </button>
+            </>
+          )}
         </div>
       </header>
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* LEFT SIDEBAR: Hidden during first-launch onboarding until first Bot is created */}
-        {!isOnboarding && (
+        {/* LEFT SIDEBAR: Hidden during first-launch onboarding or when collapsed */}
+        {!isOnboarding && leftSidebarOpen && (
           <BotSidebar
             bots={bots}
             selectedBotId={selectedBot ? selectedBot.id : null}
@@ -419,7 +490,7 @@ export const App: React.FC = () => {
           />
         )}
 
-        {/* CENTER STAGE (+ Collapsible Right Preview/Code Pane) */}
+        {/* CENTER STAGE (+ Collapsible Right Tasks/Code/Preview Sidebar) */}
         <main className="relative flex min-w-0 flex-1 overflow-hidden">
           {selectedBot && !isOnboarding ? (
             <BotStage
@@ -428,6 +499,8 @@ export const App: React.FC = () => {
               runtimes={runtimes}
               skills={skills}
               theme={theme}
+              rightPane={rightPane}
+              onChangeRightPane={handleChangeRightPane}
               terminalLog={terminalLogs[selectedBot.id] ?? ''}
               viewportFrame={viewportFrames[selectedBot.id]}
               onSelectBot={selectSession}

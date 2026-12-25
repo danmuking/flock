@@ -547,41 +547,7 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
 
   return (
     <div className="flex h-full flex-col bg-white dark:bg-[#09090B]">
-      {/* Cursor-style Top Tab Bar (`✓ Tasks` + `+` + Close) */}
-      <div className="flex h-10 shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] bg-[#FAFAFA] px-2.5 dark:border-white/[0.08] dark:bg-[#0F0F12]">
-        <div className="flex items-center gap-1">
-          <div className="flex items-center gap-1.5 rounded-lg bg-black/[0.05] px-2.5 py-1 text-xs font-medium text-neutral-900 dark:bg-white/[0.08] dark:text-neutral-100">
-            <Check className="h-3.5 w-3.5 opacity-80" />
-            <span>Tasks</span>
-            <span className="font-mono text-[10px] text-neutral-500 dark:text-neutral-400">
-              {tasks.length}
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setShowCreate((v) => !v)}
-            className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${
-              showCreate
-                ? 'bg-neutral-950 text-white dark:bg-neutral-100 dark:text-neutral-950'
-                : 'text-neutral-500 hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.07] dark:hover:text-neutral-100'
-            }`}
-            title="Dispatch new task under this Bot"
-          >
-            <Plus className="h-3.5 w-3.5" />
-          </button>
-        </div>
-
-        <button
-          type="button"
-          onClick={onClose}
-          className="flex h-7 w-7 items-center justify-center rounded-md text-neutral-400 hover:bg-black/[0.05] hover:text-neutral-700 dark:hover:bg-white/[0.08] dark:hover:text-neutral-200"
-          title="Close Tasks panel"
-        >
-          <PanelRightClose className="h-3.5 w-3.5" />
-        </button>
-      </div>
-
-      {/* Search & Filter Strip */}
+      {/* Search, Filter & Dispatch Strip */}
       <div className="flex shrink-0 items-center gap-1.5 border-b border-black/[0.05] px-3 py-2 dark:border-white/[0.06]">
         <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-black/[0.08] bg-[#FAFAFA] px-2.5 py-1 dark:border-white/[0.08] dark:bg-[#0F0F12]">
           <Search className="h-3 w-3 shrink-0 text-neutral-400" />
@@ -612,6 +578,18 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
           title={activeOnly ? 'Showing open tasks' : 'Filter open tasks only'}
         >
           <Filter className="h-3 w-3" />
+        </button>
+        <button
+          type="button"
+          onClick={() => setShowCreate((v) => !v)}
+          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-colors ${
+            showCreate
+              ? 'border-neutral-900 bg-neutral-950 text-white dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-950'
+              : 'border-black/[0.08] bg-white text-neutral-600 hover:text-neutral-950 dark:border-white/[0.08] dark:bg-[#0F0F12] dark:text-neutral-300 dark:hover:text-neutral-100'
+          }`}
+          title="Dispatch new task under this Bot"
+        >
+          <Plus className="h-3.5 w-3.5" />
         </button>
       </div>
 

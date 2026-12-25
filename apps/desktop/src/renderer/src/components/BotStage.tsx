@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowUp,
@@ -321,10 +321,10 @@ export const BotStage: React.FC<BotStageProps> = ({
     }
   }, [bot.id, bot.preview_url, onFetchFileTree])
 
-  // Auto-scroll AI chat stream when new steps arrive
+  // Auto-scroll AI chat stream when new steps arrive or model starts streaming
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [bot.steps.length, bot.id])
+  }, [bot.steps.length, bot.status, bot.id])
 
   useEffect(() => {
     if (!tracePlaying || traceFrames.length <= 1) return
@@ -609,9 +609,24 @@ export const BotStage: React.FC<BotStageProps> = ({
   const parentBot = bot.parent_bot_id
     ? bots.find((b) => b.id === bot.parent_bot_id) ?? null
     : null
-  const childTasks = bots
-    .filter((b) => b.parent_bot_id === bot.id)
-    .sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
+  const childTasks = useMemo(() => {
+    const descendants: BotState[] = []
+    const queue = [bot.id]
+    const visited = new Set<string>([bot.id])
+    while (queue.length > 0) {
+      const currentId = queue.shift()!
+      for (const b of bots) {
+        if (b.parent_bot_id === currentId && !visited.has(b.id)) {
+          visited.add(b.id)
+          descendants.push(b)
+          queue.push(b.id)
+        }
+      }
+    }
+    return descendants.sort(
+      (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)
+    )
+  }, [bots, bot.id])
 
   return (
     <div
@@ -816,11 +831,11 @@ export const BotStage: React.FC<BotStageProps> = ({
           ) : (
             <>
               {/* Centered AI Conversation Stream */}
-              <div className="flex-1 overflow-y-auto px-6 py-6">
-                <div className="mx-auto flex w-full max-w-3xl flex-col gap-4">
+              <div className="flex-1 overflow-x-hidden overflow-y-auto px-6 py-6">
+                <div className="mx-auto flex w-full max-w-3xl min-w-0 flex-col gap-4">
                   {/* Goal Context Header Card (hidden for newly created Idle Bots until first message) */}
                   {bot.goal.trim() ? (
-                    <div className="rounded-2xl border border-black/[0.07] bg-[#FAFAFA] px-4 py-3 dark:border-white/[0.07] dark:bg-[#0F0F12]">
+                    <div className="min-w-0 overflow-hidden rounded-2xl border border-black/[0.07] bg-[#FAFAFA] px-4 py-3 dark:border-white/[0.07] dark:bg-[#0F0F12]">
                       <div className="flex items-center justify-between gap-2 text-[11px] text-neutral-500 dark:text-neutral-400">
                         <span className="flex items-center gap-1.5 font-medium text-neutral-900 dark:text-neutral-100">
                           {parentBot ? (
@@ -837,7 +852,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                           {bot.model ? ` · ${bot.model}` : ''}
                         </span>
                       </div>
-                      <p className="mt-1 text-sm font-medium text-neutral-950 dark:text-neutral-100">
+                      <p className="mt-1 break-words text-sm font-medium text-neutral-950 [overflow-wrap:anywhere] dark:text-neutral-100">
                         {bot.goal}
                       </p>
                     </div>
@@ -860,9 +875,11 @@ export const BotStage: React.FC<BotStageProps> = ({
                     </div>
                   ) : null}
 
-                  {/* Structured Conversation Stream (Markdown + Copyable Code + Collapsible Activity + Rewind) */}
+                  {/* Structured Conversation Stream (Markdown + Copyable Code + Thinking/Tool Cards + Live Indicator) */}
                   <ChatMessageStream
                     botName={bot.name}
+                    botStatus={bot.status}
+                    botSummary={bot.summary}
                     steps={bot.steps}
                     checkpoints={bot.checkpoints ?? []}
                     rewindingId={rewindingId}

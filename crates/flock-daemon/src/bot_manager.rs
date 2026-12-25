@@ -2119,6 +2119,22 @@ impl BotManager {
                         });
                     }
 
+                    if let Some(thought) = parsed.thinking_text {
+                        let mgr_c = mgr_bg.clone();
+                        let id_c = bot_id_bg.clone();
+                        rt_handle.spawn(async move {
+                            mgr_c.append_thinking_chunk(&id_c, thought).await;
+                        });
+                    }
+
+                    if let Some(subtask) = parsed.subagent_task {
+                        let mgr_c = mgr_bg.clone();
+                        let id_c = bot_id_bg.clone();
+                        rt_handle.spawn(async move {
+                            mgr_c.sync_native_subagent_task(&id_c, subtask).await;
+                        });
+                    }
+
                     if let Some(tool_msg) = parsed.tool_activity {
                         let mgr_c = mgr_bg.clone();
                         let id_c = bot_id_bg.clone();
@@ -2190,6 +2206,7 @@ impl BotManager {
                             chunk: format!("{stderr_text}\r\n"),
                         });
                     }
+                    manager.finalize_native_subagent_tasks(&bot_id, ok).await;
                     if !ok && !emitted_reply {
                         let msg = if stderr_text.trim().is_empty() {
                             "CLI exited with a non-zero status without output.".to_string()
@@ -2230,6 +2247,7 @@ impl BotManager {
                     }
                 }
                 Ok(Err(err)) => {
+                    manager.finalize_native_subagent_tasks(&bot_id, false).await;
                     manager
                         .push_step(
                             &bot_id,
@@ -2241,6 +2259,7 @@ impl BotManager {
                         .await;
                 }
                 Err(join_err) => {
+                    manager.finalize_native_subagent_tasks(&bot_id, false).await;
                     manager
                         .push_step(
                             &bot_id,
@@ -2253,6 +2272,205 @@ impl BotManager {
                 }
             }
         });
+    }
+
+    /// Appends or coalesces a streaming thinking/reasoning chunk into the latest `"thinking"` step.
+    async fn append_thinking_chunk(&self, bot_id: &str, chunk: String) {
+        let trimmed = chunk.trim();
+        if trimmed.is_empty() {
+            return;
+        }
+        let mut map = self.bots.write().await;
+        let Some(entry) = map.get_mut(bot_id) else {
+            return;
+        };
+        let now = Utc::now();
+        entry.state.status = BotStatus::Thinking;
+        entry.state.updated_at = now;
+        entry.state.summary = format!("Thinking: {}", truncate(trimmed, 68));
+
+        if let Some(last) = entry.state.steps.last_mut() {
+            if last.kind == "thinking" {
+                if !last.text.ends_with(trimmed) {
+                    if !last.text.is_empty() && !last.text.ends_with('\n') && !trimmed.starts_with('\n') {
+                        last.text.push('\n');
+                    }
+                    last.text.push_str(trimmed);
+                    last.timestamp = now;
+                    let _ = self.storage.upsert_bot(&entry.state);
+                    let _ = self.events.send(ServerEvent::BotUpdated {
+                        bot: entry.state.clone(),
+                    });
+                }
+                return;
+            }
+        }
+
+        let step = BotTimelineStep {
+            id: Uuid::new_v4().to_string(),
+            kind: "thinking".into(),
+            text: trimmed.to_string(),
+            attachments: vec![],
+            timestamp: now,
+        };
+        entry.state.steps.push(step.clone());
+        let snapshot = entry.state.clone();
+        let _ = self.storage.upsert_bot(&snapshot);
+        let _ = self.storage.insert_step(bot_id, &step);
+        let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
+    }
+
+    /// Mirrors a native CLI sub-agent / `Task` tool call into `self.bots` under `parent_bot_id`
+    /// so it stays live-synced in the right-hand Tasks panel and pinned Tasks bar.
+    async fn sync_native_subagent_task(&self, parent_bot_id: &str, task: ParsedSubagentTask) {
+        let prefix = &parent_bot_id[..8.min(parent_bot_id.len())];
+        let clean_call_id: String = task
+            .call_id
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .take(36)
+            .collect();
+        let child_id = format!(
+            "subtask-{}-{}",
+            prefix,
+            if clean_call_id.is_empty() {
+                Uuid::new_v4().to_string()
+            } else {
+                clean_call_id
+            }
+        );
+
+        let now = Utc::now();
+        let snapshot = {
+            let mut map = self.bots.write().await;
+            if let Some(existing) = map.get_mut(&child_id) {
+                existing.state.status = if task.failed {
+                    BotStatus::Error
+                } else if task.completed {
+                    BotStatus::Done
+                } else {
+                    BotStatus::Coding
+                };
+                if let Some(summary) = task.summary.filter(|s| !s.trim().is_empty()) {
+                    existing.state.summary = truncate(&summary, 120);
+                    let step = BotTimelineStep {
+                        id: Uuid::new_v4().to_string(),
+                        kind: if task.failed { "error" } else { "bot" }.into(),
+                        text: summary,
+                        attachments: vec![],
+                        timestamp: now,
+                    };
+                    existing.state.steps.push(step.clone());
+                    let _ = self.storage.insert_step(&child_id, &step);
+                } else if task.completed {
+                    existing.state.summary = "Sub-agent task completed".into();
+                }
+                existing.state.updated_at = now;
+                let snap = existing.state.clone();
+                let _ = self.storage.upsert_bot(&snap);
+                Some(snap)
+            } else {
+                let Some(parent_state) = map.get(parent_bot_id).map(|e| e.state.clone()) else {
+                    return;
+                };
+                let status = if task.failed {
+                    BotStatus::Error
+                } else if task.completed {
+                    BotStatus::Done
+                } else {
+                    BotStatus::Coding
+                };
+                let summary = task
+                    .summary
+                    .clone()
+                    .filter(|s| !s.trim().is_empty())
+                    .map(|s| truncate(&s, 120))
+                    .unwrap_or_else(|| truncate(&task.goal, 80));
+                let init_step = BotTimelineStep {
+                    id: Uuid::new_v4().to_string(),
+                    kind: "system".into(),
+                    text: format!("Delegated by {}: {}", parent_state.name, task.goal),
+                    attachments: vec![],
+                    timestamp: now,
+                };
+                let child_state = BotState {
+                    id: child_id.clone(),
+                    name: truncate(&task.name, 48),
+                    goal: task.goal,
+                    runtime: parent_state.runtime,
+                    model: parent_state.model,
+                    status,
+                    sandbox_mode: parent_state.sandbox_mode,
+                    parent_bot_id: Some(parent_bot_id.to_string()),
+                    depends_on: vec![],
+                    repo_path: parent_state.repo_path,
+                    workdir: parent_state.workdir,
+                    branch: parent_state.branch,
+                    is_worktree: parent_state.is_worktree,
+                    preview_url: parent_state.preview_url,
+                    cdp_connected: false,
+                    cdp_port: None,
+                    summary,
+                    pending_approval: None,
+                    rate_limited: false,
+                    diff_files: 0,
+                    diff_additions: 0,
+                    diff_deletions: 0,
+                    steps: vec![init_step.clone()],
+                    checkpoints: vec![],
+                    annotations: vec![],
+                    bot_highlights: vec![],
+                    created_at: now,
+                    updated_at: now,
+                };
+                let _ = self.storage.upsert_bot(&child_state);
+                let _ = self.storage.insert_step(&child_id, &init_step);
+                map.insert(
+                    child_id.clone(),
+                    LiveBotEntry {
+                        state: child_state.clone(),
+                        custom_command: None,
+                        enable_cdp: Some(false),
+                        pty: None,
+                        cli_session_id: None,
+                        cdp: None,
+                        trace: VecDeque::with_capacity(4),
+                        verify_attempts: 0,
+                        notified_parent: true,
+                    },
+                );
+                Some(child_state)
+            }
+        };
+
+        if let Some(bot) = snapshot {
+            let _ = self.events.send(ServerEvent::BotUpdated { bot });
+        }
+    }
+
+    async fn finalize_native_subagent_tasks(&self, parent_bot_id: &str, ok: bool) {
+        let prefix = format!("subtask-{}-", &parent_bot_id[..8.min(parent_bot_id.len())]);
+        let now = Utc::now();
+        let updates: Vec<BotState> = {
+            let mut map = self.bots.write().await;
+            let mut changed = Vec::new();
+            for entry in map.values_mut() {
+                if entry.state.id.starts_with(&prefix)
+                    && entry.state.parent_bot_id.as_deref() == Some(parent_bot_id)
+                    && entry.state.status.is_active()
+                {
+                    entry.state.status = if ok { BotStatus::Done } else { BotStatus::Error };
+                    entry.state.updated_at = now;
+                    let snap = entry.state.clone();
+                    let _ = self.storage.upsert_bot(&snap);
+                    changed.push(snap);
+                }
+            }
+            changed
+        };
+        for bot in updates {
+            let _ = self.events.send(ServerEvent::BotUpdated { bot });
+        }
     }
 
     async fn apply_cli_signal(&self, bot_id: &str, signal: crate::cli_parser::ParsedCliSignal) {
@@ -2614,12 +2832,89 @@ fn build_structured_cli_invocation(
     (program, args)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ParsedSubagentTask {
+    call_id: String,
+    name: String,
+    goal: String,
+    completed: bool,
+    failed: bool,
+    summary: Option<String>,
+}
+
 #[derive(Default, Debug, PartialEq, Eq)]
 struct ParsedStructuredLine {
     session_id: Option<String>,
+    thinking_text: Option<String>,
     assistant_text: Option<String>,
     tool_activity: Option<String>,
+    subagent_task: Option<ParsedSubagentTask>,
     error_text: Option<String>,
+}
+
+fn format_tool_label(raw_name: &str, args: Option<&serde_json::Value>) -> String {
+    let clean_raw = raw_name
+        .trim_end_matches("ToolCall")
+        .trim_end_matches("tool_call")
+        .trim();
+    let lower = clean_raw.to_ascii_lowercase();
+    let display_name = match lower.as_str() {
+        "shell" | "bash" | "run_terminal_cmd" | "run_command" | "terminal" => "Shell",
+        "read" | "read_file" | "view_file" => "Read",
+        "edit" | "edit_file" | "replace_file_content" | "str_replace" => "Edit",
+        "write" | "write_file" | "write_to_file" => "Write",
+        "grep" | "ripgrep" | "search" | "codebase_search" => "Search",
+        "glob" | "ls" | "list_dir" | "find_files" => "List",
+        "task" | "agent" | "subagent" => "Task",
+        "websearch" | "web_search" | "google_search" => "Web Search",
+        "webfetch" | "web_fetch" | "browse" => "Fetch",
+        "mcp" => "MCP",
+        _ => {
+            if clean_raw.is_empty() {
+                "Tool"
+            } else {
+                clean_raw
+            }
+        }
+    };
+
+    let target = args.and_then(|a| {
+        for key in [
+            "command",
+            "cmd",
+            "file_path",
+            "path",
+            "target_file",
+            "pattern",
+            "glob_pattern",
+            "query",
+            "url",
+            "description",
+            "tool_name",
+            "name",
+        ] {
+            if let Some(s) = a.get(key).and_then(|v| v.as_str()) {
+                let t = s.trim();
+                if !t.is_empty() {
+                    return Some(truncate(t, 76));
+                }
+            }
+        }
+        None
+    });
+
+    match target {
+        Some(t) => format!("{display_name}: {t}"),
+        None => display_name.to_string(),
+    }
+}
+
+fn is_subagent_tool_name(raw: &str) -> bool {
+    let lower = raw
+        .trim_end_matches("ToolCall")
+        .trim_end_matches("tool_call")
+        .to_ascii_lowercase();
+    matches!(lower.as_str(), "task" | "subagent" | "agent" | "dispatch_subagent")
 }
 
 fn extract_content_text(val: &serde_json::Value) -> Option<String> {
@@ -2696,16 +2991,69 @@ fn parse_structured_cli_line(line: &str) -> ParsedStructuredLine {
                 out.error_text = Some(msg.to_string());
             }
         }
+        "thinking" | "reasoning" => {
+            let text = val
+                .get("text")
+                .or_else(|| val.get("thinking"))
+                .or_else(|| val.get("content"))
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            if let Some(t) = text {
+                out.thinking_text = Some(t.to_string());
+            }
+        }
         "assistant" => {
             if let Some(msg) = val.get("message") {
                 if let Some(content) = msg.get("content") {
                     if let Some(arr) = content.as_array() {
+                        let mut thoughts = Vec::new();
                         for item in arr {
-                            if item.get("type").and_then(|v| v.as_str()) == Some("tool_use") {
+                            let item_type = item.get("type").and_then(|v| v.as_str()).unwrap_or("");
+                            if item_type == "thinking" || item_type == "reasoning" {
+                                if let Some(t) = item
+                                    .get("thinking")
+                                    .or_else(|| item.get("text"))
+                                    .and_then(|v| v.as_str())
+                                    .map(str::trim)
+                                    .filter(|s| !s.is_empty())
+                                {
+                                    thoughts.push(t.to_string());
+                                }
+                            } else if item_type == "tool_use" {
                                 if let Some(name) = item.get("name").and_then(|v| v.as_str()) {
-                                    out.tool_activity = Some(format!("Running tool: {name}"));
+                                    let input = item.get("input");
+                                    out.tool_activity = Some(format_tool_label(name, input));
+                                    if is_subagent_tool_name(name) {
+                                        let call_id = item
+                                            .get("id")
+                                            .and_then(|v| v.as_str())
+                                            .unwrap_or("task")
+                                            .to_string();
+                                        let desc = input
+                                            .and_then(|i| i.get("description").or_else(|| i.get("name")))
+                                            .and_then(|v| v.as_str())
+                                            .unwrap_or("Sub-agent Task")
+                                            .to_string();
+                                        let prompt = input
+                                            .and_then(|i| i.get("prompt").or_else(|| i.get("goal")))
+                                            .and_then(|v| v.as_str())
+                                            .unwrap_or(&desc)
+                                            .to_string();
+                                        out.subagent_task = Some(ParsedSubagentTask {
+                                            call_id,
+                                            name: desc,
+                                            goal: prompt,
+                                            completed: false,
+                                            failed: false,
+                                            summary: None,
+                                        });
+                                    }
                                 }
                             }
+                        }
+                        if !thoughts.is_empty() {
+                            out.thinking_text = Some(thoughts.join("\n"));
                         }
                     }
                     out.assistant_text = extract_content_text(content);
@@ -2719,13 +3067,87 @@ fn parse_structured_cli_line(line: &str) -> ParsedStructuredLine {
             }
         }
         "tool_call" | "tool_use" => {
-            let name = val
-                .get("name")
-                .or_else(|| val.get("tool_name"))
-                .or_else(|| val.get("subtype"))
+            let subtype = val.get("subtype").and_then(|v| v.as_str()).unwrap_or("");
+            let is_completed = subtype.eq_ignore_ascii_case("completed");
+            let call_id = val
+                .get("call_id")
+                .or_else(|| val.get("id"))
                 .and_then(|v| v.as_str())
-                .unwrap_or("tool");
-            out.tool_activity = Some(format!("Running tool: {name}"));
+                .unwrap_or("call")
+                .to_string();
+
+            // Cursor CLI wraps tool details under `tool_call: { <toolName>ToolCall: { args, result } }`
+            if let Some(tc_obj) = val.get("tool_call").and_then(|v| v.as_object()) {
+                if let Some((tc_key, tc_val)) = tc_obj.iter().next() {
+                    let args = tc_val.get("args");
+                    if !is_completed {
+                        out.tool_activity = Some(format_tool_label(tc_key, args));
+                    }
+                    if is_subagent_tool_name(tc_key) {
+                        let desc = args
+                            .and_then(|a| {
+                                a.get("description")
+                                    .or_else(|| a.get("name"))
+                                    .or_else(|| a.get("subagent_type"))
+                            })
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("Sub-agent Task")
+                            .to_string();
+                        let prompt = args
+                            .and_then(|a| a.get("prompt").or_else(|| a.get("goal")))
+                            .and_then(|v| v.as_str())
+                            .unwrap_or(&desc)
+                            .to_string();
+                        let result_obj = tc_val.get("result");
+                        let failed = result_obj
+                            .and_then(|r| r.get("rejected").or_else(|| r.get("error")))
+                            .is_some();
+                        let summary = result_obj.and_then(|r| {
+                            r.get("success")
+                                .and_then(|s| s.get("output").or_else(|| s.get("summary")).or_else(|| s.get("result")))
+                                .or_else(|| r.get("error"))
+                                .and_then(|v| v.as_str())
+                                .map(|s| s.to_string())
+                        });
+                        out.subagent_task = Some(ParsedSubagentTask {
+                            call_id,
+                            name: desc,
+                            goal: prompt,
+                            completed: is_completed,
+                            failed,
+                            summary,
+                        });
+                    }
+                }
+            } else if !is_completed {
+                let name = val
+                    .get("name")
+                    .or_else(|| val.get("tool_name"))
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("Tool");
+                let args = val.get("input").or_else(|| val.get("args"));
+                out.tool_activity = Some(format_tool_label(name, args));
+                if is_subagent_tool_name(name) {
+                    let desc = args
+                        .and_then(|a| a.get("description").or_else(|| a.get("name")))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("Sub-agent Task")
+                        .to_string();
+                    let prompt = args
+                        .and_then(|a| a.get("prompt").or_else(|| a.get("goal")))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or(&desc)
+                        .to_string();
+                    out.subagent_task = Some(ParsedSubagentTask {
+                        call_id,
+                        name: desc,
+                        goal: prompt,
+                        completed: false,
+                        failed: false,
+                        summary: None,
+                    });
+                }
+            }
         }
         "result" => {
             if val.get("is_error").and_then(|v| v.as_bool()) == Some(true) {
@@ -2744,9 +3166,18 @@ fn parse_structured_cli_line(line: &str) -> ParsedStructuredLine {
                         .get("text")
                         .or_else(|| item.get("content"))
                         .and_then(extract_content_text);
+                } else if item_type == "reasoning" || item_type == "thinking" {
+                    out.thinking_text = item
+                        .get("text")
+                        .or_else(|| item.get("summary"))
+                        .and_then(extract_content_text);
                 } else if item_type == "command_execution" {
                     if let Some(cmd) = item.get("command").and_then(|v| v.as_str()) {
-                        out.tool_activity = Some(format!("Ran: {}", truncate(cmd, 70)));
+                        out.tool_activity = Some(format!("Shell: {}", truncate(cmd, 76)));
+                    }
+                } else if item_type == "file_change" {
+                    if let Some(path) = item.get("path").and_then(|v| v.as_str()) {
+                        out.tool_activity = Some(format!("Edit: {}", truncate(path, 76)));
                     }
                 }
             }
@@ -3233,5 +3664,32 @@ mod tests {
         );
         assert_eq!(parsed_codex.session_id.as_deref(), Some("th-99"));
         assert_eq!(parsed_codex.assistant_text.as_deref(), Some("Done!"));
+
+        let parsed_think = parse_structured_cli_line(
+            r#"{"type":"thinking","text":"Inspecting project files first"}"#,
+        );
+        assert_eq!(
+            parsed_think.thinking_text.as_deref(),
+            Some("Inspecting project files first")
+        );
+
+        let parsed_shell = parse_structured_cli_line(
+            r#"{"type":"tool_call","subtype":"started","call_id":"c1","tool_call":{"shellToolCall":{"args":{"command":"cargo test"}}}}"#,
+        );
+        assert_eq!(
+            parsed_shell.tool_activity.as_deref(),
+            Some("Shell: cargo test")
+        );
+
+        let parsed_subagent = parse_structured_cli_line(
+            r#"{"type":"tool_call","subtype":"started","call_id":"t1","tool_call":{"taskToolCall":{"args":{"description":"Check env","prompt":"Inspect node & npm"}}}}"#,
+        );
+        assert_eq!(
+            parsed_subagent.tool_activity.as_deref(),
+            Some("Task: Check env")
+        );
+        let sub = parsed_subagent.subagent_task.expect("expected subagent task");
+        assert_eq!(sub.name, "Check env");
+        assert!(!sub.completed);
     }
 }

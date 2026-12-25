@@ -288,6 +288,11 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
   const [taskModel, setTaskModel] = useState<string>(parentBot.model ?? '')
   const [replyText, setReplyText] = useState('')
 
+  React.useEffect(() => {
+    setTaskRuntime(parentBot.runtime)
+    setTaskModel(parentBot.model ?? '')
+  }, [parentBot.id, parentBot.runtime, parentBot.model])
+
   const availableRuntimes =
     runtimes.length > 0 ? runtimes : FALLBACK_RUNTIMES
   const modelOptions = useMemo(

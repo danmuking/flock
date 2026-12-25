@@ -387,7 +387,7 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
               : 'hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
           }`}
         >
-          <div className="flex items-center justify-between gap-1.5">
+          <div className="flex h-5 items-center justify-between gap-1.5">
             <div className="flex min-w-0 items-center gap-1.5">
               {hasVisibleChildren ? (
                 <button
@@ -411,7 +411,7 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
                 title={status.label}
               />
               <span
-                className={`truncate text-xs ${
+                className={`truncate text-xs leading-5 ${
                   selected
                     ? 'font-medium text-neutral-950 dark:text-neutral-50'
                     : 'text-neutral-800 dark:text-neutral-200'
@@ -448,9 +448,9 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
               )}
             </div>
 
-            <div className="flex shrink-0 items-center gap-1">
+            <div className="flex h-5 shrink-0 items-center gap-1">
               {elapsed && (
-                <span className="font-mono text-[10px] text-neutral-400 group-hover:hidden dark:text-neutral-500">
+                <span className="font-mono text-[10px] leading-none text-neutral-400 group-hover:hidden dark:text-neutral-500">
                   {elapsed}
                 </span>
               )}

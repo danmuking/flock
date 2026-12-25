@@ -227,8 +227,31 @@ export function useDaemon() {
   }, [])
 
   const createBot = useCallback(
-    (request: CreateBotRequest) => send({ type: 'create_bot', request }),
-    [send]
+    async (request: CreateBotRequest): Promise<BotState | null> => {
+      try {
+        const res = await apiFetch('/api/bots', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(request)
+        })
+        if (res.ok) {
+          const created = (await res.json()) as BotState
+          setBots((prev) => {
+            const exists = prev.some((b) => b.id === created.id)
+            if (exists) {
+              return prev.map((b) => (b.id === created.id ? created : b))
+            }
+            return [created, ...prev]
+          })
+          return created
+        }
+      } catch {
+        // Fallback to WebSocket command if HTTP request fails
+      }
+      send({ type: 'create_bot', request })
+      return null
+    },
+    [apiFetch, send]
   )
 
   const sendMessage = useCallback(

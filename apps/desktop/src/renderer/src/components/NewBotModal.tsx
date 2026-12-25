@@ -16,6 +16,7 @@ import {
 import type {
   AgentRuntime,
   BotState,
+  CoordinatorMode,
   CreateBotRequest,
   RuntimeInfo,
   SandboxMode,
@@ -69,6 +70,8 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
   const [sandboxMode, setSandboxMode] = useState<SandboxMode>(
     settings.defaultSandboxMode
   )
+  const [coordinatorMode, setCoordinatorMode] =
+    useState<CoordinatorMode>('coordinator_first')
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [previewUrl, setPreviewUrl] = useState('')
   const [dependsOnId, setDependsOnId] = useState('')
@@ -85,6 +88,7 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
     setNameError(false)
     setRuntime(settings.defaultRuntime)
     setSandboxMode(settings.defaultSandboxMode)
+    setCoordinatorMode('coordinator_first')
     setRepoPath(
       settings.defaultRepoPath ||
         window.localStorage.getItem(REPO_STORAGE_KEY) ||
@@ -149,6 +153,7 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
       runtime,
       model: runtime === 'shell' ? undefined : model.trim() || undefined,
       sandbox_mode: sandboxMode,
+      coordinator_mode: runtime === 'shell' ? 'direct' : coordinatorMode,
       depends_on: dependsOnId ? [dependsOnId] : [],
       repo_path: repoPath.trim() || undefined,
       preview_url: previewUrl.trim() || undefined,
@@ -472,6 +477,43 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
                     />
                   </button>
                 </div>
+
+                {/* Coordination Role (Default: Coordinator-First for Lead Bots) */}
+                {runtime !== 'shell' && (
+                  <div className="flex flex-col gap-1">
+                    <span className="text-[11px] font-medium text-neutral-700 dark:text-neutral-300">
+                      Coordination Role
+                    </span>
+                    <UiSelect
+                      value={coordinatorMode}
+                      options={[
+                        {
+                          value: 'coordinator_first',
+                          label: 'Coordinator-First (Default)',
+                          description:
+                            'Delegate complex tasks to Worker Bots; quick Q&A direct'
+                        },
+                        {
+                          value: 'strict',
+                          label: 'Strict Manager (Orca-style)',
+                          description:
+                            'Never edit files directly; delegate all execution'
+                        },
+                        {
+                          value: 'direct',
+                          label: 'Direct Coder',
+                          description:
+                            'Solo execution without coordinator delegation policy'
+                        }
+                      ]}
+                      onChange={(val) =>
+                        setCoordinatorMode(val as CoordinatorMode)
+                      }
+                      variant="compact"
+                      ariaLabel="Coordination Role"
+                    />
+                  </div>
+                )}
 
                 <label className="flex flex-col gap-1">
                   <span className="flex items-center gap-1.5 text-[11px] font-medium text-neutral-700 dark:text-neutral-300">

@@ -45,6 +45,7 @@ import type {
   BotState,
   BotStatus,
   BrowserAction,
+  CoordinatorMode,
   CreateBotRequest,
   DiffCommentRequest,
   FileContentResponse,
@@ -123,6 +124,7 @@ interface BotStageProps {
   onRewindCheckpoint: (checkpointId: string) => Promise<void>
   onUpdateModel: (model: string | null) => Promise<void>
   onUpdateSandbox: (mode: 'standard' | 'auto_approve') => Promise<void>
+  onUpdateCoordinatorMode: (mode: CoordinatorMode) => Promise<void>
   onSendTerminalInput: (data: string) => void
   onResizeTerminal: (cols: number, rows: number) => void
   onRespondApproval: (approve: boolean) => void
@@ -186,6 +188,7 @@ export const BotStage: React.FC<BotStageProps> = ({
   onRewindCheckpoint,
   onUpdateModel,
   onUpdateSandbox,
+  onUpdateCoordinatorMode,
   onSendTerminalInput,
   onResizeTerminal,
   onRespondApproval,
@@ -1125,6 +1128,61 @@ export const BotStage: React.FC<BotStageProps> = ({
                             </button>
                           )
                         })()}
+
+                      {!bot.parent_bot_id && bot.runtime !== 'shell' && (() => {
+                        const mode: CoordinatorMode =
+                          bot.coordinator_mode ?? 'coordinator_first'
+                        const nextMode: CoordinatorMode =
+                          mode === 'coordinator_first'
+                            ? 'strict'
+                            : mode === 'strict'
+                              ? 'direct'
+                              : 'coordinator_first'
+                        const label =
+                          mode === 'strict'
+                            ? 'Strict Manager'
+                            : mode === 'direct'
+                              ? 'Direct'
+                              : 'Coordinator'
+                        const title =
+                          mode === 'strict'
+                            ? 'Strict Manager (Orca-style): never edits files directly, delegates all work to Worker Bots. Click to switch to Direct.'
+                            : mode === 'direct'
+                              ? 'Direct Coder: executes tasks directly without coordinator preamble. Click to switch to Coordinator-First.'
+                              : 'Coordinator-First (Default): delegates complex/multi-file tasks to Worker Bots; handles quick Q&A directly. Click to switch to Strict Manager.'
+                        return (
+                          <button
+                            type="button"
+                            onClick={async () => {
+                              try {
+                                await onUpdateCoordinatorMode(nextMode)
+                                flashToast(
+                                  nextMode === 'strict'
+                                    ? 'Strict Manager enabled — delegates all execution to Worker Bots'
+                                    : nextMode === 'direct'
+                                      ? 'Direct Coder mode — executes tasks directly without coordinator preamble'
+                                      : 'Coordinator-First enabled — delegates complex tasks to Worker Bots'
+                                )
+                              } catch (err) {
+                                flashToast(
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'Failed to update coordinator mode'
+                                )
+                              }
+                            }}
+                            className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
+                              mode === 'strict'
+                                ? 'bg-neutral-900/10 text-neutral-900 hover:bg-neutral-900/15 dark:bg-white/12 dark:text-neutral-100 dark:hover:bg-white/18'
+                                : 'text-neutral-500 hover:bg-black/[0.04] hover:text-neutral-800 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-200'
+                            }`}
+                            title={title}
+                          >
+                            <GitFork className="h-2.5 w-2.5" />
+                            {label}
+                          </button>
+                        )
+                      })()}
 
                       <button
                         type="button"

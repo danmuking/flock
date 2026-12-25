@@ -285,6 +285,39 @@ fn default_true() -> bool {
     true
 }
 
+/// Delegation role for top-level Lead Bots (default: CoordinatorFirst).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum CoordinatorMode {
+    /// Default for Lead Bots: delegate multi-file, investigative, parallel, or cross-model work
+    /// to Worker Bots via `flock_spawn_bot`, while handling quick Q&A or trivial edits directly.
+    #[default]
+    CoordinatorFirst,
+    /// Orca-Bot strict manager mode: never edit repo files or run builds/tests directly;
+    /// delegate 100% of repository work to Worker Bots.
+    Strict,
+    /// Direct solo coder mode: do not inject coordinator delegation rules.
+    Direct,
+}
+
+impl CoordinatorMode {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            CoordinatorMode::CoordinatorFirst => "coordinator_first",
+            CoordinatorMode::Strict => "strict",
+            CoordinatorMode::Direct => "direct",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Self {
+        match s {
+            "strict" => CoordinatorMode::Strict,
+            "direct" => CoordinatorMode::Direct,
+            _ => CoordinatorMode::CoordinatorFirst,
+        }
+    }
+}
+
 /// Core Bot state synchronized to the Electron/Web UI.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BotState {
@@ -295,6 +328,8 @@ pub struct BotState {
     #[serde(default)]
     pub model: Option<String>,
     pub sandbox_mode: SandboxMode,
+    #[serde(default)]
+    pub coordinator_mode: CoordinatorMode,
     pub status: BotStatus,
     /// Single-line distilled status shown on the Bot Wall card.
     pub summary: String,
@@ -363,6 +398,7 @@ pub struct CreateBotRequest {
     pub runtime: Option<AgentRuntime>,
     pub model: Option<String>,
     pub sandbox_mode: Option<SandboxMode>,
+    pub coordinator_mode: Option<CoordinatorMode>,
     pub parent_bot_id: Option<String>,
     #[serde(default)]
     pub depends_on: Vec<String>,

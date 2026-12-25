@@ -6,8 +6,8 @@ use rusqlite::{params, Connection};
 use tracing::info;
 
 use crate::protocol::{
-    AgentRuntime, BotState, BotStatus, BotTimelineStep, NormalizedRect, OrchestrationMessage,
-    Routine, RoutineRun, SandboxMode, ScheduleKind, VisualAnnotation,
+    AgentRuntime, BotState, BotStatus, BotTimelineStep, CoordinatorMode, NormalizedRect,
+    OrchestrationMessage, Routine, RoutineRun, SandboxMode, ScheduleKind, VisualAnnotation,
 };
 
 /// Embedded SQLite store ensuring all Bots, timelines, orchestration relationships,
@@ -116,6 +116,10 @@ impl Storage {
             [],
         );
         let _ = conn.execute("ALTER TABLE bots ADD COLUMN model TEXT", []);
+        let _ = conn.execute(
+            "ALTER TABLE bots ADD COLUMN coordinator_mode TEXT NOT NULL DEFAULT 'coordinator_first'",
+            [],
+        );
 
         conn.execute_batch(
             "
@@ -273,16 +277,17 @@ impl Storage {
         conn.execute(
             "
             INSERT INTO bots (
-                id, name, goal, runtime, model, sandbox_mode, status, summary,
+                id, name, goal, runtime, model, sandbox_mode, coordinator_mode, status, summary,
                 parent_bot_id, depends_on_json,
                 repo_path, workdir, branch, is_worktree, preview_url, created_at, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
             ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name,
                 goal = excluded.goal,
                 runtime = excluded.runtime,
                 model = excluded.model,
                 sandbox_mode = excluded.sandbox_mode,
+                coordinator_mode = excluded.coordinator_mode,
                 status = excluded.status,
                 summary = excluded.summary,
                 parent_bot_id = excluded.parent_bot_id,
@@ -301,6 +306,7 @@ impl Storage {
                 bot.runtime.as_str(),
                 bot.model,
                 sandbox_str,
+                bot.coordinator_mode.as_str(),
                 bot.status.as_str(),
                 bot.summary,
                 bot.parent_bot_id,
@@ -434,7 +440,7 @@ impl Storage {
         let mut stmt = conn
             .prepare(
                 "
-                SELECT id, name, goal, runtime, model, sandbox_mode, status, summary,
+                SELECT id, name, goal, runtime, model, sandbox_mode, coordinator_mode, status, summary,
                        parent_bot_id, depends_on_json,
                        repo_path, workdir, branch, is_worktree, preview_url, created_at, updated_at
                 FROM bots
@@ -449,12 +455,13 @@ impl Storage {
                 let runtime_str: String = row.get(3)?;
                 let model: Option<String> = row.get(4)?;
                 let sandbox_str: String = row.get(5)?;
-                let status_str: String = row.get(6)?;
-                let parent_bot_id: Option<String> = row.get(8)?;
-                let deps_json: String = row.get(9)?;
-                let is_wt: i64 = row.get(13)?;
-                let created_str: String = row.get(15)?;
-                let updated_str: String = row.get(16)?;
+                let coordinator_str: String = row.get(6)?;
+                let status_str: String = row.get(7)?;
+                let parent_bot_id: Option<String> = row.get(9)?;
+                let deps_json: String = row.get(10)?;
+                let is_wt: i64 = row.get(14)?;
+                let created_str: String = row.get(16)?;
+                let updated_str: String = row.get(17)?;
 
                 let mut status = BotStatus::from_str(&status_str);
                 if status.is_active() {
@@ -472,15 +479,16 @@ impl Storage {
                     } else {
                         SandboxMode::Standard
                     },
+                    coordinator_mode: CoordinatorMode::from_str(&coordinator_str),
                     status,
-                    summary: row.get(7)?,
+                    summary: row.get(8)?,
                     parent_bot_id,
                     depends_on: serde_json::from_str(&deps_json).unwrap_or_default(),
-                    repo_path: row.get(10)?,
-                    workdir: row.get(11)?,
-                    branch: row.get(12)?,
+                    repo_path: row.get(11)?,
+                    workdir: row.get(12)?,
+                    branch: row.get(13)?,
                     is_worktree: is_wt != 0,
-                    preview_url: row.get(14)?,
+                    preview_url: row.get(15)?,
                     cdp_connected: false,
                     cdp_port: None,
                     pending_approval: None,
@@ -1135,6 +1143,7 @@ mod tests {
             runtime: AgentRuntime::ClaudeCode,
             model: Some("claude-sonnet-4-6".into()),
             sandbox_mode: SandboxMode::AutoApprove,
+            coordinator_mode: CoordinatorMode::Strict,
             status: BotStatus::Coding,
             summary: "Editing header.tsx".into(),
             parent_bot_id: Some("lead-0".into()),

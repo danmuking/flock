@@ -19,10 +19,11 @@ use crate::guard::{evaluate_command, GuardDecision};
 use crate::hooks::{load_flock_config, run_setup_hooks, run_verify_hooks};
 use crate::protocol::{
     AgentRuntime, BotCheckpoint, BotDiffSummary, BotOverlayHighlight, BotState, BotStatus,
-    BotTimelineStep, BrowserAction, CreateBotRequest, CreatePrRequest, DiffCommentRequest,
-    HookRunResult, MergeResult, NormalizedRect, OrchestrationMessage, OrchestrationReplyRequest,
-    OrchestrationSendRequest, PendingApproval, PrResult, SandboxMode, ServerEvent, StepAttachment,
-    UploadAttachmentRequest, UploadAttachmentResponse, VisualAnnotation, VisualTraceFrame,
+    BotTimelineStep, BrowserAction, CoordinatorMode, CreateBotRequest, CreatePrRequest,
+    DiffCommentRequest, HookRunResult, MergeResult, NormalizedRect, OrchestrationMessage,
+    OrchestrationReplyRequest, OrchestrationSendRequest, PendingApproval, PrResult, SandboxMode,
+    ServerEvent, StepAttachment, UploadAttachmentRequest, UploadAttachmentResponse,
+    VisualAnnotation, VisualTraceFrame,
 };
 use crate::sandbox::{build_sandboxed_command, build_std_command};
 use crate::storage::Storage;
@@ -51,6 +52,8 @@ struct LiveBotEntry {
     /// Unique per-attempt dispatch ID used to fence duplicate `worker_done` reports.
     dispatch_id: String,
     notified_parent: bool,
+    /// Tracks whether the Lead Coordinator preamble has already been injected for the current mode.
+    lead_preamble_injected: bool,
 }
 
 #[derive(Clone)]
@@ -91,6 +94,7 @@ impl BotManager {
                 );
                 for bot in persisted {
                     let already_done = bot.status == BotStatus::Done;
+                    let had_steps = !bot.steps.is_empty();
                     initial_map.insert(
                         bot.id.clone(),
                         LiveBotEntry {
@@ -105,6 +109,7 @@ impl BotManager {
                             verify_attempts: 0,
                             dispatch_id: format!("disp-{}", &Uuid::new_v4().to_string()[..8]),
                             notified_parent: already_done,
+                            lead_preamble_injected: had_steps,
                         },
                     );
                 }
@@ -266,6 +271,13 @@ impl BotManager {
             BotStatus::Thinking
         };
 
+        let coordinator_mode = req.coordinator_mode.unwrap_or_else(|| {
+            if parent_bot_id.is_some() || runtime == AgentRuntime::Shell {
+                CoordinatorMode::Direct
+            } else {
+                CoordinatorMode::CoordinatorFirst
+            }
+        });
         let context_window = infer_context_window(&runtime, model.as_deref());
         let bot_state = BotState {
             id: bot_id.clone(),
@@ -274,6 +286,7 @@ impl BotManager {
             runtime: runtime.clone(),
             model,
             sandbox_mode,
+            coordinator_mode,
             status: initial_status,
             summary: queue_summary,
             parent_bot_id: parent_bot_id.clone(),
@@ -319,6 +332,7 @@ impl BotManager {
                     verify_attempts: 0,
                     dispatch_id: format!("disp-{}", &Uuid::new_v4().to_string()[..8]),
                     notified_parent: false,
+                    lead_preamble_injected: false,
                 },
             );
         }
@@ -395,10 +409,22 @@ impl BotManager {
             let _ = self.storage.upsert_bot(&snapshot);
             let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
 
+            let inject_lead_preamble = parent_name_lookup.is_none()
+                && !entry.lead_preamble_injected
+                && entry.state.runtime != AgentRuntime::Simulated
+                && entry.state.runtime != AgentRuntime::Shell
+                && entry.state.coordinator_mode != CoordinatorMode::Direct;
+            if inject_lead_preamble {
+                entry.lead_preamble_injected = true;
+            }
+
             (
+                entry.state.name.clone(),
                 entry.state.runtime.clone(),
                 entry.state.model.clone(),
                 entry.state.sandbox_mode,
+                entry.state.coordinator_mode,
+                inject_lead_preamble,
                 PathBuf::from(&entry.state.repo_path),
                 PathBuf::from(&entry.state.workdir),
                 entry.custom_command.clone(),
@@ -411,9 +437,12 @@ impl BotManager {
         };
 
         let (
+            bot_name,
             runtime,
             model,
             sandbox_mode,
+            coordinator_mode,
+            inject_lead_preamble,
             repo_path,
             workdir,
             custom_cmd,
@@ -456,8 +485,9 @@ impl BotManager {
             None => expanded_goal,
         };
 
-        // Orca-style Dispatch Preamble: injected for dispatched Worker Bots on real AI runtimes
-        // so they know their identity, dispatch fence ID, and explicit reporting commands.
+        // Orca-style Dispatch / Lead Preamble:
+        // - Worker Bots receive identity, dispatch fence ID, and reporting protocol.
+        // - Top-level Lead Bots receive Lead Coordinator instructions once on their first turn.
         let effective_prompt = if runtime != AgentRuntime::Simulated
             && runtime != AgentRuntime::Shell
         {
@@ -467,6 +497,14 @@ impl BotManager {
                     &dispatch_id,
                     &parent_id,
                     &parent_name,
+                    self.daemon_port,
+                    &base_prompt,
+                )
+            } else if inject_lead_preamble {
+                build_lead_coordinator_preamble(
+                    bot_id,
+                    &bot_name,
+                    coordinator_mode,
                     self.daemon_port,
                     &base_prompt,
                 )
@@ -1499,6 +1537,32 @@ impl BotManager {
         Ok(snapshot)
     }
 
+    pub async fn update_bot_coordinator_mode(
+        &self,
+        bot_id: &str,
+        coordinator_mode: CoordinatorMode,
+    ) -> Result<BotState, String> {
+        let snapshot = {
+            let mut map = self.bots.write().await;
+            let entry = map
+                .get_mut(bot_id)
+                .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+            if entry.state.coordinator_mode != coordinator_mode {
+                entry.state.coordinator_mode = coordinator_mode;
+                entry.state.updated_at = Utc::now();
+                // Allow the updated Coordinator role guidance to be injected on the next turn
+                entry.lead_preamble_injected = false;
+            }
+            entry.state.clone()
+        };
+
+        let _ = self.storage.upsert_bot(&snapshot);
+        let _ = self.events.send(ServerEvent::BotUpdated {
+            bot: snapshot.clone(),
+        });
+        Ok(snapshot)
+    }
+
     async fn ensure_pty_writer(
         &self,
         bot_id: &str,
@@ -1637,7 +1701,17 @@ impl BotManager {
             timestamp: now,
         };
 
-        let (repo_path, workdir, runtime, model, sandbox_mode, custom_cmd) = {
+        let (
+            bot_name,
+            repo_path,
+            workdir,
+            runtime,
+            model,
+            sandbox_mode,
+            coordinator_mode,
+            inject_lead_preamble,
+            custom_cmd,
+        ) = {
             let mut map = self.bots.write().await;
             let entry = map
                 .get_mut(bot_id)
@@ -1663,16 +1737,27 @@ impl BotManager {
             entry.notified_parent = false;
             entry.state.summary = format!("Processing: {}", truncate(&text, 60));
             entry.state.updated_at = step.timestamp;
+            let inject_lead_preamble = entry.state.parent_bot_id.is_none()
+                && !entry.lead_preamble_injected
+                && entry.state.runtime != AgentRuntime::Simulated
+                && entry.state.runtime != AgentRuntime::Shell
+                && entry.state.coordinator_mode != CoordinatorMode::Direct;
+            if inject_lead_preamble {
+                entry.lead_preamble_injected = true;
+            }
             let snapshot = entry.state.clone();
             let _ = self.storage.upsert_bot(&snapshot);
             let _ = self.storage.insert_step(bot_id, &step);
             let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
             (
+                entry.state.name.clone(),
                 PathBuf::from(&entry.state.repo_path),
                 PathBuf::from(&entry.state.workdir),
                 entry.state.runtime.clone(),
                 entry.state.model.clone(),
                 entry.state.sandbox_mode,
+                entry.state.coordinator_mode,
+                inject_lead_preamble,
                 entry.custom_command.clone(),
             )
         };
@@ -1694,6 +1779,14 @@ impl BotManager {
 
         let prompt_for_turn = if runtime == AgentRuntime::Simulated {
             text
+        } else if inject_lead_preamble {
+            build_lead_coordinator_preamble(
+                bot_id,
+                &bot_name,
+                coordinator_mode,
+                self.daemon_port,
+                &expanded,
+            )
         } else {
             expanded
         };
@@ -3498,6 +3591,7 @@ impl BotManager {
                     model: parent_state.model,
                     status,
                     sandbox_mode: parent_state.sandbox_mode,
+                    coordinator_mode: CoordinatorMode::Direct,
                     parent_bot_id: Some(parent_bot_id.to_string()),
                     depends_on: vec![],
                     repo_path: parent_state.repo_path,
@@ -3541,6 +3635,7 @@ impl BotManager {
                         verify_attempts: 0,
                         dispatch_id: format!("disp-{}", &Uuid::new_v4().to_string()[..8]),
                         notified_parent: true,
+                        lead_preamble_injected: true,
                     },
                 );
                 Some(child_state)
@@ -3886,6 +3981,53 @@ impl BotManager {
                 )
                 .await;
         });
+    }
+}
+
+/// Builds the Lead Coordinator preamble injected once on a top-level Lead Bot's first turn
+/// (or after the user switches `CoordinatorMode`).
+/// - `CoordinatorFirst` (default): delegates multi-file/complex/parallel/investigative work to
+///   isolated Worker Bots via `flock_spawn_bot`, while allowing direct quick Q&A or trivial edits.
+/// - `Strict`: Orca Home-Chat Bot style pure manager — never edits repo files directly, always
+///   delegates execution to Worker Bots.
+/// - `Direct`: returns the prompt untouched.
+fn build_lead_coordinator_preamble(
+    bot_id: &str,
+    bot_name: &str,
+    mode: CoordinatorMode,
+    daemon_port: u16,
+    user_prompt: &str,
+) -> String {
+    match mode {
+        CoordinatorMode::Direct => user_prompt.to_string(),
+        CoordinatorMode::CoordinatorFirst => format!(
+            "You are `{bot_name}` (id: `{bot_id}`), a Lead Coordinator Bot inside Flock (multi-agent ADE).\n\
+             \n\
+             === COORDINATOR-FIRST POLICY ===\n\
+             - Default to delegating non-trivial implementation, multi-file changes, deep codebase investigations, parallel tasks, and long-running work to isolated Worker Bots:\n\
+               `flock_spawn_bot(parent_bot_id=\"{bot_id}\", name=\"<short-worker-name>\", goal=\"<clear scoped task>\", runtime=\"<optional>\", model=\"<optional>\")`\n\
+               (or HTTP `POST http://127.0.0.1:{daemon_port}/api/bots` with `parent_bot_id: \"{bot_id}\"`).\n\
+             - You may handle quick Q&A, brief file reads/planning, or trivial single-line edits directly.\n\
+             - After dispatching Worker Bot(s), briefly summarize what you delegated and **end your turn immediately**. Do NOT poll or wait in a loop — Flock automatically wakes you with an Orchestration Mail Card when workers finish or ask a question.\n\
+             - When a worker sends a question, answer it via `flock_reply_message(message_id=\"<id>\", from_bot_id=\"{bot_id}\", body=\"...\")`.\n\
+             \n\
+             === USER REQUEST ===\n\
+             {user_prompt}"
+        ),
+        CoordinatorMode::Strict => format!(
+            "You are `{bot_name}` (id: `{bot_id}`), a Strict Coordinator Bot inside Flock (multi-agent ADE).\n\
+             \n\
+             === STRICT MANAGER POLICY ===\n\
+             - You are a pure coordinator. **NEVER** directly edit repository files, run build/test suites, or perform hands-on coding yourself.\n\
+             - Delegate **all** repository research, code changes, builds, tests, and fixes to isolated Worker Bots:\n\
+               `flock_spawn_bot(parent_bot_id=\"{bot_id}\", name=\"<short-worker-name>\", goal=\"<clear scoped task>\", runtime=\"<optional>\", model=\"<optional>\")`\n\
+               (or HTTP `POST http://127.0.0.1:{daemon_port}/api/bots` with `parent_bot_id: \"{bot_id}\"`).\n\
+             - After dispatching Worker Bot(s), briefly summarize the delegation plan and **end your turn immediately**. Do NOT poll or wait in a loop — Flock automatically wakes you with an Orchestration Mail Card when workers finish or ask a question.\n\
+             - When a worker sends a question, answer it via `flock_reply_message(message_id=\"<id>\", from_bot_id=\"{bot_id}\", body=\"...\")`.\n\
+             \n\
+             === USER REQUEST ===\n\
+             {user_prompt}"
+        ),
     }
 }
 
@@ -4666,6 +4808,7 @@ mod tests {
                 runtime: Some(AgentRuntime::Simulated),
                 model: None,
                 sandbox_mode: None,
+                coordinator_mode: None,
                 parent_bot_id: None,
                 depends_on: vec![],
                 repo_path: Some("/tmp".into()),
@@ -4685,6 +4828,7 @@ mod tests {
                 runtime: Some(AgentRuntime::Simulated),
                 model: None,
                 sandbox_mode: None,
+                coordinator_mode: None,
                 parent_bot_id: Some(bot_a.id.clone()),
                 depends_on: vec![bot_a.id.clone()],
                 repo_path: Some("/tmp".into()),
@@ -4742,6 +4886,7 @@ mod tests {
                 runtime: Some(AgentRuntime::Simulated),
                 model: None,
                 sandbox_mode: None,
+                coordinator_mode: None,
                 parent_bot_id: None,
                 depends_on: vec![],
                 repo_path: Some("/tmp".into()),
@@ -4760,6 +4905,7 @@ mod tests {
                 runtime: Some(AgentRuntime::Simulated),
                 model: None,
                 sandbox_mode: None,
+                coordinator_mode: None,
                 parent_bot_id: None,
                 depends_on: vec![],
                 repo_path: Some("/tmp".into()),
@@ -4784,6 +4930,7 @@ mod tests {
                 runtime: Some(AgentRuntime::Simulated),
                 model: None,
                 sandbox_mode: None,
+                coordinator_mode: None,
                 parent_bot_id: None,
                 depends_on: vec![],
                 repo_path: Some("/tmp".into()),
@@ -4836,6 +4983,7 @@ mod tests {
                 runtime: Some(AgentRuntime::Simulated),
                 model: Some("claude-opus-4-6".into()),
                 sandbox_mode: None,
+                coordinator_mode: None,
                 parent_bot_id: None,
                 depends_on: vec![],
                 repo_path: Some("/tmp".into()),
@@ -4853,6 +5001,7 @@ mod tests {
                 runtime: Some(AgentRuntime::Simulated),
                 model: Some("gpt-5.2-codex".into()),
                 sandbox_mode: None,
+                coordinator_mode: None,
                 parent_bot_id: Some(lead.id.clone()),
                 depends_on: vec![],
                 repo_path: Some("/tmp".into()),
@@ -4948,6 +5097,7 @@ mod tests {
                 runtime: Some(AgentRuntime::Simulated),
                 model: None,
                 sandbox_mode: None,
+                coordinator_mode: None,
                 parent_bot_id: None,
                 depends_on: vec![],
                 repo_path: Some(tmp.to_string_lossy().to_string()),
@@ -5085,6 +5235,7 @@ mod tests {
                 runtime: Some(AgentRuntime::Simulated),
                 model: None,
                 sandbox_mode: None,
+                coordinator_mode: None,
                 parent_bot_id: None,
                 depends_on: vec![],
                 repo_path: None,
@@ -5102,6 +5253,7 @@ mod tests {
                 runtime: Some(AgentRuntime::Simulated),
                 model: None,
                 sandbox_mode: None,
+                coordinator_mode: None,
                 parent_bot_id: Some(lead.id.clone()),
                 depends_on: vec![],
                 repo_path: None,
@@ -5119,6 +5271,7 @@ mod tests {
                 runtime: Some(AgentRuntime::Simulated),
                 model: None,
                 sandbox_mode: None,
+                coordinator_mode: None,
                 parent_bot_id: Some(lead.id.clone()),
                 depends_on: vec![],
                 repo_path: None,
@@ -5217,6 +5370,7 @@ mod tests {
                 runtime: Some(AgentRuntime::Simulated),
                 model: None,
                 sandbox_mode: None,
+                coordinator_mode: None,
                 parent_bot_id: None,
                 depends_on: vec![],
                 repo_path: None,
@@ -5234,6 +5388,7 @@ mod tests {
                 runtime: Some(AgentRuntime::Simulated),
                 model: None,
                 sandbox_mode: None,
+                coordinator_mode: None,
                 parent_bot_id: Some(lead.id.clone()),
                 depends_on: vec![],
                 repo_path: None,
@@ -5298,6 +5453,7 @@ mod tests {
                 runtime: Some(AgentRuntime::Simulated),
                 model: Some("claude-sonnet-4-6".into()),
                 sandbox_mode: None,
+                coordinator_mode: None,
                 parent_bot_id: None,
                 depends_on: vec![],
                 repo_path: None,
@@ -5372,5 +5528,89 @@ mod tests {
             .steps
             .iter()
             .any(|s| s.kind == "system" && s.text.contains("Compacted context")));
+    }
+
+    #[tokio::test]
+    async fn lead_coordinator_mode_defaults_and_preamble_switch() {
+        let store = Arc::new(Storage::open_in_memory().unwrap());
+        let manager = BotManager::new(store, 17420);
+
+        // Top-level Lead Bot defaults to CoordinatorFirst
+        let lead = manager
+            .create_bot(CreateBotRequest {
+                name: Some("Lead-Arch".into()),
+                goal: String::new(),
+                runtime: Some(AgentRuntime::Simulated),
+                model: None,
+                sandbox_mode: None,
+                coordinator_mode: None,
+                parent_bot_id: None,
+                depends_on: vec![],
+                repo_path: Some(".".into()),
+                preview_url: None,
+                command: None,
+                enable_cdp: Some(false),
+            })
+            .await
+            .unwrap();
+        assert_eq!(lead.coordinator_mode, CoordinatorMode::CoordinatorFirst);
+
+        // Dispatched Worker Bot defaults to Direct
+        let worker = manager
+            .create_bot(CreateBotRequest {
+                name: Some("Worker-1".into()),
+                goal: String::new(),
+                runtime: Some(AgentRuntime::Simulated),
+                model: None,
+                sandbox_mode: None,
+                coordinator_mode: None,
+                parent_bot_id: Some(lead.id.clone()),
+                depends_on: vec![],
+                repo_path: Some(".".into()),
+                preview_url: None,
+                command: None,
+                enable_cdp: Some(false),
+            })
+            .await
+            .unwrap();
+        assert_eq!(worker.coordinator_mode, CoordinatorMode::Direct);
+
+        // Preamble helper reflects mode cleanly
+        let first_preamble = build_lead_coordinator_preamble(
+            &lead.id,
+            &lead.name,
+            CoordinatorMode::CoordinatorFirst,
+            17420,
+            "Build OAuth login",
+        );
+        assert!(first_preamble.contains("COORDINATOR-FIRST POLICY"));
+        assert!(first_preamble.contains("flock_spawn_bot"));
+        assert!(first_preamble.contains("Build OAuth login"));
+
+        let strict_preamble = build_lead_coordinator_preamble(
+            &lead.id,
+            &lead.name,
+            CoordinatorMode::Strict,
+            17420,
+            "Build OAuth login",
+        );
+        assert!(strict_preamble.contains("STRICT MANAGER POLICY"));
+        assert!(strict_preamble.contains("NEVER"));
+
+        let direct_preamble = build_lead_coordinator_preamble(
+            &lead.id,
+            &lead.name,
+            CoordinatorMode::Direct,
+            17420,
+            "Build OAuth login",
+        );
+        assert_eq!(direct_preamble, "Build OAuth login");
+
+        // Switching mode updates state and resets lead_preamble_injected
+        let updated = manager
+            .update_bot_coordinator_mode(&lead.id, CoordinatorMode::Strict)
+            .await
+            .unwrap();
+        assert_eq!(updated.coordinator_mode, CoordinatorMode::Strict);
     }
 }

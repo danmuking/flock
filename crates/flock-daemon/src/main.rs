@@ -524,6 +524,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/bots", get(list_bots_handler).post(create_bot_handler))
         .route("/api/bots/{id}/model", patch(update_bot_model_handler))
         .route("/api/bots/{id}/sandbox", patch(update_bot_sandbox_handler))
+        .route(
+            "/api/bots/{id}/coordinator-mode",
+            patch(update_bot_coordinator_mode_handler),
+        )
         .route("/api/bots/{id}/message", post(message_bot_handler))
         .route("/api/bots/{id}/steer", post(steer_bot_handler))
         .route("/api/bots/{id}/compact", post(compact_bot_handler))
@@ -752,6 +756,29 @@ async fn update_bot_sandbox_handler(
     Json(body): Json<UpdateBotSandboxBody>,
 ) -> impl IntoResponse {
     match manager.update_bot_sandbox(&bot_id, body.sandbox_mode).await {
+        Ok(bot) => (StatusCode::OK, Json(serde_json::to_value(bot).unwrap())).into_response(),
+        Err(err) => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct UpdateBotCoordinatorModeBody {
+    coordinator_mode: crate::protocol::CoordinatorMode,
+}
+
+async fn update_bot_coordinator_mode_handler(
+    State(manager): State<BotManager>,
+    Path(bot_id): Path<String>,
+    Json(body): Json<UpdateBotCoordinatorModeBody>,
+) -> impl IntoResponse {
+    match manager
+        .update_bot_coordinator_mode(&bot_id, body.coordinator_mode)
+        .await
+    {
         Ok(bot) => (StatusCode::OK, Json(serde_json::to_value(bot).unwrap())).into_response(),
         Err(err) => (
             StatusCode::NOT_FOUND,

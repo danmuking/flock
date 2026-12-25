@@ -42,6 +42,7 @@ export const App: React.FC = () => {
     removeBot,
     updateBotModel,
     updateBotSandbox,
+    updateBotCoordinatorMode,
     fetchDiff,
     steerBot,
     compactBot,
@@ -521,6 +522,9 @@ export const App: React.FC = () => {
               }}
               onUpdateSandbox={async (mode) => {
                 await updateBotSandbox(selectedBot.id, mode)
+              }}
+              onUpdateCoordinatorMode={async (mode) => {
+                await updateBotCoordinatorMode(selectedBot.id, mode)
               }}
               onSendTerminalInput={(data) =>
                 sendTerminalInput(selectedBot.id, data)

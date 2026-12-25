@@ -350,6 +350,7 @@ impl RoutineScheduler {
                 runtime: Some(routine.runtime.clone()),
                 model: routine.model.clone(),
                 sandbox_mode: Some(routine.sandbox_mode),
+                coordinator_mode: None,
                 parent_bot_id: None,
                 depends_on: vec![],
                 repo_path: Some(routine.repo_path.clone()),

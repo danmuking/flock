@@ -351,6 +351,10 @@ async fn execute_tool(manager: &BotManager, name: &str, args: &Value) -> Result<
                     runtime,
                     model: args.get("model").and_then(|v| v.as_str()).map(String::from),
                     sandbox_mode: None,
+                    coordinator_mode: args
+                        .get("coordinator_mode")
+                        .and_then(|v| v.as_str())
+                        .map(crate::protocol::CoordinatorMode::from_str),
                     parent_bot_id: args
                         .get("parent_bot_id")
                         .and_then(|v| v.as_str())

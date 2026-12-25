@@ -364,6 +364,22 @@ export function useDaemon() {
     [apiFetch]
   )
 
+  const updateBotCoordinatorMode = useCallback(
+    async (
+      botId: string,
+      coordinatorMode: import('../types/protocol').CoordinatorMode
+    ) => {
+      const res = await apiFetch(`/api/bots/${botId}/coordinator-mode`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ coordinator_mode: coordinatorMode })
+      })
+      if (!res.ok) throw new Error('Failed to update coordinator mode')
+      return (await res.json()) as BotState
+    },
+    [apiFetch]
+  )
+
   const fetchDiff = useCallback(
     async (botId: string): Promise<BotDiffSummary> => {
       const res = await apiFetch(`/api/bots/${botId}/diff`)
@@ -899,6 +915,7 @@ export function useDaemon() {
     removeBot,
     updateBotModel,
     updateBotSandbox,
+    updateBotCoordinatorMode,
     fetchDiff,
     mergeBot,
     createPr,

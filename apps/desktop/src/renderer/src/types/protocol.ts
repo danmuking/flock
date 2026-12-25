@@ -40,6 +40,7 @@ export interface WorkspaceGitInfo {
   branch?: string | null
 }
 export type SandboxMode = 'standard' | 'auto_approve'
+export type CoordinatorMode = 'coordinator_first' | 'strict' | 'direct'
 
 export interface NormalizedRect {
   x: number
@@ -184,6 +185,7 @@ export interface BotState {
   runtime: AgentRuntime
   model?: string | null
   sandbox_mode: SandboxMode
+  coordinator_mode?: CoordinatorMode
   status: BotStatus
   summary: string
   parent_bot_id?: string | null
@@ -219,6 +221,7 @@ export interface CreateBotRequest {
   runtime?: AgentRuntime
   model?: string
   sandbox_mode?: SandboxMode
+  coordinator_mode?: CoordinatorMode
   parent_bot_id?: string
   depends_on?: string[]
   repo_path?: string

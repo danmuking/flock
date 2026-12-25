@@ -28,12 +28,15 @@ import type {
   AgentRuntime,
   CreateMcpServerRequest,
   CreateSkillRequest,
+  McpProbeResult,
   McpServerConfig,
   RuntimeInfo,
-  SkillConfig
+  SkillConfig,
+  UpdateMcpServerRequest
 } from '../types/protocol'
 import type { FlockSettings } from '../hooks/useSettings'
 import { FALLBACK_RUNTIMES, getModelsForRuntime } from '../utils/models'
+import { McpSettingsPanel } from './McpSettingsPanel'
 
 interface DaemonSettingsInfo {
   max_concurrency: number
@@ -72,8 +75,14 @@ interface SettingsPageProps {
   }) => Promise<DaemonSettingsInfo>
   onFetchMcpServers: () => Promise<McpServerConfig[]>
   onCreateMcpServer: (req: CreateMcpServerRequest) => Promise<McpServerConfig>
-  onToggleMcpServer: (id: string, enabled: boolean) => Promise<McpServerConfig>
+  onUpdateMcpServer: (
+    id: string,
+    req: UpdateMcpServerRequest
+  ) => Promise<McpServerConfig>
   onDeleteMcpServer: (id: string) => Promise<void>
+  onFetchMcpJson: () => Promise<Record<string, unknown>>
+  onSaveMcpJson: (doc: Record<string, unknown>) => Promise<McpServerConfig[]>
+  onProbeMcpServer: (id: string) => Promise<McpProbeResult>
   onFetchSkills: () => Promise<SkillConfig[]>
   onCreateSkill: (req: CreateSkillRequest) => Promise<SkillConfig>
   onToggleSkill: (id: string, enabled: boolean) => Promise<SkillConfig>
@@ -111,8 +120,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onUpdateDaemonSettings,
   onFetchMcpServers,
   onCreateMcpServer,
-  onToggleMcpServer,
+  onUpdateMcpServer,
   onDeleteMcpServer,
+  onFetchMcpJson,
+  onSaveMcpJson,
+  onProbeMcpServer,
   onFetchSkills,
   onCreateSkill,
   onToggleSkill,
@@ -133,11 +145,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   // MCP Servers & Skills state (consolidated inside Settings)
   const [mcpServers, setMcpServers] = useState<McpServerConfig[]>([])
   const [skills, setSkills] = useState<SkillConfig[]>([])
-  const [mcpName, setMcpName] = useState('')
-  const [mcpTransport, setMcpTransport] = useState<'stdio' | 'http'>('stdio')
-  const [mcpCommand, setMcpCommand] = useState('npx')
-  const [mcpArgs, setMcpArgs] = useState('')
-  const [mcpUrl, setMcpUrl] = useState('')
   const [skillName, setSkillName] = useState('')
   const [skillDesc, setSkillDesc] = useState('')
   const [skillInstructions, setSkillInstructions] = useState('')
@@ -182,33 +189,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       void loadExtensions()
     }
   }, [open, loadExtensions])
-
-  const handleAddMcp = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!mcpName.trim() || extBusy) return
-    setExtBusy(true)
-    try {
-      await onCreateMcpServer({
-        name: mcpName.trim(),
-        transport: mcpTransport,
-        command: mcpTransport === 'stdio' ? mcpCommand.trim() : undefined,
-        args:
-          mcpTransport === 'stdio'
-            ? mcpArgs
-                .trim()
-                .split(/\s+/)
-                .filter(Boolean)
-            : [],
-        url: mcpTransport === 'http' ? mcpUrl.trim() : undefined
-      })
-      setMcpName('')
-      setMcpArgs('')
-      setMcpUrl('')
-      await loadExtensions()
-    } finally {
-      setExtBusy(false)
-    }
-  }
 
   const handleAddSkill = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -1030,162 +1010,17 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
             )}
 
             {tab === 'mcp' && (
-              <section className="flex flex-col gap-5">
-                <div>
-                  <h2 className="text-sm font-medium text-neutral-950 dark:text-neutral-100">
-                    MCP Servers
-                  </h2>
-                  <p className="text-xs text-neutral-500 dark:text-neutral-400">
-                    Connect Model Context Protocol servers via stdio or HTTP.
-                    Enabled servers are automatically synced to each Bot&apos;s{' '}
-                    <code className="font-mono">.flock/mcp.json</code> on launch.
-                  </p>
-                </div>
-
-                {/* Add MCP Server Form */}
-                <form
-                  onSubmit={(e) => void handleAddMcp(e)}
-                  className="flex flex-col gap-2.5 rounded-xl border border-black/[0.07] bg-[#FAFAFA] p-4 dark:border-white/[0.07] dark:bg-[#141417]"
-                >
-                  <div className="flex items-center gap-2">
-                    <input
-                      value={mcpName}
-                      onChange={(e) => setMcpName(e.target.value)}
-                      placeholder="Server name (e.g. filesystem, postgres, github)"
-                      className="flex-1 rounded-lg border border-black/[0.09] bg-white px-3 py-1.5 text-xs text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-900/35 focus:outline-none dark:border-white/[0.09] dark:bg-[#0B0B0E] dark:text-neutral-100 dark:focus:border-white/30"
-                    />
-                    <select
-                      value={mcpTransport}
-                      onChange={(e) =>
-                        setMcpTransport(e.target.value as 'stdio' | 'http')
-                      }
-                      className="rounded-lg border border-black/[0.09] bg-white px-2.5 py-1.5 text-xs text-neutral-700 focus:outline-none dark:border-white/[0.09] dark:bg-[#0B0B0E] dark:text-neutral-300"
-                    >
-                      <option value="stdio">stdio</option>
-                      <option value="http">HTTP</option>
-                    </select>
-                  </div>
-
-                  {mcpTransport === 'stdio' ? (
-                    <div className="flex items-center gap-2">
-                      <input
-                        value={mcpCommand}
-                        onChange={(e) => setMcpCommand(e.target.value)}
-                        placeholder="Command (e.g. npx)"
-                        className="w-28 rounded-lg border border-black/[0.09] bg-white px-3 py-1.5 font-mono text-xs text-neutral-950 focus:border-neutral-900/35 focus:outline-none dark:border-white/[0.09] dark:bg-[#0B0B0E] dark:text-neutral-100 dark:focus:border-white/30"
-                      />
-                      <input
-                        value={mcpArgs}
-                        onChange={(e) => setMcpArgs(e.target.value)}
-                        placeholder="Args (e.g. -y @modelcontextprotocol/server-github)"
-                        className="flex-1 rounded-lg border border-black/[0.09] bg-white px-3 py-1.5 font-mono text-xs text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-900/35 focus:outline-none dark:border-white/[0.09] dark:bg-[#0B0B0E] dark:text-neutral-100 dark:focus:border-white/30"
-                      />
-                    </div>
-                  ) : (
-                    <input
-                      value={mcpUrl}
-                      onChange={(e) => setMcpUrl(e.target.value)}
-                      placeholder="https://mcp.example.com/mcp"
-                      className="rounded-lg border border-black/[0.09] bg-white px-3 py-1.5 font-mono text-xs text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-900/35 focus:outline-none dark:border-white/[0.09] dark:bg-[#0B0B0E] dark:text-neutral-100 dark:focus:border-white/30"
-                    />
-                  )}
-
-                  <div className="flex justify-end pt-0.5">
-                    <button
-                      type="submit"
-                      disabled={!mcpName.trim() || extBusy}
-                      className="flex items-center gap-1 rounded-lg bg-neutral-950 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-neutral-800 disabled:opacity-40 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      Add MCP Server
-                    </button>
-                  </div>
-                </form>
-
-                {/* MCP Server List */}
-                <div className="flex flex-col gap-2">
-                  {mcpServers.length === 0 ? (
-                    <p className="py-6 text-center text-xs text-neutral-400 dark:text-neutral-500">
-                      No MCP servers configured yet.
-                    </p>
-                  ) : (
-                    mcpServers.map((srv) => (
-                      <div
-                        key={srv.id}
-                        className="flex flex-col gap-1.5 rounded-xl border border-black/[0.07] bg-white p-3.5 dark:border-white/[0.07] dark:bg-[#141417]"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <div className="flex items-center gap-2">
-                            <span
-                              className={`h-1.5 w-1.5 rounded-full ${
-                                srv.enabled
-                                  ? 'bg-emerald-500'
-                                  : 'bg-neutral-300 dark:bg-neutral-600'
-                              }`}
-                            />
-                            <span className="text-xs font-medium text-neutral-950 dark:text-neutral-100">
-                              {srv.name}
-                            </span>
-                            <span className="rounded bg-black/[0.05] px-1.5 py-0.5 font-mono text-[10px] text-neutral-500 dark:bg-white/[0.06] dark:text-neutral-400">
-                              {srv.transport}
-                            </span>
-                            {srv.builtin && (
-                              <span className="rounded bg-black/[0.05] px-1.5 py-0.5 text-[10px] font-medium text-neutral-700 dark:bg-white/[0.08] dark:text-neutral-300">
-                                Built-in
-                              </span>
-                            )}
-                          </div>
-
-                          {!srv.builtin && (
-                            <div className="flex items-center gap-2">
-                              <button
-                                type="button"
-                                role="switch"
-                                aria-checked={srv.enabled}
-                                onClick={async () => {
-                                  await onToggleMcpServer(srv.id, !srv.enabled)
-                                  await loadExtensions()
-                                }}
-                                className={`relative inline-flex h-4 w-7 items-center rounded-full transition-colors ${
-                                  srv.enabled
-                                    ? 'bg-neutral-950 dark:bg-neutral-100'
-                                    : 'bg-neutral-200 dark:bg-neutral-700'
-                                }`}
-                                title={srv.enabled ? 'Disable' : 'Enable'}
-                              >
-                                <span
-                                  className={`inline-block h-3 w-3 transform rounded-full transition-transform ${
-                                    srv.enabled
-                                      ? 'translate-x-3.5 bg-white dark:bg-neutral-950'
-                                      : 'translate-x-0.5 bg-white dark:bg-neutral-300'
-                                  }`}
-                                />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={async () => {
-                                  await onDeleteMcpServer(srv.id)
-                                  await loadExtensions()
-                                }}
-                                className="rounded p-1 text-neutral-400 transition-colors hover:text-rose-500"
-                                title="Delete MCP server"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
-                          )}
-                        </div>
-
-                        <code className="truncate rounded-md bg-[#FAFAFA] px-2.5 py-1 font-mono text-[11px] text-neutral-600 dark:bg-black/30 dark:text-neutral-400">
-                          {srv.transport === 'http'
-                            ? srv.url
-                            : `${srv.command ?? ''} ${srv.args.join(' ')}`.trim()}
-                        </code>
-                      </div>
-                    ))
-                  )}
-                </div>
-              </section>
+              <McpSettingsPanel
+                servers={mcpServers}
+                connected={connected}
+                onRefresh={loadExtensions}
+                onCreateMcpServer={onCreateMcpServer}
+                onUpdateMcpServer={onUpdateMcpServer}
+                onDeleteMcpServer={onDeleteMcpServer}
+                onFetchMcpJson={onFetchMcpJson}
+                onSaveMcpJson={onSaveMcpJson}
+                onProbeMcpServer={onProbeMcpServer}
+              />
             )}
 
             {tab === 'skills' && (

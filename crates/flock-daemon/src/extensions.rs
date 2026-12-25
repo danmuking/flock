@@ -40,6 +40,33 @@ pub struct CreateMcpServerRequest {
     pub env: HashMap<String, String>,
 }
 
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct UpdateMcpServerRequest {
+    pub name: Option<String>,
+    pub transport: Option<String>,
+    pub command: Option<String>,
+    pub args: Option<Vec<String>>,
+    pub url: Option<String>,
+    pub env: Option<HashMap<String, String>>,
+    pub enabled: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct McpToolSummary {
+    pub name: String,
+    pub description: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct McpProbeResult {
+    pub ok: bool,
+    /// "connected" | "error"
+    pub status: String,
+    pub tool_count: usize,
+    pub tools: Vec<McpToolSummary>,
+    pub error: Option<String>,
+}
+
 /// Reusable Skill definition invokable via `@skill:<name>` in any AI prompt.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SkillConfig {
@@ -337,6 +364,354 @@ pub fn make_skill(req: CreateSkillRequest) -> SkillConfig {
     }
 }
 
+/// Exports user-configured MCP servers into standard Cursor / Claude Desktop `mcp.json` format.
+pub fn export_mcp_json(servers: &[McpServerConfig]) -> serde_json::Value {
+    let mut map = serde_json::Map::new();
+    for srv in servers.iter().filter(|s| !s.builtin) {
+        let mut entry = serde_json::Map::new();
+        if srv.transport == "http" {
+            if let Some(url) = &srv.url {
+                entry.insert("url".into(), serde_json::json!(url));
+            }
+        } else {
+            if let Some(cmd) = &srv.command {
+                entry.insert("command".into(), serde_json::json!(cmd));
+            }
+            if !srv.args.is_empty() {
+                entry.insert("args".into(), serde_json::json!(srv.args));
+            }
+            if !srv.env.is_empty() {
+                entry.insert("env".into(), serde_json::json!(srv.env));
+            }
+        }
+        if !srv.enabled {
+            entry.insert("disabled".into(), serde_json::json!(true));
+        }
+        map.insert(srv.name.clone(), serde_json::Value::Object(entry));
+    }
+    serde_json::json!({ "mcpServers": map })
+}
+
+#[derive(Debug, Clone)]
+pub struct ParsedMcpJsonEntry {
+    pub name: String,
+    pub transport: String,
+    pub command: Option<String>,
+    pub args: Vec<String>,
+    pub url: Option<String>,
+    pub env: HashMap<String, String>,
+    pub enabled: bool,
+}
+
+/// Parses standard `{ "mcpServers": { "<name>": { ... } } }` JSON (or a direct server map).
+pub fn parse_mcp_json(doc: &serde_json::Value) -> Result<Vec<ParsedMcpJsonEntry>, String> {
+    let root_obj = doc
+        .as_object()
+        .ok_or_else(|| "mcp.json must be a JSON object".to_string())?;
+    let servers_obj = if let Some(inner) = root_obj.get("mcpServers") {
+        inner
+            .as_object()
+            .ok_or_else(|| "`mcpServers` must be a JSON object".to_string())?
+    } else {
+        root_obj
+    };
+
+    let mut out = Vec::new();
+    for (name, val) in servers_obj {
+        let trimmed_name = name.trim();
+        if trimmed_name.is_empty() {
+            return Err("MCP server name cannot be empty".into());
+        }
+        let obj = val
+            .as_object()
+            .ok_or_else(|| format!("Entry `{trimmed_name}` must be a JSON object"))?;
+
+        let url = obj
+            .get("url")
+            .or_else(|| obj.get("serverUrl"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+
+        let command = obj
+            .get("command")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(String::from);
+
+        let args = obj
+            .get("args")
+            .and_then(|v| v.as_array())
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+
+        let mut env = HashMap::new();
+        if let Some(env_obj) = obj.get("env").and_then(|v| v.as_object()) {
+            for (k, v) in env_obj {
+                if let Some(s) = v.as_str() {
+                    env.insert(k.clone(), s.to_string());
+                } else {
+                    env.insert(k.clone(), v.to_string());
+                }
+            }
+        }
+
+        let disabled = obj
+            .get("disabled")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+
+        let transport = if url.is_some() && command.is_none() {
+            "http".to_string()
+        } else if command.is_some() {
+            "stdio".to_string()
+        } else {
+            return Err(format!(
+                "Entry `{trimmed_name}` must specify either `command` (stdio) or `url` (http)"
+            ));
+        };
+
+        out.push(ParsedMcpJsonEntry {
+            name: trimmed_name.to_string(),
+            transport,
+            command,
+            args,
+            url,
+            env,
+            enabled: !disabled,
+        });
+    }
+    Ok(out)
+}
+
+/// Probes an MCP server (HTTP JSON-RPC or stdio JSON-RPC) to verify connectivity and discover tools.
+pub async fn probe_mcp_server(srv: &McpServerConfig) -> McpProbeResult {
+    if srv.transport == "http" {
+        probe_http_mcp(srv).await
+    } else {
+        probe_stdio_mcp(srv).await
+    }
+}
+
+async fn probe_http_mcp(srv: &McpServerConfig) -> McpProbeResult {
+    let Some(url) = srv.url.as_deref().filter(|s| !s.trim().is_empty()) else {
+        return McpProbeResult {
+            ok: false,
+            status: "error".into(),
+            tool_count: 0,
+            tools: vec![],
+            error: Some("Missing HTTP MCP URL".into()),
+        };
+    };
+
+    let client = match reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(6))
+        .build()
+    {
+        Ok(c) => c,
+        Err(err) => {
+            return McpProbeResult {
+                ok: false,
+                status: "error".into(),
+                tool_count: 0,
+                tools: vec![],
+                error: Some(err.to_string()),
+            };
+        }
+    };
+
+    // Send JSON-RPC `tools/list` directly (works with Flock core and Streamable HTTP MCP servers)
+    let req_body = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "tools/list",
+        "params": {}
+    });
+
+    match client.post(url).json(&req_body).send().await {
+        Ok(resp) => {
+            if !resp.status().is_success() {
+                return McpProbeResult {
+                    ok: false,
+                    status: "error".into(),
+                    tool_count: 0,
+                    tools: vec![],
+                    error: Some(format!("HTTP {}", resp.status())),
+                };
+            }
+            match resp.json::<serde_json::Value>().await {
+                Ok(val) => {
+                    let tools = extract_tools_from_jsonrpc(&val);
+                    McpProbeResult {
+                        ok: true,
+                        status: "connected".into(),
+                        tool_count: tools.len(),
+                        tools,
+                        error: None,
+                    }
+                }
+                Err(err) => McpProbeResult {
+                    ok: false,
+                    status: "error".into(),
+                    tool_count: 0,
+                    tools: vec![],
+                    error: Some(format!("Invalid JSON-RPC response: {err}")),
+                },
+            }
+        }
+        Err(err) => McpProbeResult {
+            ok: false,
+            status: "error".into(),
+            tool_count: 0,
+            tools: vec![],
+            error: Some(format!("Connection failed: {err}")),
+        },
+    }
+}
+
+async fn probe_stdio_mcp(srv: &McpServerConfig) -> McpProbeResult {
+    let Some(cmd_name) = srv.command.as_deref().filter(|s| !s.trim().is_empty()) else {
+        return McpProbeResult {
+            ok: false,
+            status: "error".into(),
+            tool_count: 0,
+            tools: vec![],
+            error: Some("Missing stdio command".into()),
+        };
+    };
+
+    let resolved = crate::runtimes::find_binary(cmd_name);
+    let Some(bin_path) = resolved else {
+        return McpProbeResult {
+            ok: false,
+            status: "error".into(),
+            tool_count: 0,
+            tools: vec![],
+            error: Some(format!("Executable `{cmd_name}` not found on PATH")),
+        };
+    };
+
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    let mut cmd = tokio::process::Command::new(&bin_path);
+    cmd.args(&srv.args)
+        .envs(&srv.env)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null());
+
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(err) => {
+            return McpProbeResult {
+                ok: false,
+                status: "error".into(),
+                tool_count: 0,
+                tools: vec![],
+                error: Some(format!("Failed to spawn `{cmd_name}`: {err}")),
+            };
+        }
+    };
+
+    let mut stdin = match child.stdin.take() {
+        Some(s) => s,
+        None => {
+            let _ = child.kill().await;
+            return McpProbeResult {
+                ok: false,
+                status: "error".into(),
+                tool_count: 0,
+                tools: vec![],
+                error: Some("Failed to attach stdin".into()),
+            };
+        }
+    };
+    let stdout = match child.stdout.take() {
+        Some(s) => s,
+        None => {
+            let _ = child.kill().await;
+            return McpProbeResult {
+                ok: false,
+                status: "error".into(),
+                tool_count: 0,
+                tools: vec![],
+                error: Some("Failed to attach stdout".into()),
+            };
+        }
+    };
+
+    let init_msg = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"flock\",\"version\":\"0.2.0\"}}}\n";
+    let list_msg = "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\",\"params\":{}}\n";
+
+    let probe_fut = async {
+        let _ = stdin.write_all(init_msg.as_bytes()).await;
+        let _ = stdin.write_all(list_msg.as_bytes()).await;
+        let _ = stdin.flush().await;
+
+        let mut reader = BufReader::new(stdout).lines();
+        while let Ok(Some(line)) = reader.next_line().await {
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(&line) {
+                if val.get("id").and_then(|v| v.as_i64()) == Some(2) {
+                    return Ok(extract_tools_from_jsonrpc(&val));
+                }
+            }
+        }
+        Err("MCP server exited before returning tools/list".to_string())
+    };
+
+    let res = tokio::time::timeout(std::time::Duration::from_secs(5), probe_fut).await;
+    let _ = child.kill().await;
+
+    match res {
+        Ok(Ok(tools)) => McpProbeResult {
+            ok: true,
+            status: "connected".into(),
+            tool_count: tools.len(),
+            tools,
+            error: None,
+        },
+        Ok(Err(err)) => McpProbeResult {
+            ok: false,
+            status: "error".into(),
+            tool_count: 0,
+            tools: vec![],
+            error: Some(err),
+        },
+        Err(_) => McpProbeResult {
+            ok: false,
+            status: "error".into(),
+            tool_count: 0,
+            tools: vec![],
+            error: Some("Timed out waiting for MCP handshake (5s)".into()),
+        },
+    }
+}
+
+fn extract_tools_from_jsonrpc(val: &serde_json::Value) -> Vec<McpToolSummary> {
+    val.get("result")
+        .and_then(|r| r.get("tools"))
+        .and_then(|t| t.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|item| {
+                    let name = item.get("name")?.as_str()?.to_string();
+                    let description = item
+                        .get("description")
+                        .and_then(|d| d.as_str())
+                        .unwrap_or("")
+                        .to_string();
+                    Some(McpToolSummary { name, description })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -392,5 +767,54 @@ mod tests {
         assert!(found[0].instructions.contains("Run flamegraph"));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn exports_and_parses_standard_mcp_json() {
+        let raw = serde_json::json!({
+            "mcpServers": {
+                "github": {
+                    "command": "npx",
+                    "args": ["-y", "@modelcontextprotocol/server-github"],
+                    "env": { "GITHUB_PERSONAL_ACCESS_TOKEN": "ghp_test" }
+                },
+                "remote": {
+                    "url": "https://mcp.example.com/mcp",
+                    "disabled": true
+                }
+            }
+        });
+
+        let parsed = parse_mcp_json(&raw).unwrap();
+        assert_eq!(parsed.len(), 2);
+        let gh = parsed.iter().find(|e| e.name == "github").unwrap();
+        assert_eq!(gh.transport, "stdio");
+        assert_eq!(gh.command.as_deref(), Some("npx"));
+        assert_eq!(gh.env.get("GITHUB_PERSONAL_ACCESS_TOKEN").map(String::as_str), Some("ghp_test"));
+        assert!(gh.enabled);
+
+        let remote = parsed.iter().find(|e| e.name == "remote").unwrap();
+        assert_eq!(remote.transport, "http");
+        assert!(!remote.enabled);
+
+        // Round-trip export
+        let configs: Vec<McpServerConfig> = parsed
+            .into_iter()
+            .map(|e| McpServerConfig {
+                id: Uuid::new_v4().to_string(),
+                name: e.name,
+                transport: e.transport,
+                command: e.command,
+                args: e.args,
+                url: e.url,
+                env: e.env,
+                enabled: e.enabled,
+                builtin: false,
+                created_at: Utc::now(),
+            })
+            .collect();
+        let exported = export_mcp_json(&configs);
+        assert_eq!(exported["mcpServers"]["github"]["command"], "npx");
+        assert_eq!(exported["mcpServers"]["remote"]["disabled"], true);
     }
 }

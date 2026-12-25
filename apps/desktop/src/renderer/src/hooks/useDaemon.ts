@@ -532,15 +532,62 @@ export function useDaemon() {
     [apiFetch]
   )
 
-  const toggleMcpServer = useCallback(
-    async (id: string, enabled: boolean) => {
+  const updateMcpServer = useCallback(
+    async (
+      id: string,
+      req: import('../types/protocol').UpdateMcpServerRequest
+    ) => {
       const res = await apiFetch(`/api/mcp-servers/${id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ enabled })
+        body: JSON.stringify(req)
       })
-      if (!res.ok) throw new Error('Failed to update MCP server')
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string }
+        throw new Error(err.error || 'Failed to update MCP server')
+      }
       return (await res.json()) as import('../types/protocol').McpServerConfig
+    },
+    [apiFetch]
+  )
+
+  const toggleMcpServer = useCallback(
+    async (id: string, enabled: boolean) => updateMcpServer(id, { enabled }),
+    [updateMcpServer]
+  )
+
+  const fetchMcpJson = useCallback(async () => {
+    const res = await apiFetch('/api/mcp-servers/json')
+    if (!res.ok) return { mcpServers: {} }
+    return (await res.json()) as Record<string, unknown>
+  }, [apiFetch])
+
+  const saveMcpJson = useCallback(
+    async (doc: Record<string, unknown>) => {
+      const res = await apiFetch('/api/mcp-servers/json', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(doc)
+      })
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string }
+        throw new Error(err.error || 'Failed to save mcp.json')
+      }
+      return (await res.json()) as import('../types/protocol').McpServerConfig[]
+    },
+    [apiFetch]
+  )
+
+  const probeMcpServer = useCallback(
+    async (id: string) => {
+      const res = await apiFetch(`/api/mcp-servers/${id}/probe`, {
+        method: 'POST'
+      })
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string }
+        throw new Error(err.error || 'Failed to probe MCP server')
+      }
+      return (await res.json()) as import('../types/protocol').McpProbeResult
     },
     [apiFetch]
   )
@@ -690,8 +737,12 @@ export function useDaemon() {
     deleteRoutine,
     fetchMcpServers,
     createMcpServer,
+    updateMcpServer,
     toggleMcpServer,
     deleteMcpServer,
+    fetchMcpJson,
+    saveMcpJson,
+    probeMcpServer,
     fetchSkills,
     createSkill,
     toggleSkill,

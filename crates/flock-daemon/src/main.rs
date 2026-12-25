@@ -421,9 +421,14 @@ pub fn build_router(state: AppState) -> Router {
             get(list_mcp_servers_handler).post(create_mcp_server_handler),
         )
         .route(
-            "/api/mcp-servers/{id}",
-            patch(toggle_mcp_server_handler).delete(delete_mcp_server_handler),
+            "/api/mcp-servers/json",
+            get(get_mcp_json_handler).put(put_mcp_json_handler),
         )
+        .route(
+            "/api/mcp-servers/{id}",
+            patch(update_mcp_server_handler).delete(delete_mcp_server_handler),
+        )
+        .route("/api/mcp-servers/{id}/probe", post(probe_mcp_server_handler))
         .route(
             "/api/skills",
             get(list_skills_handler).post(create_skill_handler),
@@ -730,18 +735,45 @@ async fn create_mcp_server_handler(
     }
 }
 
-#[derive(Deserialize)]
-struct ToggleMcpBody {
-    enabled: bool,
-}
-
-async fn toggle_mcp_server_handler(
+async fn update_mcp_server_handler(
     State(manager): State<BotManager>,
     Path(id): Path<String>,
-    Json(body): Json<ToggleMcpBody>,
+    Json(body): Json<extensions::UpdateMcpServerRequest>,
 ) -> impl IntoResponse {
-    match manager.toggle_mcp_server(&id, body.enabled) {
+    match manager.update_mcp_server(&id, body) {
         Ok(srv) => (StatusCode::OK, Json(srv)).into_response(),
+        Err(err) => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn get_mcp_json_handler(State(manager): State<BotManager>) -> impl IntoResponse {
+    Json(manager.export_mcp_json())
+}
+
+async fn put_mcp_json_handler(
+    State(manager): State<BotManager>,
+    Json(doc): Json<serde_json::Value>,
+) -> impl IntoResponse {
+    match manager.replace_mcp_servers_from_json(doc) {
+        Ok(list) => (StatusCode::OK, Json(list)).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn probe_mcp_server_handler(
+    State(manager): State<BotManager>,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    match manager.probe_mcp_server(&id).await {
+        Ok(res) => (StatusCode::OK, Json(res)).into_response(),
         Err(err) => (
             StatusCode::NOT_FOUND,
             Json(serde_json::json!({ "error": err })),

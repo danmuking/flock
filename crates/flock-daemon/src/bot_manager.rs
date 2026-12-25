@@ -721,19 +721,111 @@ impl BotManager {
         Ok(srv)
     }
 
-    pub fn toggle_mcp_server(
+    pub fn update_mcp_server(
         &self,
         id: &str,
-        enabled: bool,
+        req: crate::extensions::UpdateMcpServerRequest,
     ) -> Result<crate::extensions::McpServerConfig, String> {
         let mut servers = self.storage.load_mcp_servers()?;
         let srv = servers
             .iter_mut()
             .find(|s| s.id == id)
             .ok_or_else(|| format!("MCP server not found: {id}"))?;
-        srv.enabled = enabled;
+        if let Some(name) = req.name {
+            let trimmed = name.trim();
+            if !trimmed.is_empty() {
+                srv.name = trimmed.to_string();
+            }
+        }
+        if let Some(transport) = req.transport {
+            srv.transport = if transport == "http" {
+                "http".into()
+            } else {
+                "stdio".into()
+            };
+        }
+        if let Some(cmd) = req.command {
+            srv.command = if cmd.trim().is_empty() {
+                None
+            } else {
+                Some(cmd.trim().to_string())
+            };
+        }
+        if let Some(args) = req.args {
+            srv.args = args;
+        }
+        if let Some(url) = req.url {
+            srv.url = if url.trim().is_empty() {
+                None
+            } else {
+                Some(url.trim().to_string())
+            };
+        }
+        if let Some(env) = req.env {
+            srv.env = env;
+        }
+        if let Some(enabled) = req.enabled {
+            srv.enabled = enabled;
+        }
         self.storage.upsert_mcp_server(srv)?;
         Ok(srv.clone())
+    }
+
+    pub fn export_mcp_json(&self) -> serde_json::Value {
+        let servers = self.storage.load_mcp_servers().unwrap_or_default();
+        crate::extensions::export_mcp_json(&servers)
+    }
+
+    pub fn replace_mcp_servers_from_json(
+        &self,
+        doc: serde_json::Value,
+    ) -> Result<Vec<crate::extensions::McpServerConfig>, String> {
+        let parsed = crate::extensions::parse_mcp_json(&doc)?;
+        let existing = self.storage.load_mcp_servers().unwrap_or_default();
+
+        let incoming_names: std::collections::HashSet<String> =
+            parsed.iter().map(|e| e.name.clone()).collect();
+
+        // Remove servers deleted from mcp.json
+        for old in &existing {
+            if !incoming_names.contains(&old.name) {
+                let _ = self.storage.delete_mcp_server(&old.id);
+            }
+        }
+
+        // Upsert remaining / new servers preserving existing IDs by name
+        for entry in parsed {
+            let prev = existing.iter().find(|s| s.name == entry.name);
+            let cfg = crate::extensions::McpServerConfig {
+                id: prev
+                    .map(|p| p.id.clone())
+                    .unwrap_or_else(|| Uuid::new_v4().to_string()),
+                name: entry.name,
+                transport: entry.transport,
+                command: entry.command,
+                args: entry.args,
+                url: entry.url,
+                env: entry.env,
+                enabled: entry.enabled,
+                builtin: false,
+                created_at: prev.map(|p| p.created_at).unwrap_or_else(Utc::now),
+            };
+            self.storage.upsert_mcp_server(&cfg)?;
+        }
+
+        Ok(self.list_mcp_servers())
+    }
+
+    pub async fn probe_mcp_server(
+        &self,
+        id: &str,
+    ) -> Result<crate::extensions::McpProbeResult, String> {
+        let servers = self.list_mcp_servers();
+        let srv = servers
+            .into_iter()
+            .find(|s| s.id == id)
+            .ok_or_else(|| format!("MCP server not found: {id}"))?;
+        Ok(crate::extensions::probe_mcp_server(&srv).await)
     }
 
     pub fn delete_mcp_server(&self, id: &str) -> Result<(), String> {

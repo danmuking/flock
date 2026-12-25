@@ -75,9 +75,11 @@
 
 ## 6. 设置 · MCP Servers & Skills
 
-MCP Servers 与 Skills 已统一收拢至设置弹窗的独立一级标签页：
-- **MCP Servers**：支持添加 `stdio` / `HTTP` 服务并自动同步到各 Bot 的 `.flock/mcp.json`；
-- **Skills**：支持创建自定义 `@skill:<name>` 及自动发现仓库 `.flock/skills/*/SKILL.md`。
+对齐 Cursor / Orca 标准的 MCP 配置面板（收拢在设置弹窗内）：
+- **双模式切换**：顶部支持 **`Servers` 卡片视图** 与 **标准 `mcp.json`（`{ "mcpServers": { ... } }`）源码编辑** 一键切换，可直接粘贴任意 MCP 仓库提供的 JSON 片段保存；
+- **完整编辑 & 环境变量**：支持添加/编辑 `stdio` 与 `HTTP` 服务、配置密钥类 **Environment Variables（Env）**；
+- **在线探测与 Tools 发现**：支持点击 `Test` 实时探测服务连通性，自动展示可用工具数量（如 `flock-core` 自动发现 `10 tools`）并支持展开查看全部工具名称与说明；
+- **Popular MCP Presets**：底部内置 Filesystem、GitHub、Playwright、PostgreSQL、Fetch、Memory 一键预设模板。
 
 ![Settings MCP Servers](./screenshots/06-settings-mcp-servers.png)
 

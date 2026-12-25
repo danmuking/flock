@@ -57,8 +57,11 @@ export const App: React.FC = () => {
     deleteRoutine,
     fetchMcpServers,
     createMcpServer,
-    toggleMcpServer,
+    updateMcpServer,
     deleteMcpServer,
+    fetchMcpJson,
+    saveMcpJson,
+    probeMcpServer,
     fetchSkills,
     createSkill,
     toggleSkill,
@@ -485,8 +488,11 @@ export const App: React.FC = () => {
         onUpdateDaemonSettings={updateDaemonSettings}
         onFetchMcpServers={fetchMcpServers}
         onCreateMcpServer={createMcpServer}
-        onToggleMcpServer={toggleMcpServer}
+        onUpdateMcpServer={updateMcpServer}
         onDeleteMcpServer={deleteMcpServer}
+        onFetchMcpJson={fetchMcpJson}
+        onSaveMcpJson={saveMcpJson}
+        onProbeMcpServer={probeMcpServer}
         onFetchSkills={() => fetchSkills(activeRepoPath)}
         onCreateSkill={createSkill}
         onToggleSkill={toggleSkill}

@@ -292,6 +292,29 @@ export interface CreateMcpServerRequest {
   env?: Record<string, string>
 }
 
+export interface UpdateMcpServerRequest {
+  name?: string
+  transport?: 'stdio' | 'http'
+  command?: string
+  args?: string[]
+  url?: string
+  env?: Record<string, string>
+  enabled?: boolean
+}
+
+export interface McpToolSummary {
+  name: string
+  description: string
+}
+
+export interface McpProbeResult {
+  ok: boolean
+  status: 'connected' | 'error' | string
+  tool_count: number
+  tools: McpToolSummary[]
+  error?: string | null
+}
+
 export interface SkillConfig {
   id: string
   name: string

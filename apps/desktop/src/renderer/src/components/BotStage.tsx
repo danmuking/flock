@@ -784,6 +784,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                       setInspectedTaskId(taskId)
                       setRightPane('tasks')
                     }}
+                    onOpenFullTask={onSelectBot}
                     onOpenTasksPane={() => setRightPane('tasks')}
                     onStopTask={onStopBot}
                     onRespondApproval={onRespondBotApproval}

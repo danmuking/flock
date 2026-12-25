@@ -14,28 +14,74 @@ import {
   X
 } from 'lucide-react'
 import type { BotState, BotStatus } from '../types/protocol'
+import { TaskStatusIcon } from './TaskPanel'
 
 interface BotSidebarProps {
   bots: BotState[]
   selectedBotId: string | null
+  openedTaskIds: string[]
   newBotModalOpen: boolean
   connected: boolean
   onSelectBot: (botId: string) => void
+  onHideTaskFromSidebar: (taskId: string) => void
   onNewBot: () => void
   onRemoveBot: (botId: string) => void
   onRespondApproval: (botId: string, approve: boolean) => void
   onOpenRoutines: () => void
 }
 
-const STATUS_DOT: Record<BotStatus, { dot: string; label: string }> = {
-  queued: { dot: 'bg-neutral-400 animate-pulse', label: 'Queued' },
-  idle: { dot: 'bg-neutral-300 dark:bg-neutral-600', label: 'Idle' },
-  thinking: { dot: 'bg-emerald-500 animate-pulse', label: 'Thinking' },
-  coding: { dot: 'bg-emerald-500 animate-pulse', label: 'Coding' },
-  inspecting_ui: { dot: 'bg-emerald-500 animate-pulse', label: 'Inspecting UI' },
-  needs_input: { dot: 'bg-amber-500 animate-ping', label: 'Needs Approval' },
-  done: { dot: 'bg-neutral-900 dark:bg-neutral-200', label: 'Ready' },
-  error: { dot: 'bg-rose-500', label: 'Error' }
+const STATUS_DOT: Record<
+  BotStatus,
+  { dot: string; label: string; shortLabel: string; pill: string }
+> = {
+  queued: {
+    dot: 'bg-neutral-400 animate-pulse',
+    label: 'Queued',
+    shortLabel: 'Queued',
+    pill: 'bg-neutral-500/10 text-neutral-500 dark:text-neutral-400'
+  },
+  idle: {
+    dot: 'bg-neutral-300 dark:bg-neutral-600',
+    label: 'Idle',
+    shortLabel: 'Idle',
+    pill: 'bg-neutral-500/10 text-neutral-500 dark:text-neutral-400'
+  },
+  thinking: {
+    dot: 'bg-emerald-500 animate-pulse',
+    label: 'Thinking',
+    shortLabel: 'Thinking',
+    pill: 'bg-emerald-500/12 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+  },
+  coding: {
+    dot: 'bg-emerald-500 animate-pulse',
+    label: 'Coding',
+    shortLabel: 'Coding',
+    pill: 'bg-emerald-500/12 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+  },
+  inspecting_ui: {
+    dot: 'bg-emerald-500 animate-pulse',
+    label: 'Inspecting UI',
+    shortLabel: 'Inspecting',
+    pill: 'bg-emerald-500/12 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
+  },
+  needs_input: {
+    dot: 'bg-amber-500 animate-ping',
+    label: 'Needs Approval',
+    shortLabel: 'Waiting',
+    pill: 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+  },
+  done: {
+    dot: 'bg-neutral-900 dark:bg-neutral-200',
+    label: 'Done',
+    shortLabel: 'Done',
+    pill: 'bg-black/[0.05] text-neutral-600 dark:bg-white/[0.08] dark:text-neutral-300'
+  },
+  error: {
+    dot: 'bg-rose-500',
+    label: 'Error',
+    shortLabel: 'Error',
+    pill: 'bg-rose-500/12 text-rose-600 dark:bg-rose-500/15 dark:text-rose-300'
+  }
 }
 
 function formatDuration(
@@ -59,9 +105,11 @@ function formatDuration(
 export const BotSidebar: React.FC<BotSidebarProps> = ({
   bots,
   selectedBotId,
+  openedTaskIds,
   newBotModalOpen,
   connected,
   onSelectBot,
+  onHideTaskFromSidebar,
   onNewBot,
   onRemoveBot,
   onRespondApproval,
@@ -82,30 +130,58 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
     return () => window.clearInterval(t)
   }, [bots])
 
-  const { rootBots, childrenByParent, totalTasks } = useMemo(() => {
-    const idSet = new Set(bots.map((b) => b.id))
-    const roots: BotState[] = []
-    const children = new Map<string, BotState[]>()
-    let taskCount = 0
+  const { rootBots, allChildrenByParent, visibleChildrenByParent, totalTasks } =
+    useMemo(() => {
+      const idSet = new Set(bots.map((b) => b.id))
+      const openedSet = new Set(openedTaskIds)
+      if (selectedBotId) openedSet.add(selectedBotId)
 
-    for (const b of bots) {
-      if (b.parent_bot_id && idSet.has(b.parent_bot_id) && b.parent_bot_id !== b.id) {
-        const list = children.get(b.parent_bot_id) ?? []
-        list.push(b)
-        children.set(b.parent_bot_id, list)
-        taskCount += 1
-      } else {
-        roots.push(b)
+      const roots: BotState[] = []
+      const allChildren = new Map<string, BotState[]>()
+      let taskCount = 0
+
+      for (const b of bots) {
+        if (
+          b.parent_bot_id &&
+          idSet.has(b.parent_bot_id) &&
+          b.parent_bot_id !== b.id
+        ) {
+          const list = allChildren.get(b.parent_bot_id) ?? []
+          list.push(b)
+          allChildren.set(b.parent_bot_id, list)
+          taskCount += 1
+        } else {
+          roots.push(b)
+        }
       }
-    }
 
-    // Order delegated tasks chronologically so they read top-to-bottom like a task tree
-    for (const [, list] of children) {
-      list.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
-    }
+      for (const [, list] of allChildren) {
+        list.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
+      }
 
-    return { rootBots: roots, childrenByParent: children, totalTasks: taskCount }
-  }, [bots])
+      // Only tasks that the user explicitly clicked into (or ancestors of such tasks)
+      // are rendered in the left sidebar tree.
+      const hasVisibleDescendant = (id: string): boolean => {
+        if (openedSet.has(id)) return true
+        const kids = allChildren.get(id) ?? []
+        return kids.some((k) => hasVisibleDescendant(k.id))
+      }
+
+      const visibleChildren = new Map<string, BotState[]>()
+      for (const [parentId, list] of allChildren) {
+        const filtered = list.filter((child) => hasVisibleDescendant(child.id))
+        if (filtered.length > 0) {
+          visibleChildren.set(parentId, filtered)
+        }
+      }
+
+      return {
+        rootBots: roots,
+        allChildrenByParent: allChildren,
+        visibleChildrenByParent: visibleChildren,
+        totalTasks: taskCount
+      }
+    }, [bots, openedTaskIds, selectedBotId])
 
   const toggleCollapse = (id: string) => {
     setCollapsedIds((prev) => ({ ...prev, [id]: !prev[id] }))
@@ -114,7 +190,7 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
   const countSubtree = (
     parentId: string
   ): { total: number; done: number; active: number } => {
-    const direct = childrenByParent.get(parentId) ?? []
+    const direct = allChildrenByParent.get(parentId) ?? []
     let total = 0
     let done = 0
     let active = 0
@@ -151,10 +227,11 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
       nowMs
     )
     const hasDiff = (bot.diff_files ?? 0) > 0
-    const children = childrenByParent.get(bot.id) ?? []
-    const hasChildren = children.length > 0
+    const allChildren = allChildrenByParent.get(bot.id) ?? []
+    const visibleChildren = visibleChildrenByParent.get(bot.id) ?? []
+    const hasVisibleChildren = visibleChildren.length > 0
     const isCollapsed = !!collapsedIds[bot.id]
-    const subtree = hasChildren ? countSubtree(bot.id) : null
+    const subtree = allChildren.length > 0 ? countSubtree(bot.id) : null
 
     return (
       <div key={bot.id} className="flex flex-col">
@@ -170,7 +247,7 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
         >
           <div className="flex items-center justify-between gap-1.5">
             <div className="flex min-w-0 items-center gap-1.5">
-              {hasChildren ? (
+              {hasVisibleChildren ? (
                 <button
                   type="button"
                   onClick={(e) => {
@@ -187,21 +264,33 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
                   )}
                 </button>
               ) : null}
-              <span
-                className={`h-1.5 w-1.5 shrink-0 rounded-full ${status.dot}`}
-                title={status.label}
-              />
+              {isTask ? (
+                <TaskStatusIcon status={bot.status} className="h-3 w-3" />
+              ) : (
+                <span
+                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${status.dot}`}
+                  title={status.label}
+                />
+              )}
               <span
                 className={`truncate ${isTask ? 'text-[11px]' : 'text-xs'} ${
                   selected
                     ? 'font-medium text-neutral-950 dark:text-neutral-50'
                     : isTask
-                      ? 'text-neutral-600 dark:text-neutral-300'
+                      ? 'text-neutral-700 dark:text-neutral-300'
                       : 'text-neutral-700 dark:text-neutral-300'
                 }`}
               >
                 {bot.name}
               </span>
+              {isTask && (
+                <span
+                  className={`shrink-0 rounded px-1 py-0.25 text-[9px] font-medium ${status.pill}`}
+                  title={`Task status: ${status.label}`}
+                >
+                  {status.shortLabel}
+                </span>
+              )}
               {subtree && (
                 <span
                   className={`inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-0.25 font-mono text-[9px] font-medium ${
@@ -231,22 +320,37 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
               )}
             </div>
 
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation()
-                onRemoveBot(bot.id)
-              }}
-              className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-neutral-400 opacity-0 transition-opacity hover:bg-black/[0.06] hover:text-rose-500 group-hover:opacity-100 dark:hover:bg-white/[0.08] dark:hover:text-rose-400"
-              title={isTask ? 'Remove Task' : 'Dismiss Bot'}
-            >
-              <Trash2 className="h-3 w-3" />
-            </button>
+            <div className="flex shrink-0 items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+              {isTask && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation()
+                    onHideTaskFromSidebar(bot.id)
+                  }}
+                  className="flex h-5 w-5 items-center justify-center rounded-md text-neutral-400 hover:bg-black/[0.06] hover:text-neutral-700 dark:hover:bg-white/[0.08] dark:hover:text-neutral-200"
+                  title="Hide from sidebar (task keeps running)"
+                >
+                  <X className="h-3 w-3" />
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  onRemoveBot(bot.id)
+                }}
+                className="flex h-5 w-5 items-center justify-center rounded-md text-neutral-400 hover:bg-black/[0.06] hover:text-rose-500 dark:hover:bg-white/[0.08] dark:hover:text-rose-400"
+                title={isTask ? 'Delete Task' : 'Dismiss Bot'}
+              >
+                <Trash2 className="h-3 w-3" />
+              </button>
+            </div>
           </div>
 
           <p
             className={`line-clamp-1 text-[11px] text-neutral-500 dark:text-neutral-400 ${
-              hasChildren ? 'pl-5' : 'pl-3'
+              hasVisibleChildren ? 'pl-5' : isTask ? 'pl-4' : 'pl-3'
             }`}
           >
             {bot.goal || bot.summary}
@@ -255,7 +359,7 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
           {/* Compact telemetry & runtime row */}
           <div
             className={`flex items-center justify-between gap-2 text-[10px] text-neutral-400 dark:text-neutral-500 ${
-              hasChildren ? 'pl-5' : 'pl-3'
+              hasVisibleChildren ? 'pl-5' : isTask ? 'pl-4' : 'pl-3'
             }`}
           >
             <div className="flex min-w-0 items-center gap-1.5">
@@ -324,10 +428,10 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
           )}
         </div>
 
-        {/* Nested Task Tree Branch */}
-        {hasChildren && !isCollapsed && (
+        {/* Nested Task Tree Branch (only opened tasks) */}
+        {hasVisibleChildren && !isCollapsed && (
           <div className="ml-3.5 mt-0.5 flex flex-col gap-0.5 border-l border-black/[0.08] pl-2 dark:border-white/[0.08]">
-            {children.map((child) => renderNode(child, depth + 1))}
+            {visibleChildren.map((child) => renderNode(child, depth + 1))}
           </div>
         )}
       </div>

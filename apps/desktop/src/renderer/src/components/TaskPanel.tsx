@@ -72,6 +72,7 @@ export const TaskStatusIcon: React.FC<{
 interface PinnedTasksBarProps {
   tasks: BotState[]
   onInspectTask: (taskId: string) => void
+  onOpenFullTask: (taskId: string) => void
   onOpenTasksPane: () => void
   onStopTask: (taskId: string) => void
   onRespondApproval: (taskId: string, approve: boolean) => void
@@ -84,6 +85,7 @@ interface PinnedTasksBarProps {
 export const PinnedTasksBar: React.FC<PinnedTasksBarProps> = ({
   tasks,
   onInspectTask,
+  onOpenFullTask,
   onOpenTasksPane,
   onStopTask,
   onRespondApproval
@@ -219,7 +221,14 @@ export const PinnedTasksBar: React.FC<PinnedTasksBarProps> = ({
                     <Square className="h-2.5 w-2.5 fill-current" />
                   </button>
                 )}
-                <ChevronRight className="h-3 w-3 text-neutral-300 group-hover:text-neutral-600 dark:text-neutral-600 dark:group-hover:text-neutral-300" />
+                <button
+                  type="button"
+                  onClick={() => onOpenFullTask(task.id)}
+                  className="rounded p-0.5 text-neutral-400 transition-colors hover:bg-black/[0.06] hover:text-neutral-900 dark:hover:bg-white/[0.1] dark:hover:text-neutral-100"
+                  title="Enter task session (pins to sidebar tree)"
+                >
+                  <ExternalLink className="h-3 w-3" />
+                </button>
               </div>
             </div>
           ))}

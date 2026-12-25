@@ -75,6 +75,15 @@ export const App: React.FC = () => {
   const { settings, updateSettings, resetSettings } = useSettings()
 
   const [selectedBotId, setSelectedBotId] = useState<string | null>(null)
+  const [openedTaskIds, setOpenedTaskIds] = useState<string[]>(() => {
+    try {
+      const raw = window.localStorage.getItem('flock:opened_task_ids')
+      const parsed = raw ? JSON.parse(raw) : []
+      return Array.isArray(parsed) ? parsed.filter((x) => typeof x === 'string') : []
+    } catch {
+      return []
+    }
+  })
   const [newBotModalOpen, setNewBotModalOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general')
@@ -91,6 +100,25 @@ export const App: React.FC = () => {
   const pendingAutoSelectRef = useRef(false)
   const prevBotIdsRef = useRef<Set<string>>(new Set())
   const hasAutoOpenedOnboardingRef = useRef(false)
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        'flock:opened_task_ids',
+        JSON.stringify(openedTaskIds)
+      )
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [openedTaskIds])
+
+  const selectSession = (id: string) => {
+    const target = bots.find((b) => b.id === id)
+    if (target?.parent_bot_id) {
+      setOpenedTaskIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
+    }
+    setSelectedBotId(id)
+  }
 
   const refreshRuntimes = async () => {
     const list = await fetchRuntimes()
@@ -194,11 +222,29 @@ export const App: React.FC = () => {
   }
 
   const handleRemoveBot = (botId: string) => {
+    setOpenedTaskIds((prev) => prev.filter((id) => id !== botId))
     if (selectedBotId === botId) {
-      const next = bots.find((b) => b.id !== botId)
-      setSelectedBotId(next ? next.id : null)
+      const removed = bots.find((b) => b.id === botId)
+      const fallback =
+        (removed?.parent_bot_id
+          ? bots.find((b) => b.id === removed.parent_bot_id)
+          : null) ?? bots.find((b) => b.id !== botId && !b.parent_bot_id) ?? bots.find((b) => b.id !== botId)
+      setSelectedBotId(fallback ? fallback.id : null)
     }
     removeBot(botId)
+  }
+
+  const handleHideTaskFromSidebar = (taskId: string) => {
+    setOpenedTaskIds((prev) => prev.filter((id) => id !== taskId))
+    if (selectedBotId === taskId) {
+      const task = bots.find((b) => b.id === taskId)
+      const parent = task?.parent_bot_id
+        ? bots.find((b) => b.id === task.parent_bot_id)
+        : null
+      if (parent) {
+        setSelectedBotId(parent.id)
+      }
+    }
   }
 
   const toggleHud = async (enabled: boolean, focusId?: string) => {
@@ -347,13 +393,15 @@ export const App: React.FC = () => {
           <BotSidebar
             bots={bots}
             selectedBotId={selectedBot ? selectedBot.id : null}
+            openedTaskIds={openedTaskIds}
             newBotModalOpen={newBotModalOpen}
             connected={connected}
             onSelectBot={(id) => {
               setSettingsOpen(false)
               setNewBotModalOpen(false)
-              setSelectedBotId(id)
+              selectSession(id)
             }}
+            onHideTaskFromSidebar={handleHideTaskFromSidebar}
             onNewBot={() => {
               setSettingsOpen(false)
               setRoutinesOpen(false)
@@ -380,7 +428,7 @@ export const App: React.FC = () => {
               theme={theme}
               terminalLog={terminalLogs[selectedBot.id] ?? ''}
               viewportFrame={viewportFrames[selectedBot.id]}
-              onSelectBot={(id) => setSelectedBotId(id)}
+              onSelectBot={selectSession}
               onDelegateTask={(req) => createBot(req)}
               onSendBotMessage={(id, text) => sendMessage(id, text)}
               onStopBot={(id) => stopBot(id)}

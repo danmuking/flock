@@ -16,7 +16,7 @@ Complete Flock's Lead/Worker sub-agent orchestration so that:
   - Track `notified_parent: bool` on `LiveBotEntry` (reset when a new user message resumes the worker).
   - On `BotStatus::Done`, refresh diff stats and automatically call `message_bot(Some(worker_id), parent_id, report)`.
 - **UI (`BotSidebar.tsx`, `BotStage.tsx`, `TaskPanel.tsx`, `App.tsx`)**:
-  - `BotSidebar`: Render root Bots at top level and recursively nest spawned sub-agents (`parent_bot_id`) as collapsible Task nodes with vertical tree guide rails, progress badge (`done/total`), and footer count (`N bots · M tasks`).
+  - `BotSidebar`: Render root Bots at top level (with overall `done/total` task count badge). **Only delegated tasks that the user has clicked into (`openedTaskIds`, persisted in `localStorage`)** are rendered in the nested collapsible tree underneath their parent Bot, each displaying its live `TaskStatusIcon` + explicit running status badge (`Thinking`, `Coding`, `Inspecting`, `Queued`, `Waiting`, `Done`, `Error`) and a hover `×` to hide it from the sidebar without deleting the task.
   - `TaskPanel` (`PinnedTasksBar` + `TasksInspectorPane`):
     - **Pinned Tasks Bar** anchored directly above the Chat Composer (Cursor-style), staying visible during long conversations with live running/completed/waiting counts, lifecycle icons, inline Approve/Deny/Stop actions, and click-to-inspect.
     - **Side-by-side `Tasks` Inspector Pane** (`Tasks | Preview | Code`) allowing users to monitor all delegated tasks, manually dispatch new sub-tasks (choosing CLI + Model), view live task steps, approve/stop, or reply inline without leaving the parent Bot's conversation — plus a `Full View` jump button.

@@ -1,4 +1,5 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
 use std::process::Command;
 
 use portable_pty::CommandBuilder;
@@ -6,10 +7,35 @@ use tracing::info;
 
 use crate::protocol::SandboxMode;
 
+/// Agent CLI state/config subdirectories under `$HOME` that CLI runtimes need write access to
+/// (e.g. Cursor CLI writes `~/.cursor/projects/...`, Claude writes `~/.claude`, etc.)
+/// while keeping the rest of the host filesystem strictly read-only.
+const CLI_HOME_WRITE_SUBPATHS: &[&str] = &[
+    ".cursor",
+    ".claude",
+    ".codex",
+    ".gemini",
+    ".codebuddy",
+    ".opencode",
+    ".aider",
+    ".config",
+    ".cache",
+    ".local/share",
+    ".local/state",
+    "Library/Caches",
+    "Library/Logs",
+    "Library/Application Support/Cursor",
+    "Library/Application Support/Claude",
+];
+
+const CLI_HOME_WRITE_LITERALS: &[&str] = &[".claude.json", ".aider.chat.history.md"];
+
 /// Builds a PTY command wrapped with OS-level filesystem write confinement when `SandboxMode::Strict`
 /// is enabled and supported by the host OS:
-/// - macOS: uses `/usr/bin/sandbox-exec` (Seatbelt) allowing writes only inside `workdir` & `/tmp`.
-/// - Linux: uses `bwrap` (bubblewrap) if installed on PATH, mounting `/` read-only and binding `workdir` writable.
+/// - macOS: uses `/usr/bin/sandbox-exec` (Seatbelt) allowing writes only inside `workdir`,
+///   git worktree metadata, temp dirs, and Agent CLI state directories.
+/// - Linux: uses `bwrap` (bubblewrap) if installed on PATH, mounting `/` read-only and binding
+///   `workdir` and existing Agent CLI state directories writable.
 /// - Fallback: standard execution scoped to `workdir` with explicit Flock environment variables.
 pub fn build_sandboxed_command(
     program: &str,
@@ -43,6 +69,37 @@ fn build_plain_command(program: &str, args: &[String]) -> CommandBuilder {
         cmd.arg(arg);
     }
     cmd
+}
+
+/// If `workdir` is a git worktree (`.git` is a file containing `gitdir: <path>`),
+/// returns the parent `.git` directory so git operations inside the sandbox can write refs/locks.
+fn resolve_worktree_git_common_dir(workdir: &Path) -> Option<PathBuf> {
+    let dot_git = workdir.join(".git");
+    if !dot_git.is_file() {
+        return None;
+    }
+    let content = std::fs::read_to_string(&dot_git).ok()?;
+    let gitdir_str = content
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("gitdir:"))?
+        .trim();
+    let gitdir = if Path::new(gitdir_str).is_absolute() {
+        PathBuf::from(gitdir_str)
+    } else {
+        workdir.join(gitdir_str)
+    };
+    // Usually `<repo>/.git/worktrees/<name>` -> allow `<repo>/.git`
+    let common = gitdir
+        .parent()
+        .and_then(|p| {
+            if p.file_name().and_then(|n| n.to_str()) == Some("worktrees") {
+                p.parent()
+            } else {
+                Some(gitdir.as_path())
+            }
+        })
+        .unwrap_or(gitdir.as_path());
+    Some(common.to_path_buf())
 }
 
 fn try_build_strict_os_wrapper(
@@ -84,12 +141,26 @@ fn try_build_strict_os_wrapper(
                 "--bind",
                 &wd,
                 &wd,
-                "--chdir",
-                &wd,
-                "--die-with-parent",
-                "--",
-                program,
             ]);
+
+            if let Some(git_common) = resolve_worktree_git_common_dir(workdir) {
+                if git_common.exists() {
+                    let g = git_common.to_string_lossy().to_string();
+                    cmd.args(["--bind", &g, &g]);
+                }
+            }
+
+            if let Some(home) = dirs::home_dir() {
+                for rel in CLI_HOME_WRITE_SUBPATHS {
+                    let p = home.join(rel);
+                    if p.exists() {
+                        let s = p.to_string_lossy().to_string();
+                        cmd.args(["--bind", &s, &s]);
+                    }
+                }
+            }
+
+            cmd.args(["--chdir", &wd, "--die-with-parent", "--", program]);
             for arg in args {
                 cmd.arg(arg);
             }
@@ -101,24 +172,83 @@ fn try_build_strict_os_wrapper(
     None
 }
 
-/// Generates a minimal macOS Seatbelt profile that permits reading standard system paths
-/// and network access (for LLM APIs), while restricting file writes strictly to `workdir` and `/tmp`.
+fn escape_seatbelt_path(path: &Path) -> String {
+    path.to_string_lossy()
+        .replace('\\', "\\\\")
+        .replace('"', "\\\"")
+}
+
+/// Generates a macOS Seatbelt profile that permits reading standard system paths
+/// and network access (for LLM APIs), while restricting file writes strictly to `workdir`,
+/// git worktree metadata, macOS temp dirs, and Agent CLI state directories under `$HOME`.
 #[allow(dead_code)]
 pub fn generate_macos_seatbelt_profile(workdir: &Path) -> String {
-    let escaped = workdir
-        .to_string_lossy()
-        .replace('\\', "\\\\")
-        .replace('"', "\\\"");
-    format!(
+    generate_macos_seatbelt_profile_with_home(workdir, dirs::home_dir().as_deref())
+}
+
+fn generate_macos_seatbelt_profile_with_home(workdir: &Path, home: Option<&Path>) -> String {
+    let mut rules = String::from(
         "(version 1)\n\
          (allow default)\n\
-         (deny file-write* (subpath \"/\"))\n\
-         (allow file-write* (subpath \"{escaped}\"))\n\
-         (allow file-write* (subpath \"/tmp\"))\n\
-         (allow file-write* (subpath \"/private/tmp\"))\n\
-         (allow file-write* (subpath \"/dev/null\"))\n\
-         (allow file-write* (subpath \"/dev/tty\"))\n"
-    )
+         (deny file-write* (subpath \"/\"))\n",
+    );
+
+    let escaped_wd = escape_seatbelt_path(workdir);
+    rules.push_str(&format!("(allow file-write* (subpath \"{escaped_wd}\"))\n"));
+
+    if let Ok(canon) = std::fs::canonicalize(workdir) {
+        if canon != workdir {
+            let escaped_canon = escape_seatbelt_path(&canon);
+            rules.push_str(&format!(
+                "(allow file-write* (subpath \"{escaped_canon}\"))\n"
+            ));
+        }
+    }
+
+    if let Some(git_common) = resolve_worktree_git_common_dir(workdir) {
+        let escaped_git = escape_seatbelt_path(&git_common);
+        rules.push_str(&format!(
+            "(allow file-write* (subpath \"{escaped_git}\"))\n"
+        ));
+    }
+
+    // Standard macOS temp & PTY paths
+    for sys_path in [
+        "/tmp",
+        "/private/tmp",
+        "/var/folders",
+        "/private/var/folders",
+        "/dev/null",
+        "/dev/tty",
+        "/dev/ptmx",
+        "/dev/fd",
+    ] {
+        rules.push_str(&format!("(allow file-write* (subpath \"{sys_path}\"))\n"));
+    }
+
+    if let Some(tmpdir) = std::env::var_os("TMPDIR") {
+        let p = PathBuf::from(tmpdir);
+        let escaped_tmp = escape_seatbelt_path(&p);
+        rules.push_str(&format!(
+            "(allow file-write* (subpath \"{escaped_tmp}\"))\n"
+        ));
+    }
+
+    // Agent CLI state/session/cache directories under $HOME (e.g. ~/.cursor/projects, ~/.claude, ~/.codex)
+    if let Some(home_dir) = home {
+        for rel in CLI_HOME_WRITE_SUBPATHS {
+            let full = home_dir.join(rel);
+            let escaped = escape_seatbelt_path(&full);
+            rules.push_str(&format!("(allow file-write* (subpath \"{escaped}\"))\n"));
+        }
+        for rel in CLI_HOME_WRITE_LITERALS {
+            let full = home_dir.join(rel);
+            let escaped = escape_seatbelt_path(&full);
+            rules.push_str(&format!("(allow file-write* (literal \"{escaped}\"))\n"));
+        }
+    }
+
+    rules
 }
 
 #[cfg(target_os = "linux")]
@@ -133,12 +263,18 @@ fn binary_exists(name: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::path::PathBuf;
 
     #[test]
-    fn generates_seatbelt_profile_confining_writes_to_workdir() {
-        let profile = generate_macos_seatbelt_profile(&PathBuf::from("/Users/dev/project/.flock/bot-1"));
+    fn generates_seatbelt_profile_confining_writes_to_workdir_and_cli_state() {
+        let profile = generate_macos_seatbelt_profile_with_home(
+            &PathBuf::from("/Users/dev/project/.flock/bot-1"),
+            Some(&PathBuf::from("/Users/dev")),
+        );
         assert!(profile.contains("(deny file-write* (subpath \"/\"))"));
         assert!(profile.contains("(allow file-write* (subpath \"/Users/dev/project/.flock/bot-1\"))"));
+        assert!(profile.contains("(allow file-write* (subpath \"/Users/dev/.cursor\"))"));
+        assert!(profile.contains("(allow file-write* (subpath \"/Users/dev/.claude\"))"));
+        assert!(profile.contains("(allow file-write* (subpath \"/private/var/folders\"))"));
+        assert!(!profile.contains("(allow file-write* (subpath \"/Users/dev/Documents\"))"));
     }
 }

@@ -8,16 +8,30 @@ import { css } from '@codemirror/lang-css'
 import { html } from '@codemirror/lang-html'
 import { markdown } from '@codemirror/lang-markdown'
 import { python } from '@codemirror/lang-python'
+import { yaml } from '@codemirror/lang-yaml'
+import { sql } from '@codemirror/lang-sql'
+import { go } from '@codemirror/lang-go'
+import { java } from '@codemirror/lang-java'
+import { cpp } from '@codemirror/lang-cpp'
+import { xml } from '@codemirror/lang-xml'
+import { php } from '@codemirror/lang-php'
+import { StreamLanguage } from '@codemirror/language'
+import { shell } from '@codemirror/legacy-modes/mode/shell'
+import { toml } from '@codemirror/legacy-modes/mode/toml'
+import { dockerFile } from '@codemirror/legacy-modes/mode/dockerfile'
 import {
   Check,
   ChevronDown,
   ChevronRight,
+  Code2,
+  Eye,
   FileCode2,
   FileJson,
   FilePlus2,
   FileText,
   Folder,
   FolderOpen,
+  Image as ImageIcon,
   Maximize2,
   Minimize2,
   PanelLeft,
@@ -25,11 +39,17 @@ import {
   RefreshCw,
   Save,
   Search,
+  Table2,
   Trash2,
   WrapText,
   X
 } from 'lucide-react'
 import type { FileContentResponse, FileTreeNode } from '../types/protocol'
+import {
+  detectRichPreviewKind,
+  FilePreview,
+  formatFileSize
+} from './FilePreview'
 
 interface CodeWorkspaceProps {
   botId: string
@@ -172,9 +192,15 @@ const flockDarkEditorTheme = EditorView.theme(
 )
 
 function getLanguageExtension(path: string) {
-  const ext = path.split('.').pop()?.toLowerCase() ?? ''
+  const baseName = path.split('/').pop()?.toLowerCase() ?? ''
+  if (baseName === 'dockerfile' || baseName.startsWith('dockerfile.')) {
+    return [StreamLanguage.define(dockerFile)]
+  }
+  const ext = baseName.includes('.') ? baseName.split('.').pop() ?? '' : ''
   switch (ext) {
     case 'ts':
+    case 'mts':
+    case 'cts':
       return [javascript({ typescript: true })]
     case 'tsx':
       return [javascript({ typescript: true, jsx: true })]
@@ -187,6 +213,7 @@ function getLanguageExtension(path: string) {
     case 'rs':
       return [rust()]
     case 'json':
+    case 'jsonc':
       return [json()]
     case 'css':
     case 'scss':
@@ -194,20 +221,54 @@ function getLanguageExtension(path: string) {
     case 'html':
     case 'htm':
       return [html()]
+    case 'xml':
+    case 'svg':
+      return [xml()]
     case 'md':
     case 'mdx':
       return [markdown()]
     case 'py':
       return [python()]
+    case 'yml':
+    case 'yaml':
+      return [yaml()]
+    case 'sql':
+      return [sql()]
+    case 'go':
+      return [go()]
+    case 'java':
+      return [java()]
+    case 'c':
+    case 'h':
+    case 'cc':
+    case 'cpp':
+    case 'cxx':
+    case 'hpp':
+      return [cpp()]
+    case 'php':
+      return [php()]
+    case 'toml':
+      return [StreamLanguage.define(toml)]
+    case 'sh':
+    case 'bash':
+    case 'zsh':
+    case 'env':
+      return [StreamLanguage.define(shell)]
     default:
       return []
   }
 }
 
 function getLanguageLabel(path: string): string {
-  const ext = path.split('.').pop()?.toLowerCase() ?? ''
+  const baseName = path.split('/').pop()?.toLowerCase() ?? ''
+  if (baseName === 'dockerfile' || baseName.startsWith('dockerfile.')) {
+    return 'Dockerfile'
+  }
+  const ext = baseName.includes('.') ? baseName.split('.').pop() ?? '' : ''
   switch (ext) {
     case 'ts':
+    case 'mts':
+    case 'cts':
       return 'TypeScript'
     case 'tsx':
       return 'TSX'
@@ -220,6 +281,7 @@ function getLanguageLabel(path: string): string {
     case 'rs':
       return 'Rust'
     case 'json':
+    case 'jsonc':
       return 'JSON'
     case 'css':
     case 'scss':
@@ -227,6 +289,10 @@ function getLanguageLabel(path: string): string {
     case 'html':
     case 'htm':
       return 'HTML'
+    case 'xml':
+      return 'XML'
+    case 'svg':
+      return 'SVG'
     case 'md':
     case 'mdx':
       return 'Markdown'
@@ -237,8 +303,41 @@ function getLanguageLabel(path: string): string {
     case 'yml':
     case 'yaml':
       return 'YAML'
+    case 'sql':
+      return 'SQL'
+    case 'go':
+      return 'Go'
+    case 'java':
+      return 'Java'
+    case 'c':
+    case 'h':
+      return 'C'
+    case 'cc':
+    case 'cpp':
+    case 'cxx':
+    case 'hpp':
+      return 'C++'
+    case 'php':
+      return 'PHP'
     case 'sh':
+    case 'bash':
+    case 'zsh':
       return 'Shell'
+    case 'csv':
+      return 'CSV'
+    case 'tsv':
+      return 'TSV'
+    case 'pdf':
+      return 'PDF'
+    case 'png':
+    case 'jpg':
+    case 'jpeg':
+    case 'webp':
+    case 'gif':
+    case 'ico':
+    case 'bmp':
+    case 'avif':
+      return 'Image'
     default:
       return ext ? ext.toUpperCase() : 'Plain Text'
   }
@@ -246,10 +345,20 @@ function getLanguageLabel(path: string): string {
 
 function renderFileIcon(name: string) {
   const ext = name.split('.').pop()?.toLowerCase() ?? ''
-  if (ext === 'json') {
+  if (
+    ['png', 'jpg', 'jpeg', 'webp', 'gif', 'ico', 'bmp', 'avif', 'svg'].includes(
+      ext
+    )
+  ) {
+    return <ImageIcon className="h-3.5 w-3.5 shrink-0 opacity-60" />
+  }
+  if (ext === 'csv' || ext === 'tsv') {
+    return <Table2 className="h-3.5 w-3.5 shrink-0 opacity-60" />
+  }
+  if (ext === 'json' || ext === 'jsonc') {
     return <FileJson className="h-3.5 w-3.5 shrink-0 opacity-60" />
   }
-  if (ext === 'md' || ext === 'mdx' || ext === 'txt') {
+  if (ext === 'md' || ext === 'mdx' || ext === 'txt' || ext === 'pdf') {
     return <FileText className="h-3.5 w-3.5 shrink-0 opacity-60" />
   }
   return <FileCode2 className="h-3.5 w-3.5 shrink-0 opacity-60" />
@@ -298,6 +407,14 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
   const [wordWrap, setWordWrap] = useState(true)
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({})
   const [activePath, setActivePath] = useState<string | null>(null)
+  const [activeFileKind, setActiveFileKind] = useState<
+    'text' | 'image' | 'pdf'
+  >('text')
+  const [activeMimeType, setActiveMimeType] = useState<string | undefined>(
+    undefined
+  )
+  const [activeSizeBytes, setActiveSizeBytes] = useState(0)
+  const [viewMode, setViewMode] = useState<'code' | 'preview'>('code')
   const [content, setContent] = useState('')
   const [savedContent, setSavedContent] = useState('')
   const [fileError, setFileError] = useState<string | null>(null)
@@ -394,6 +511,10 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
 
   useEffect(() => {
     setActivePath(null)
+    setActiveFileKind('text')
+    setActiveMimeType(undefined)
+    setActiveSizeBytes(0)
+    setViewMode('code')
     setContent('')
     setSavedContent('')
     setFileError(null)
@@ -408,9 +529,16 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
       setQuickQuery('')
       try {
         const res = await onReadFile(path)
+        const kind = res.kind ?? 'text'
+        const richKind = detectRichPreviewKind(res.path, kind)
         setActivePath(res.path)
+        setActiveFileKind(kind)
+        setActiveMimeType(res.mime_type)
+        setActiveSizeBytes(res.size_bytes)
         setContent(res.content)
         setSavedContent(res.content)
+        // Binary assets (images/PDF) and rich visual assets (SVG/CSV/Markdown) default to Preview
+        setViewMode(richKind ? 'preview' : 'code')
         if (containerRef.current && containerRef.current.clientWidth < 520) {
           setTreeVisible(false)
         }
@@ -423,13 +551,20 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
     [onReadFile]
   )
 
+  const isBinaryPreview = activeFileKind !== 'text'
+  const richPreviewKind = activePath
+    ? detectRichPreviewKind(activePath, activeFileKind)
+    : null
+  const canTogglePreview = !isBinaryPreview && richPreviewKind !== null
+
   const handleSave = useCallback(async () => {
-    if (!activePath || !isDirty || saving) return
+    if (!activePath || isBinaryPreview || !isDirty || saving) return
     setSaving(true)
     setFileError(null)
     try {
       await onWriteFile(activePath, content)
       setSavedContent(content)
+      setActiveSizeBytes(new Blob([content]).size)
       setJustSaved(true)
       void loadTree()
       window.setTimeout(() => setJustSaved(false), 1500)
@@ -438,7 +573,7 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
     } finally {
       setSaving(false)
     }
-  }, [activePath, content, isDirty, loadTree, onWriteFile, saving])
+  }, [activePath, content, isBinaryPreview, isDirty, loadTree, onWriteFile, saving])
 
   const handleCreateFile = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -754,7 +889,39 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
           </div>
 
           <div className="flex shrink-0 items-center gap-1">
-            {activePath && (
+            {canTogglePreview && (
+              <div className="mr-0.5 flex items-center rounded-md border border-black/[0.08] bg-[#FAFAFA] p-0.5 text-[10.5px] dark:border-white/[0.1] dark:bg-[#09090B]">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('code')}
+                  className={`flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors ${
+                    viewMode === 'code'
+                      ? 'bg-white font-medium text-neutral-950 shadow-2xs dark:bg-white/[0.1] dark:text-neutral-50'
+                      : 'text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200'
+                  }`}
+                >
+                  <Code2 className="h-3 w-3" />
+                  Code
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('preview')}
+                  className={`flex items-center gap-1 rounded px-1.5 py-0.5 transition-colors ${
+                    viewMode === 'preview'
+                      ? 'bg-white font-medium text-neutral-950 shadow-2xs dark:bg-white/[0.1] dark:text-neutral-50'
+                      : 'text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200'
+                  }`}
+                >
+                  {richPreviewKind === 'csv' ? (
+                    <Table2 className="h-3 w-3" />
+                  ) : (
+                    <Eye className="h-3 w-3" />
+                  )}
+                  {richPreviewKind === 'csv' ? 'Table' : 'Preview'}
+                </button>
+              </div>
+            )}
+            {activePath && !isBinaryPreview && (
               <button
                 type="button"
                 disabled={!isDirty || saving}
@@ -815,22 +982,32 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
 
         <div className="min-h-0 flex-1 overflow-hidden">
           {activePath ? (
-            <CodeMirror
-              value={content}
-              height="100%"
-              theme={theme === 'dark' ? oneDark : 'none'}
-              extensions={extensions}
-              onChange={(val) => setContent(val)}
-              basicSetup={{
-                lineNumbers: true,
-                highlightActiveLine: true,
-                highlightActiveLineGutter: true,
-                bracketMatching: true,
-                autocompletion: true,
-                foldGutter: true
-              }}
-              className="h-full"
-            />
+            richPreviewKind && (isBinaryPreview || viewMode === 'preview') ? (
+              <FilePreview
+                path={activePath}
+                content={content}
+                previewKind={richPreviewKind}
+                mimeType={activeMimeType}
+                sizeBytes={activeSizeBytes}
+              />
+            ) : (
+              <CodeMirror
+                value={content}
+                height="100%"
+                theme={theme === 'dark' ? oneDark : 'none'}
+                extensions={extensions}
+                onChange={(val) => setContent(val)}
+                basicSetup={{
+                  lineNumbers: true,
+                  highlightActiveLine: true,
+                  highlightActiveLineGutter: true,
+                  bracketMatching: true,
+                  autocompletion: true,
+                  foldGutter: true
+                }}
+                className="h-full"
+              />
+            )
           ) : (
             <div className="flex h-full flex-col items-center justify-center gap-2.5 bg-white px-6 text-center dark:bg-[#09090B]">
               <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-black/[0.07] bg-[#FAFAFA] text-neutral-400 dark:border-white/[0.08] dark:bg-[#141417] dark:text-neutral-500">
@@ -855,27 +1032,39 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
           <div className="flex h-6 shrink-0 items-center justify-between border-t border-black/[0.06] bg-[#FAFAFA] px-3 font-mono text-[10px] text-neutral-400 dark:border-white/[0.06] dark:bg-[#0F0F12] dark:text-neutral-500">
             <div className="flex items-center gap-2.5">
               <span>{getLanguageLabel(activePath)}</span>
-              <span>{lineCount} lines</span>
+              {isBinaryPreview ? (
+                <span>{formatFileSize(activeSizeBytes)}</span>
+              ) : (
+                <span>{lineCount} lines</span>
+              )}
             </div>
             <div className="flex items-center gap-2.5">
-              <button
-                type="button"
-                onClick={() => setWordWrap((v) => !v)}
-                className={`inline-flex items-center gap-1 rounded px-1 py-0.25 transition-colors hover:bg-black/[0.05] hover:text-neutral-700 dark:hover:bg-white/[0.07] dark:hover:text-neutral-200 ${
-                  wordWrap ? 'text-neutral-700 dark:text-neutral-300' : ''
-                }`}
-                title="Toggle soft line wrapping"
-              >
-                <WrapText className="h-2.5 w-2.5" />
-                {wordWrap ? 'Wrap' : 'No wrap'}
-              </button>
-              <span>UTF-8</span>
-              {isDirty ? (
-                <span className="text-neutral-700 dark:text-neutral-300">
-                  Unsaved · ⌘S
-                </span>
+              {!isBinaryPreview && viewMode === 'code' && (
+                <button
+                  type="button"
+                  onClick={() => setWordWrap((v) => !v)}
+                  className={`inline-flex items-center gap-1 rounded px-1 py-0.25 transition-colors hover:bg-black/[0.05] hover:text-neutral-700 dark:hover:bg-white/[0.07] dark:hover:text-neutral-200 ${
+                    wordWrap ? 'text-neutral-700 dark:text-neutral-300' : ''
+                  }`}
+                  title="Toggle soft line wrapping"
+                >
+                  <WrapText className="h-2.5 w-2.5" />
+                  {wordWrap ? 'Wrap' : 'No wrap'}
+                </button>
+              )}
+              {isBinaryPreview ? (
+                <span>Read-only preview</span>
               ) : (
-                <span>Saved</span>
+                <>
+                  <span>UTF-8</span>
+                  {isDirty ? (
+                    <span className="text-neutral-700 dark:text-neutral-300">
+                      Unsaved · ⌘S
+                    </span>
+                  ) : (
+                    <span>Saved</span>
+                  )}
+                </>
               )}
             </div>
           </div>

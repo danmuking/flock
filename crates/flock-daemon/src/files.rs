@@ -2,9 +2,11 @@ use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
+use base64::Engine;
 use serde::{Deserialize, Serialize};
 
-const MAX_FILE_BYTES: u64 = 1_024 * 1_024; // 1 MB safety cap for in-app editor
+const MAX_FILE_BYTES: u64 = 1_024 * 1_024; // 1 MB safety cap for in-app text editor
+const MAX_BINARY_PREVIEW_BYTES: u64 = 10 * 1_024 * 1_024; // 10 MB cap for image/PDF previews
 const MAX_TREE_DEPTH: usize = 12;
 const MAX_ENTRIES_PER_DIR: usize = 500;
 
@@ -39,6 +41,12 @@ pub struct FileContentResponse {
     pub path: String,
     pub content: String,
     pub size_bytes: usize,
+    /// "text" | "image" | "pdf"
+    pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mime_type: Option<String>,
+    /// "utf8" | "base64"
+    pub encoding: String,
 }
 
 /// Safely resolves a relative path inside `workdir`, rejecting any `..` traversal,
@@ -200,6 +208,21 @@ fn walk_dir(
     Ok(nodes)
 }
 
+fn detect_preview_mime(path: &Path) -> Option<(&'static str, &'static str)> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => Some(("image", "image/png")),
+        "jpg" | "jpeg" => Some(("image", "image/jpeg")),
+        "webp" => Some(("image", "image/webp")),
+        "gif" => Some(("image", "image/gif")),
+        "ico" => Some(("image", "image/x-icon")),
+        "bmp" => Some(("image", "image/bmp")),
+        "avif" => Some(("image", "image/avif")),
+        "pdf" => Some(("pdf", "application/pdf")),
+        _ => None,
+    }
+}
+
 pub fn read_workspace_file(workdir: &Path, rel_path: &str) -> Result<FileContentResponse, String> {
     let target = resolve_safe_path(workdir, rel_path)?;
     if !target.is_file() {
@@ -207,6 +230,28 @@ pub fn read_workspace_file(workdir: &Path, rel_path: &str) -> Result<FileContent
     }
 
     let meta = std::fs::metadata(&target).map_err(|e| format!("Metadata error: {e}"))?;
+    let clean_path = rel_path.trim_start_matches('/').to_string();
+
+    if let Some((kind, mime)) = detect_preview_mime(&target) {
+        if meta.len() > MAX_BINARY_PREVIEW_BYTES {
+            return Err(format!(
+                "File is too large for preview ({} bytes > 10 MB limit)",
+                meta.len()
+            ));
+        }
+        let bytes = std::fs::read(&target).map_err(|e| format!("Failed to read file: {e}"))?;
+        let size_bytes = bytes.len();
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+        return Ok(FileContentResponse {
+            path: clean_path,
+            content: encoded,
+            size_bytes,
+            kind: kind.to_string(),
+            mime_type: Some(mime.to_string()),
+            encoding: "base64".to_string(),
+        });
+    }
+
     if meta.len() > MAX_FILE_BYTES {
         return Err(format!(
             "File is too large for inline editor ({} bytes > 1 MB limit)",
@@ -222,11 +267,19 @@ pub fn read_workspace_file(workdir: &Path, rel_path: &str) -> Result<FileContent
     let content = String::from_utf8(bytes)
         .map_err(|_| "File is not valid UTF-8 text.".to_string())?;
     let size_bytes = content.len();
+    let svg_mime = target
+        .extension()
+        .and_then(|e| e.to_str())
+        .filter(|e| e.eq_ignore_ascii_case("svg"))
+        .map(|_| "image/svg+xml".to_string());
 
     Ok(FileContentResponse {
-        path: rel_path.trim_start_matches('/').to_string(),
+        path: clean_path,
         content,
         size_bytes,
+        kind: "text".to_string(),
+        mime_type: svg_mime,
+        encoding: "utf8".to_string(),
     })
 }
 
@@ -272,6 +325,25 @@ mod tests {
 
         let read = read_workspace_file(&tmp, "src/app.ts").unwrap();
         assert_eq!(read.content, "export const x = 1;\n");
+        assert_eq!(read.kind, "text");
+        assert_eq!(read.encoding, "utf8");
+
+        // Binary image & PDF previews return base64 + mime_type
+        std::fs::write(tmp.join("logo.png"), [0x89u8, 0x50, 0x4E, 0x47, 0x00, 0x01]).unwrap();
+        let img = read_workspace_file(&tmp, "logo.png").unwrap();
+        assert_eq!(img.kind, "image");
+        assert_eq!(img.encoding, "base64");
+        assert_eq!(img.mime_type.as_deref(), Some("image/png"));
+
+        std::fs::write(tmp.join("spec.pdf"), b"%PDF-1.4\n\0test").unwrap();
+        let pdf = read_workspace_file(&tmp, "spec.pdf").unwrap();
+        assert_eq!(pdf.kind, "pdf");
+        assert_eq!(pdf.encoding, "base64");
+        assert_eq!(pdf.mime_type.as_deref(), Some("application/pdf"));
+
+        // Unknown binary files are still rejected
+        std::fs::write(tmp.join("app.bin"), [0x00u8, 0x01, 0x02]).unwrap();
+        assert!(read_workspace_file(&tmp, "app.bin").is_err());
 
         write_workspace_file(&tmp, "src/new.ts", "export const y = 2;\n").unwrap();
         assert_eq!(

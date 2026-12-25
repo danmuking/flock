@@ -137,6 +137,9 @@ export interface FileContentResponse {
   path: string
   content: string
   size_bytes: number
+  kind?: 'text' | 'image' | 'pdf'
+  mime_type?: string
+  encoding?: 'utf8' | 'base64'
 }
 
 export interface BotState {

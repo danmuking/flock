@@ -113,6 +113,7 @@ pub enum AcpTurnEvent {
 }
 
 struct PendingTurn {
+    rpc_id: u64,
     event_tx: mpsc::UnboundedSender<AcpTurnEvent>,
     done_tx: Option<oneshot::Sender<Result<Value, String>>>,
 }
@@ -247,6 +248,18 @@ impl AcpSession {
                                     &turn_c,
                                     &perm_c,
                                 );
+                            } else if method.starts_with("cursor/")
+                                && method != "cursor/ask_question"
+                            {
+                                // Orca-aligned detached reply for Cursor ACP report/todo callbacks
+                                let _ = write_json_line(
+                                    &stdin_c,
+                                    &json!({
+                                        "jsonrpc": "2.0",
+                                        "id": rpc_id,
+                                        "result": {}
+                                    }),
+                                );
                             } else {
                                 // Gracefully decline unsupported client-side callbacks
                                 let _ = write_json_line(
@@ -290,7 +303,7 @@ impl AcpSession {
                     }
 
                     // 3. RPC Response (has `id`, no `method`)
-                    if let Some(id_num) = frame.get("id").and_then(|v| v.as_u64()) {
+                    if let Some(id_num) = frame.get("id").and_then(parse_jsonrpc_id) {
                         let outcome = if let Some(err) = frame.get("error") {
                             let msg = err
                                 .get("message")
@@ -311,9 +324,11 @@ impl AcpSession {
 
                         // If it matches the active prompt turn, resolve it
                         if let Ok(mut guard) = turn_c.lock() {
-                            if let Some(mut turn) = guard.take() {
-                                if let Some(done_tx) = turn.done_tx.take() {
-                                    let _ = done_tx.send(outcome);
+                            if guard.as_ref().is_some_and(|t| t.rpc_id == id_num) {
+                                if let Some(mut turn) = guard.take() {
+                                    if let Some(done_tx) = turn.done_tx.take() {
+                                        let _ = done_tx.send(outcome);
+                                    }
                                 }
                             }
                         }
@@ -473,6 +488,7 @@ impl AcpSession {
                 .lock()
                 .map_err(|_| "ACP turn lock poisoned".to_string())?;
             *guard = Some(PendingTurn {
+                rpc_id: id,
                 event_tx,
                 done_tx: Some(done_tx),
             });
@@ -562,6 +578,11 @@ impl Drop for AcpSession {
             let _ = child.wait();
         }
     }
+}
+
+fn parse_jsonrpc_id(v: &Value) -> Option<u64> {
+    v.as_u64()
+        .or_else(|| v.as_str().and_then(|s| s.parse::<u64>().ok()))
 }
 
 fn write_json_line(stdin: &Arc<StdMutex<ChildStdin>>, value: &Value) -> Result<(), String> {
@@ -847,5 +868,13 @@ for line in sys.stdin:
         }
         assert_eq!(msg2, "Turn2-OK");
         session.terminate();
+    }
+
+    #[test]
+    fn parses_integer_and_string_jsonrpc_ids() {
+        assert_eq!(parse_jsonrpc_id(&json!(42)), Some(42));
+        assert_eq!(parse_jsonrpc_id(&json!("42")), Some(42));
+        assert_eq!(parse_jsonrpc_id(&json!("not-a-num")), None);
+        assert_eq!(parse_jsonrpc_id(&json!(null)), None);
     }
 }

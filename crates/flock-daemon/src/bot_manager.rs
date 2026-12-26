@@ -927,7 +927,19 @@ impl BotManager {
                                     chunk: format!("{line}\r\n"),
                                 });
                             }
-                            None => break,
+                            None => {
+                                // `event_tx` is dropped right after `done_tx.send(outcome)`.
+                                // Always read `done_rx` so we never lose the turn result when
+                                // `select!` polls `event_rx` before `done_rx`.
+                                if turn_result.is_none() {
+                                    turn_result = Some(
+                                        done_rx
+                                            .await
+                                            .unwrap_or_else(|_| Err("ACP turn channel closed".into())),
+                                    );
+                                }
+                                break;
+                            }
                         }
                     }
                     res = &mut done_rx => {
@@ -1014,6 +1026,21 @@ impl BotManager {
                                 Some(truncate(&err, 80)),
                             )
                             .await;
+                    } else {
+                        // Even if a partial/full reply was already emitted, always settle
+                        // status out of `Coding`/`Thinking` so the UI never stays stuck in Working.
+                        let mut map = manager.bots.write().await;
+                        if let Some(entry) = map.get_mut(&bot_id) {
+                            entry.state.status = BotStatus::Error;
+                            entry.state.pending_approval = None;
+                            entry.state.streaming_thought = None;
+                            entry.state.streaming_reply = None;
+                            entry.state.summary = truncate(&err, 80);
+                            entry.state.updated_at = Utc::now();
+                            let snap = entry.state.clone();
+                            let _ = manager.storage.upsert_bot(&snap);
+                            let _ = manager.events.send(ServerEvent::BotUpdated { bot: snap });
+                        }
                     }
                     manager
                         .settle_worker_turn_end(&bot_id, false, Some(err))
@@ -3215,146 +3242,128 @@ impl BotManager {
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
 
-            let rt_handle = tokio::runtime::Handle::current();
+            let (line_tx, mut line_rx) =
+                tokio::sync::mpsc::unbounded_channel::<ParsedStructuredLine>();
             let bot_id_bg = bot_id.clone();
             let mgr_bg = manager.clone();
 
-            let result = tokio::task::spawn_blocking(move || -> Result<(bool, String, bool), String> {
-                let mut child = cmd
-                    .spawn()
-                    .map_err(|e| format!("Failed to spawn `{exec_bin}`: {e}"))?;
+            let reader_handle =
+                tokio::task::spawn_blocking(move || -> Result<(bool, String), String> {
+                    let mut child = cmd
+                        .spawn()
+                        .map_err(|e| format!("Failed to spawn `{exec_bin}`: {e}"))?;
 
-                let stdout = child
-                    .stdout
-                    .take()
-                    .ok_or_else(|| "Failed to capture CLI stdout".to_string())?;
-                let mut stderr = child.stderr.take();
+                    let stdout = child
+                        .stdout
+                        .take()
+                        .ok_or_else(|| "Failed to capture CLI stdout".to_string())?;
+                    let mut stderr = child.stderr.take();
 
-                let stderr_handle = std::thread::spawn(move || {
-                    let mut buf = String::new();
-                    if let Some(mut pipe) = stderr.take() {
-                        let _ = pipe.read_to_string(&mut buf);
-                    }
-                    buf
-                });
-
-                let reader = BufReader::new(stdout);
-                let mut emitted_bot_reply = false;
-                let mut last_assistant_text = String::new();
-
-                for line_res in reader.lines() {
-                    let Ok(line) = line_res else { break };
-                    let trimmed = line.trim();
-                    if trimmed.is_empty() {
-                        continue;
-                    }
-
-                    let _ = mgr_bg.events.send(ServerEvent::BotTerminalChunk {
-                        bot_id: bot_id_bg.clone(),
-                        chunk: format!("{line}\r\n"),
+                    let stderr_handle = std::thread::spawn(move || {
+                        let mut buf = String::new();
+                        if let Some(mut pipe) = stderr.take() {
+                            let _ = pipe.read_to_string(&mut buf);
+                        }
+                        buf
                     });
 
-                    let parsed = parse_structured_cli_line(trimmed);
-
-                    if let Some(sid) = parsed.session_id {
-                        let mgr_c = mgr_bg.clone();
-                        let id_c = bot_id_bg.clone();
-                        rt_handle.spawn(async move {
-                            let mut map = mgr_c.bots.write().await;
-                            if let Some(entry) = map.get_mut(&id_c) {
-                                entry.cli_session_id = Some(sid);
-                            }
-                        });
-                    }
-
-                    if let Some(thought) = parsed.thinking_text {
-                        let mgr_c = mgr_bg.clone();
-                        let id_c = bot_id_bg.clone();
-                        rt_handle.spawn(async move {
-                            mgr_c.append_thinking_chunk(&id_c, thought).await;
-                        });
-                    }
-
-                    if let Some(subtask) = parsed.subagent_task {
-                        let mgr_c = mgr_bg.clone();
-                        let id_c = bot_id_bg.clone();
-                        rt_handle.spawn(async move {
-                            mgr_c.sync_native_subagent_task(&id_c, subtask).await;
-                        });
-                    }
-
-                    if let Some(tool_msg) = parsed.tool_activity {
-                        let mgr_c = mgr_bg.clone();
-                        let id_c = bot_id_bg.clone();
-                        rt_handle.spawn(async move {
-                            mgr_c
-                                .push_step(
-                                    &id_c,
-                                    "tool",
-                                    tool_msg.clone(),
-                                    Some(BotStatus::Coding),
-                                    Some(truncate(&tool_msg, 80)),
-                                )
-                                .await;
-                        });
-                    }
-
-                    if let Some(err_msg) = parsed.error_text {
-                        emitted_bot_reply = true;
-                        let mgr_c = mgr_bg.clone();
-                        let id_c = bot_id_bg.clone();
-                        rt_handle.spawn(async move {
-                            mgr_c
-                                .push_step(
-                                    &id_c,
-                                    "error",
-                                    err_msg.clone(),
-                                    Some(BotStatus::Error),
-                                    Some(truncate(&err_msg, 80)),
-                                )
-                                .await;
-                        });
-                    }
-
-                    if let Some(tokens) = parsed.usage_tokens {
-                        let mgr_c = mgr_bg.clone();
-                        let id_c = bot_id_bg.clone();
-                        rt_handle.spawn(async move {
-                            mgr_c
-                                .update_stream_draft(&id_c, None, None, Some(tokens))
-                                .await;
-                        });
-                    }
-
-                    if let Some(reply_text) = parsed.assistant_text {
-                        let clean = reply_text.trim().to_string();
-                        if !clean.is_empty() && clean != last_assistant_text {
-                            last_assistant_text = clean.clone();
-                            emitted_bot_reply = true;
-                            let mgr_c = mgr_bg.clone();
-                            let id_c = bot_id_bg.clone();
-                            rt_handle.spawn(async move {
-                                mgr_c
-                                    .push_step(
-                                        &id_c,
-                                        "bot",
-                                        clean.clone(),
-                                        Some(BotStatus::Thinking),
-                                        Some(truncate(&clean, 80)),
-                                    )
-                                    .await;
-                            });
+                    let reader = BufReader::new(stdout);
+                    for line_res in reader.lines() {
+                        let Ok(line) = line_res else { break };
+                        let trimmed = line.trim();
+                        if trimmed.is_empty() {
+                            continue;
                         }
+
+                        let _ = mgr_bg.events.send(ServerEvent::BotTerminalChunk {
+                            bot_id: bot_id_bg.clone(),
+                            chunk: format!("{line}\r\n"),
+                        });
+
+                        let parsed = parse_structured_cli_line(trimmed);
+                        let _ = line_tx.send(parsed);
+                    }
+
+                    drop(line_tx);
+                    let status = child
+                        .wait()
+                        .map_err(|e| format!("Failed waiting for CLI exit: {e}"))?;
+                    let stderr_text = stderr_handle.join().unwrap_or_default();
+                    Ok((status.success(), strip_ansi_basic(&stderr_text)))
+                });
+
+            // Consume every parsed CLI event strictly in-order BEFORE awaiting process exit,
+            // preventing late tasks from overwriting `BotStatus::Done` back to `Coding`/`Thinking`.
+            let mut emitted_bot_reply = false;
+            let mut last_assistant_text = String::new();
+            while let Some(parsed) = line_rx.recv().await {
+                if let Some(sid) = parsed.session_id {
+                    let mut map = manager.bots.write().await;
+                    if let Some(entry) = map.get_mut(&bot_id) {
+                        entry.cli_session_id = Some(sid);
                     }
                 }
 
-                let status = child
-                    .wait()
-                    .map_err(|e| format!("Failed waiting for CLI exit: {e}"))?;
-                let stderr_text = stderr_handle.join().unwrap_or_default();
-                Ok((status.success(), strip_ansi_basic(&stderr_text), emitted_bot_reply))
-            })
-            .await;
+                if let Some(thought) = parsed.thinking_text {
+                    manager.append_thinking_chunk(&bot_id, thought).await;
+                }
+
+                if let Some(subtask) = parsed.subagent_task {
+                    manager.sync_native_subagent_task(&bot_id, subtask).await;
+                }
+
+                if let Some(tool_msg) = parsed.tool_activity {
+                    manager
+                        .push_step(
+                            &bot_id,
+                            "tool",
+                            tool_msg.clone(),
+                            Some(BotStatus::Coding),
+                            Some(truncate(&tool_msg, 80)),
+                        )
+                        .await;
+                }
+
+                if let Some(err_msg) = parsed.error_text {
+                    emitted_bot_reply = true;
+                    manager
+                        .push_step(
+                            &bot_id,
+                            "error",
+                            err_msg.clone(),
+                            Some(BotStatus::Error),
+                            Some(truncate(&err_msg, 80)),
+                        )
+                        .await;
+                }
+
+                if let Some(tokens) = parsed.usage_tokens {
+                    manager
+                        .update_stream_draft(&bot_id, None, None, Some(tokens))
+                        .await;
+                }
+
+                if let Some(reply_text) = parsed.assistant_text {
+                    let clean = reply_text.trim().to_string();
+                    if !clean.is_empty() && clean != last_assistant_text {
+                        last_assistant_text = clean.clone();
+                        emitted_bot_reply = true;
+                        manager
+                            .push_step(
+                                &bot_id,
+                                "bot",
+                                clean.clone(),
+                                Some(BotStatus::Thinking),
+                                Some(truncate(&clean, 80)),
+                            )
+                            .await;
+                    }
+                }
+            }
+
+            let result = reader_handle.await.map(|r| {
+                r.map(|(ok, stderr_text)| (ok, stderr_text, emitted_bot_reply))
+            });
 
             match result {
                 Ok(Ok((ok, stderr_text, emitted_reply))) => {

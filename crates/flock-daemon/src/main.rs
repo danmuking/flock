@@ -528,6 +528,8 @@ pub fn build_router(state: AppState) -> Router {
             "/api/bots/{id}/coordinator-mode",
             patch(update_bot_coordinator_mode_handler),
         )
+        .route("/api/bots/{id}/branches", get(list_bot_branches_handler))
+        .route("/api/bots/{id}/branch", post(checkout_bot_branch_handler))
         .route("/api/bots/{id}/message", post(message_bot_handler))
         .route("/api/bots/{id}/steer", post(steer_bot_handler))
         .route("/api/bots/{id}/compact", post(compact_bot_handler))
@@ -790,6 +792,47 @@ async fn update_bot_coordinator_mode_handler(
         Ok(bot) => (StatusCode::OK, Json(serde_json::to_value(bot).unwrap())).into_response(),
         Err(err) => (
             StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn list_bot_branches_handler(
+    State(manager): State<BotManager>,
+    Path(bot_id): Path<String>,
+) -> impl IntoResponse {
+    match manager.list_bot_branches(&bot_id).await {
+        Ok(branches) => {
+            (StatusCode::OK, Json(serde_json::json!({ "branches": branches }))).into_response()
+        }
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct CheckoutBranchBody {
+    branch: String,
+    #[serde(default)]
+    create: bool,
+}
+
+async fn checkout_bot_branch_handler(
+    State(manager): State<BotManager>,
+    Path(bot_id): Path<String>,
+    Json(body): Json<CheckoutBranchBody>,
+) -> impl IntoResponse {
+    match manager
+        .checkout_bot_branch(&bot_id, body.branch, body.create)
+        .await
+    {
+        Ok(bot) => (StatusCode::OK, Json(serde_json::to_value(bot).unwrap())).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "error": err })),
         )
             .into_response(),

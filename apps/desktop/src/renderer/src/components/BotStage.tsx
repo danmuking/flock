@@ -127,6 +127,8 @@ interface BotStageProps {
   onUpdateModel: (model: string | null) => Promise<void>
   onUpdateSandbox: (mode: 'standard' | 'auto_approve') => Promise<void>
   onUpdateCoordinatorMode: (mode: CoordinatorMode) => Promise<void>
+  onFetchBranches: () => Promise<string[]>
+  onCheckoutBranch: (branch: string, create?: boolean) => Promise<void>
   onSendTerminalInput: (data: string) => void
   onResizeTerminal: (cols: number, rows: number) => void
   onRespondApproval: (approve: boolean) => void
@@ -195,6 +197,8 @@ export const BotStage: React.FC<BotStageProps> = ({
   onUpdateModel,
   onUpdateSandbox,
   onUpdateCoordinatorMode,
+  onFetchBranches,
+  onCheckoutBranch,
   onSendTerminalInput,
   onResizeTerminal,
   onRespondApproval,
@@ -225,6 +229,28 @@ export const BotStage: React.FC<BotStageProps> = ({
   const [editingQueueId, setEditingQueueId] = useState<string | null>(null)
   const [editingQueueText, setEditingQueueText] = useState('')
   const [queueBusyId, setQueueBusyId] = useState<string | null>(null)
+  const [branchMenuOpen, setBranchMenuOpen] = useState(false)
+  const [branches, setBranches] = useState<string[]>([])
+  const [branchSearch, setBranchSearch] = useState('')
+  const [branchLoading, setBranchLoading] = useState(false)
+  const [branchSwitching, setBranchSwitching] = useState(false)
+  const branchMenuRef = useRef<HTMLDivElement | null>(null)
+  useEffect(() => {
+    setBranchMenuOpen(false)
+  }, [bot.id])
+  useEffect(() => {
+    if (!branchMenuOpen) return
+    const handleOutside = (e: MouseEvent) => {
+      if (
+        branchMenuRef.current &&
+        !branchMenuRef.current.contains(e.target as Node)
+      ) {
+        setBranchMenuOpen(false)
+      }
+    }
+    window.addEventListener('mousedown', handleOutside)
+    return () => window.removeEventListener('mousedown', handleOutside)
+  }, [branchMenuOpen])
   const splitContainerRef = useRef<HTMLDivElement | null>(null)
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const chatEndRef = useRef<HTMLDivElement | null>(null)
@@ -1275,13 +1301,170 @@ export const BotStage: React.FC<BotStageProps> = ({
                       {bot.branch && (
                         <>
                           <span className="opacity-40">/</span>
-                          <span
-                            className="inline-flex shrink-0 items-center gap-1 text-[10px] text-neutral-500 dark:text-neutral-400"
-                            title={`Git branch: ${bot.branch}`}
-                          >
-                            <GitBranch className="h-2.5 w-2.5 opacity-70" />
-                            {bot.branch}
-                          </span>
+                          <div ref={branchMenuRef} className="relative">
+                            <button
+                              type="button"
+                              disabled={branchSwitching}
+                              onClick={() => {
+                                const nextOpen = !branchMenuOpen
+                                setBranchMenuOpen(nextOpen)
+                                if (nextOpen) {
+                                  setBranchSearch('')
+                                  setBranchLoading(true)
+                                  void onFetchBranches()
+                                    .then((list) => setBranches(list))
+                                    .catch((err) => {
+                                      flashToast(
+                                        err instanceof Error
+                                          ? err.message
+                                          : 'Failed to load Git branches'
+                                      )
+                                      setBranchMenuOpen(false)
+                                    })
+                                    .finally(() => setBranchLoading(false))
+                                }
+                              }}
+                              className="inline-flex shrink-0 items-center gap-1 rounded px-1 py-0.5 text-[10px] text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 disabled:opacity-50 dark:text-neutral-400 dark:hover:bg-white/[0.08] dark:hover:text-neutral-100"
+                              title={`Git branch: ${bot.branch} (click to switch)`}
+                            >
+                              <GitBranch className="h-2.5 w-2.5 opacity-70" />
+                              <span className="max-w-[140px] truncate">
+                                {bot.branch}
+                              </span>
+                              <ChevronDown className="h-2.5 w-2.5 opacity-55" />
+                            </button>
+
+                            {branchMenuOpen && (
+                              <div className="absolute bottom-full left-0 z-40 mb-1.5 w-60 overflow-hidden rounded-xl border border-black/[0.09] bg-white shadow-xl dark:border-white/[0.1] dark:bg-[#141417]">
+                                <div className="border-b border-black/[0.06] p-1.5 dark:border-white/[0.08]">
+                                  <input
+                                    type="text"
+                                    value={branchSearch}
+                                    onChange={(e) =>
+                                      setBranchSearch(e.target.value)
+                                    }
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Escape') {
+                                        setBranchMenuOpen(false)
+                                      }
+                                    }}
+                                    placeholder="Filter or create branch…"
+                                    autoFocus
+                                    className="w-full rounded-lg border border-black/[0.08] bg-[#FAFAFA] px-2 py-1 font-mono text-[11px] text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:border-white/[0.08] dark:bg-[#0B0B0D] dark:text-neutral-100"
+                                  />
+                                </div>
+                                <div className="max-h-48 overflow-y-auto p-1">
+                                  {branchLoading ? (
+                                    <div className="px-2 py-2 text-center font-sans text-[11px] text-neutral-400">
+                                      Loading branches…
+                                    </div>
+                                  ) : (() => {
+                                    const q = branchSearch.trim()
+                                    const filtered = q
+                                      ? branches.filter((b) =>
+                                          b
+                                            .toLowerCase()
+                                            .includes(q.toLowerCase())
+                                        )
+                                      : branches
+                                    const exactExists = branches.some(
+                                      (b) => b === q
+                                    )
+                                    return (
+                                      <>
+                                        {filtered.map((b) => {
+                                          const isCurrent = b === bot.branch
+                                          return (
+                                            <button
+                                              key={b}
+                                              type="button"
+                                              disabled={branchSwitching}
+                                              onClick={() => {
+                                                if (isCurrent) {
+                                                  setBranchMenuOpen(false)
+                                                  return
+                                                }
+                                                setBranchSwitching(true)
+                                                setBranchMenuOpen(false)
+                                                void onCheckoutBranch(b, false)
+                                                  .then(() =>
+                                                    flashToast(
+                                                      `Switched branch to ${b}`
+                                                    )
+                                                  )
+                                                  .catch((err) =>
+                                                    flashToast(
+                                                      err instanceof Error
+                                                        ? err.message
+                                                        : 'Failed to switch branch'
+                                                    )
+                                                  )
+                                                  .finally(() =>
+                                                    setBranchSwitching(false)
+                                                  )
+                                              }}
+                                              className={`flex w-full items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-left font-mono text-[11px] transition-colors ${
+                                                isCurrent
+                                                  ? 'bg-black/[0.05] font-medium text-neutral-950 dark:bg-white/[0.08] dark:text-white'
+                                                  : 'text-neutral-700 hover:bg-black/[0.04] dark:text-neutral-300 dark:hover:bg-white/[0.06]'
+                                              }`}
+                                            >
+                                              <span className="truncate">
+                                                {b}
+                                              </span>
+                                              {isCurrent && (
+                                                <Check className="h-3 w-3 shrink-0 text-neutral-600 dark:text-neutral-300" />
+                                              )}
+                                            </button>
+                                          )
+                                        })}
+                                        {q && !exactExists && (
+                                          <button
+                                            type="button"
+                                            disabled={branchSwitching}
+                                            onClick={() => {
+                                              setBranchSwitching(true)
+                                              setBranchMenuOpen(false)
+                                              void onCheckoutBranch(q, true)
+                                                .then(() =>
+                                                  flashToast(
+                                                    `Created & switched to ${q}`
+                                                  )
+                                                )
+                                                .catch((err) =>
+                                                  flashToast(
+                                                    err instanceof Error
+                                                      ? err.message
+                                                      : 'Failed to create branch'
+                                                  )
+                                                )
+                                                .finally(() =>
+                                                  setBranchSwitching(false)
+                                                )
+                                            }}
+                                            className="mt-0.5 flex w-full items-center gap-1.5 rounded-lg border-t border-black/[0.06] px-2 py-1.5 text-left font-sans text-[11px] font-medium text-neutral-800 hover:bg-black/[0.04] dark:border-white/[0.08] dark:text-neutral-200 dark:hover:bg-white/[0.06]"
+                                          >
+                                            <Plus className="h-3 w-3 shrink-0" />
+                                            <span className="truncate">
+                                              Create branch{' '}
+                                              <code className="font-mono">
+                                                {q}
+                                              </code>
+                                            </span>
+                                          </button>
+                                        )}
+                                        {filtered.length === 0 && !q && (
+                                          <div className="px-2 py-2 text-center font-sans text-[11px] text-neutral-400">
+                                            No local branches found
+                                          </div>
+                                        )}
+                                      </>
+                                    )
+                                  })()}
+                                </div>
+                              </div>
+                            )}
+                          </div>
                         </>
                       )}
                     </div>

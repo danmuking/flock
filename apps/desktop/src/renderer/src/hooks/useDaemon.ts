@@ -380,6 +380,35 @@ export function useDaemon() {
     [apiFetch]
   )
 
+  const fetchBotBranches = useCallback(
+    async (botId: string): Promise<string[]> => {
+      const res = await apiFetch(`/api/bots/${botId}/branches`)
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string }
+        throw new Error(err.error || 'Failed to list Git branches')
+      }
+      const data = (await res.json()) as { branches?: string[] }
+      return data.branches ?? []
+    },
+    [apiFetch]
+  )
+
+  const checkoutBotBranch = useCallback(
+    async (botId: string, branch: string, create = false): Promise<BotState> => {
+      const res = await apiFetch(`/api/bots/${botId}/branch`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ branch, create })
+      })
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string }
+        throw new Error(err.error || 'Failed to switch Git branch')
+      }
+      return (await res.json()) as BotState
+    },
+    [apiFetch]
+  )
+
   const fetchDiff = useCallback(
     async (botId: string): Promise<BotDiffSummary> => {
       const res = await apiFetch(`/api/bots/${botId}/diff`)
@@ -963,6 +992,8 @@ export function useDaemon() {
     updateBotModel,
     updateBotSandbox,
     updateBotCoordinatorMode,
+    fetchBotBranches,
+    checkoutBotBranch,
     fetchDiff,
     mergeBot,
     createPr,

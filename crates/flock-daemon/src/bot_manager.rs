@@ -1736,6 +1736,66 @@ impl BotManager {
         Ok(snapshot)
     }
 
+    pub async fn list_bot_branches(&self, bot_id: &str) -> Result<Vec<String>, String> {
+        let workdir = {
+            let map = self.bots.read().await;
+            let entry = map
+                .get(bot_id)
+                .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+            PathBuf::from(&entry.state.workdir)
+        };
+        tokio::task::spawn_blocking(move || crate::workspace::list_git_branches(&workdir))
+            .await
+            .map_err(|e| e.to_string())?
+    }
+
+    pub async fn checkout_bot_branch(
+        &self,
+        bot_id: &str,
+        branch: String,
+        create: bool,
+    ) -> Result<BotState, String> {
+        let workdir = {
+            let map = self.bots.read().await;
+            let entry = map
+                .get(bot_id)
+                .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+            PathBuf::from(&entry.state.workdir)
+        };
+
+        let new_branch = tokio::task::spawn_blocking(move || {
+            crate::workspace::checkout_git_branch(&workdir, &branch, create)
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+
+        let snapshot = {
+            let mut map = self.bots.write().await;
+            let entry = map
+                .get_mut(bot_id)
+                .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+            let now = Utc::now();
+            entry.state.branch = Some(new_branch.clone());
+            entry.state.updated_at = now;
+            let step = BotTimelineStep {
+                id: Uuid::new_v4().to_string(),
+                kind: "system".into(),
+                text: format!("Switched Git branch to `{new_branch}`"),
+                attachments: vec![],
+                timestamp: now,
+            };
+            entry.state.steps.push(step.clone());
+            let snap = entry.state.clone();
+            let _ = self.storage.upsert_bot(&snap);
+            let _ = self.storage.insert_step(bot_id, &step);
+            let _ = self.events.send(ServerEvent::BotUpdated { bot: snap.clone() });
+            snap
+        };
+
+        let _ = self.get_diff(bot_id).await;
+        Ok(self.get_bot(bot_id).await.unwrap_or(snapshot))
+    }
+
     async fn ensure_pty_writer(
         &self,
         bot_id: &str,

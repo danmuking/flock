@@ -43,6 +43,8 @@ export const App: React.FC = () => {
     updateBotModel,
     updateBotSandbox,
     updateBotCoordinatorMode,
+    fetchBotBranches,
+    checkoutBotBranch,
     fetchDiff,
     steerBot,
     compactBot,
@@ -529,6 +531,12 @@ export const App: React.FC = () => {
               onUpdateCoordinatorMode={async (mode) => {
                 await updateBotCoordinatorMode(selectedBot.id, mode)
               }}
+              onFetchBranches={() => fetchBotBranches(selectedBot.id)}
+              onCheckoutBranch={(branch, create) =>
+                checkoutBotBranch(selectedBot.id, branch, create).then(
+                  () => undefined
+                )
+              }
               onSendTerminalInput={(data) =>
                 sendTerminalInput(selectedBot.id, data)
               }

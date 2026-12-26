@@ -780,6 +780,116 @@ pub fn save_bot_attachment(
     })
 }
 
+/// Lists all local Git branches in `workdir` ordered by most recent commit date.
+pub fn list_git_branches(workdir: &Path) -> Result<Vec<String>, String> {
+    let out = Command::new("git")
+        .arg("-C")
+        .arg(workdir)
+        .args([
+            "for-each-ref",
+            "--sort=-committerdate",
+            "--format=%(refname:short)",
+            "refs/heads",
+        ])
+        .output()
+        .map_err(|e| format!("Failed to list git branches: {e}"))?;
+
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(if err.is_empty() {
+            "Not a Git repository".into()
+        } else {
+            err
+        });
+    }
+
+    let mut branches: Vec<String> = String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect();
+
+    // Include current branch if unborn/HEAD not in for-each-ref yet
+    if let Ok(head_out) = Command::new("git")
+        .arg("-C")
+        .arg(workdir)
+        .args(["rev-parse", "--abbrev-ref", "HEAD"])
+        .output()
+    {
+        if head_out.status.success() {
+            let cur = String::from_utf8_lossy(&head_out.stdout).trim().to_string();
+            if !cur.is_empty() && cur != "HEAD" && !branches.contains(&cur) {
+                branches.insert(0, cur);
+            }
+        }
+    }
+
+    Ok(branches)
+}
+
+/// Safely switches `workdir` to an existing (or newly created when `create == true`) Git branch.
+/// Refuses to switch if there are uncommitted changes so work is never lost.
+pub fn checkout_git_branch(workdir: &Path, branch: &str, create: bool) -> Result<String, String> {
+    let clean = branch.trim();
+    if clean.is_empty()
+        || clean.starts_with('-')
+        || clean.contains("..")
+        || clean.chars().any(char::is_whitespace)
+    {
+        return Err(format!("Invalid Git branch name: `{branch}`"));
+    }
+
+    ensure_flock_git_excluded(workdir);
+    let status_out = Command::new("git")
+        .arg("-C")
+        .arg(workdir)
+        .args(["status", "--porcelain"])
+        .output()
+        .map_err(|e| format!("Failed to check git status: {e}"))?;
+    if !status_out.status.success() {
+        return Err("Target directory is not a Git repository".into());
+    }
+    if !String::from_utf8_lossy(&status_out.stdout).trim().is_empty() {
+        return Err(
+            "Working tree has uncommitted changes — commit, stash, or rewind before switching branches."
+                .into(),
+        );
+    }
+
+    let mut cmd = Command::new("git");
+    cmd.arg("-C").arg(workdir).arg("checkout");
+    if create {
+        cmd.arg("-b");
+    }
+    cmd.arg(clean);
+
+    let out = cmd
+        .output()
+        .map_err(|e| format!("Failed to run git checkout: {e}"))?;
+    if !out.status.success() {
+        let stderr = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(if stderr.is_empty() {
+            format!("Failed to switch to branch `{clean}`")
+        } else {
+            stderr
+        });
+    }
+
+    let head = Command::new("git")
+        .arg("-C")
+        .arg(workdir)
+        .args(["rev-parse", "--abbrev-ref", "HEAD"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| clean.to_string());
+
+    Ok(head)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -873,6 +983,36 @@ mod tests {
         assert!(!tmp.join("extra.txt").exists());
         // Attachment under .flock/ must survive rewind
         assert!(Path::new(&att.path).exists());
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn lists_and_switches_git_branches_safely() {
+        let tmp = std::env::temp_dir().join(format!("flock-branch-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&tmp).unwrap();
+        assert!(Command::new("git").arg("-C").arg(&tmp).args(["init", "-b", "main"]).status().unwrap().success());
+        assert!(Command::new("git").arg("-C").arg(&tmp).args(["config", "user.email", "test@flock.dev"]).status().unwrap().success());
+        assert!(Command::new("git").arg("-C").arg(&tmp).args(["config", "user.name", "Flock Test"]).status().unwrap().success());
+        std::fs::write(tmp.join("a.txt"), "1\n").unwrap();
+        assert!(Command::new("git").arg("-C").arg(&tmp).args(["add", "."]).status().unwrap().success());
+        assert!(Command::new("git").arg("-C").arg(&tmp).args(["commit", "-m", "init"]).status().unwrap().success());
+
+        let created = checkout_git_branch(&tmp, "feat/ui", true).unwrap();
+        assert_eq!(created, "feat/ui");
+
+        let branches = list_git_branches(&tmp).unwrap();
+        assert!(branches.contains(&"main".to_string()));
+        assert!(branches.contains(&"feat/ui".to_string()));
+
+        // Dirty tree is safely rejected
+        std::fs::write(tmp.join("a.txt"), "dirty\n").unwrap();
+        assert!(checkout_git_branch(&tmp, "main", false).is_err());
+
+        // Clean tree switches back cleanly
+        std::fs::write(tmp.join("a.txt"), "1\n").unwrap();
+        let back = checkout_git_branch(&tmp, "main", false).unwrap();
+        assert_eq!(back, "main");
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

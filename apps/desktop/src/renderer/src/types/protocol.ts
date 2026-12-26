@@ -185,6 +185,32 @@ export interface FileContentResponse {
   encoding?: 'utf8' | 'base64'
 }
 
+export type ReasoningEffort = 'auto' | 'low' | 'medium' | 'high' | 'max'
+
+export const CONTEXT_WINDOW_PRESETS: Array<{ value: number; label: string }> = [
+  { value: 0, label: 'Auto' },
+  { value: 128_000, label: '128k' },
+  { value: 200_000, label: '200k' },
+  { value: 400_000, label: '400k' },
+  { value: 1_000_000, label: '1M' }
+]
+
+export const REASONING_EFFORT_OPTIONS: Array<{
+  value: ReasoningEffort
+  label: string
+  description: string
+}> = [
+  { value: 'auto', label: 'Auto', description: 'CLI / model default' },
+  { value: 'low', label: 'Low', description: 'Fast, light reasoning' },
+  { value: 'medium', label: 'Medium', description: 'Balanced reasoning' },
+  { value: 'high', label: 'High', description: 'Deep reasoning' },
+  { value: 'max', label: 'Max', description: 'Maximum thinking budget' }
+]
+
+export function supportsNativeReasoningEffort(runtime: AgentRuntime): boolean {
+  return runtime === 'claude_code' || runtime === 'codex'
+}
+
 export interface BotState {
   id: string
   name: string
@@ -214,6 +240,8 @@ export interface BotState {
   streaming_reply?: string | null
   context_tokens?: number
   context_window?: number
+  context_window_override?: number | null
+  reasoning_effort?: ReasoningEffort
   steps: BotTimelineStep[]
   checkpoints?: BotCheckpoint[]
   annotations: VisualAnnotation[]
@@ -227,6 +255,8 @@ export interface CreateBotRequest {
   goal: string
   runtime?: AgentRuntime
   model?: string
+  context_window?: number
+  reasoning_effort?: ReasoningEffort
   sandbox_mode?: SandboxMode
   coordinator_mode?: CoordinatorMode
   parent_bot_id?: string

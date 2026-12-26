@@ -24,15 +24,18 @@ import {
   Trash2,
   X
 } from 'lucide-react'
-import type {
-  AgentRuntime,
-  CreateMcpServerRequest,
-  CreateSkillRequest,
-  McpProbeResult,
-  McpServerConfig,
-  RuntimeInfo,
-  SkillConfig,
-  UpdateMcpServerRequest
+import {
+  CONTEXT_WINDOW_PRESETS,
+  REASONING_EFFORT_OPTIONS,
+  supportsNativeReasoningEffort,
+  type AgentRuntime,
+  type CreateMcpServerRequest,
+  type CreateSkillRequest,
+  type McpProbeResult,
+  type McpServerConfig,
+  type RuntimeInfo,
+  type SkillConfig,
+  type UpdateMcpServerRequest
 } from '../types/protocol'
 import type { FlockSettings } from '../hooks/useSettings'
 import { FALLBACK_RUNTIMES, getModelsForRuntime } from '../utils/models'
@@ -612,6 +615,78 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                       placeholder="Or enter any custom model ID (e.g. claude-opus-4-6, gpt-5.3-codex)..."
                       className="rounded-xl border border-black/[0.09] bg-[#FAFAFA] px-3 py-2 font-mono text-xs text-neutral-950 placeholder:font-sans placeholder:text-neutral-400 focus:border-neutral-900/35 focus:bg-white focus:outline-none dark:border-white/[0.09] dark:bg-[#141417] dark:text-neutral-100 dark:focus:border-white/30"
                     />
+
+                    {/* Default Context Window & Reasoning Effort */}
+                    <div className="mt-2 grid grid-cols-1 gap-4 rounded-xl border border-black/[0.06] bg-[#FAFAFA] p-3.5 sm:grid-cols-2 dark:border-white/[0.08] dark:bg-[#0B0B0E]">
+                      <div className="flex flex-col gap-2">
+                        <div>
+                          <div className="text-xs font-medium text-neutral-900 dark:text-neutral-100">
+                            Default Context Window
+                          </div>
+                          <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                            Capacity denominator shown in the Context Usage bar.
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {CONTEXT_WINDOW_PRESETS.map((preset) => (
+                            <button
+                              key={preset.value}
+                              type="button"
+                              onClick={() =>
+                                onUpdateSettings({
+                                  defaultContextWindow: preset.value
+                                })
+                              }
+                              className={`rounded-lg px-2.5 py-1 font-mono text-xs transition-colors ${
+                                settings.defaultContextWindow === preset.value
+                                  ? 'bg-neutral-950 font-medium text-white dark:bg-neutral-100 dark:text-neutral-950'
+                                  : 'border border-black/[0.08] bg-white text-neutral-600 hover:text-neutral-950 dark:border-white/[0.08] dark:bg-[#141417] dark:text-neutral-400 dark:hover:text-neutral-100'
+                              }`}
+                            >
+                              {preset.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="flex flex-col gap-2">
+                        <div>
+                          <div className="text-xs font-medium text-neutral-900 dark:text-neutral-100">
+                            Default Reasoning Effort
+                          </div>
+                          <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                            {supportsNativeReasoningEffort(
+                              settings.defaultRuntime
+                            )
+                              ? settings.defaultRuntime === 'claude_code'
+                                ? 'Passed directly to Claude Code via --effort.'
+                                : 'Passed directly to Codex via -c model_reasoning_effort.'
+                              : 'Native CLI flag supported on Claude Code & Codex; this runtime uses model defaults.'}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap gap-1.5">
+                          {REASONING_EFFORT_OPTIONS.map((opt) => (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              onClick={() =>
+                                onUpdateSettings({
+                                  defaultReasoningEffort: opt.value
+                                })
+                              }
+                              title={opt.description}
+                              className={`rounded-lg px-2.5 py-1 text-xs transition-colors ${
+                                settings.defaultReasoningEffort === opt.value
+                                  ? 'bg-neutral-950 font-medium text-white dark:bg-neutral-100 dark:text-neutral-950'
+                                  : 'border border-black/[0.08] bg-white text-neutral-600 hover:text-neutral-950 dark:border-white/[0.08] dark:bg-[#141417] dark:text-neutral-400 dark:hover:text-neutral-100'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
                   </section>
                 )}
 

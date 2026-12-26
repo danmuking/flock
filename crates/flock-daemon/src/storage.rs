@@ -120,6 +120,14 @@ impl Storage {
             "ALTER TABLE bots ADD COLUMN coordinator_mode TEXT NOT NULL DEFAULT 'coordinator_first'",
             [],
         );
+        let _ = conn.execute(
+            "ALTER TABLE bots ADD COLUMN context_window_override INTEGER",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE bots ADD COLUMN reasoning_effort TEXT NOT NULL DEFAULT 'auto'",
+            [],
+        );
 
         conn.execute_batch(
             "
@@ -279,8 +287,9 @@ impl Storage {
             INSERT INTO bots (
                 id, name, goal, runtime, model, sandbox_mode, coordinator_mode, status, summary,
                 parent_bot_id, depends_on_json,
-                repo_path, workdir, branch, is_worktree, preview_url, created_at, updated_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+                repo_path, workdir, branch, is_worktree, preview_url, created_at, updated_at,
+                context_window_override, reasoning_effort
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
             ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name,
                 goal = excluded.goal,
@@ -297,7 +306,9 @@ impl Storage {
                 branch = excluded.branch,
                 is_worktree = excluded.is_worktree,
                 preview_url = excluded.preview_url,
-                updated_at = excluded.updated_at
+                updated_at = excluded.updated_at,
+                context_window_override = excluded.context_window_override,
+                reasoning_effort = excluded.reasoning_effort
             ",
             params![
                 bot.id,
@@ -318,6 +329,8 @@ impl Storage {
                 bot.preview_url,
                 bot.created_at.to_rfc3339(),
                 bot.updated_at.to_rfc3339(),
+                bot.context_window_override.map(|v| v as i64),
+                bot.reasoning_effort.as_str(),
             ],
         )
         .map_err(|e| format!("Failed to upsert bot: {e}"))?;
@@ -442,7 +455,8 @@ impl Storage {
                 "
                 SELECT id, name, goal, runtime, model, sandbox_mode, coordinator_mode, status, summary,
                        parent_bot_id, depends_on_json,
-                       repo_path, workdir, branch, is_worktree, preview_url, created_at, updated_at
+                       repo_path, workdir, branch, is_worktree, preview_url, created_at, updated_at,
+                       context_window_override, reasoning_effort
                 FROM bots
                 ORDER BY created_at DESC
                 ",
@@ -462,6 +476,16 @@ impl Storage {
                 let is_wt: i64 = row.get(14)?;
                 let created_str: String = row.get(16)?;
                 let updated_str: String = row.get(17)?;
+                let context_window_override: Option<u64> = row
+                    .get::<_, Option<i64>>(18)?
+                    .and_then(|v| if v > 0 { Some(v as u64) } else { None });
+                let reasoning_effort_str: String =
+                    row.get::<_, Option<String>>(19)?.unwrap_or_else(|| "auto".into());
+
+                let runtime = AgentRuntime::from_str(&runtime_str);
+                let context_window = context_window_override.unwrap_or_else(|| {
+                    crate::protocol::infer_context_window(&runtime, model.as_deref())
+                });
 
                 let mut status = BotStatus::from_str(&status_str);
                 if status.is_active() {
@@ -472,7 +496,7 @@ impl Storage {
                     id,
                     name: row.get(1)?,
                     goal: row.get(2)?,
-                    runtime: AgentRuntime::from_str(&runtime_str),
+                    runtime,
                     model,
                     sandbox_mode: if sandbox_str == "auto_approve" {
                         SandboxMode::AutoApprove
@@ -500,7 +524,11 @@ impl Storage {
                     streaming_thought: None,
                     streaming_reply: None,
                     context_tokens: 0,
-                    context_window: crate::protocol::default_context_window(),
+                    context_window,
+                    context_window_override,
+                    reasoning_effort: crate::protocol::ReasoningEffort::from_str(
+                        &reasoning_effort_str,
+                    ),
                     steps: Vec::new(),
                     checkpoints: Vec::new(),
                     annotations: Vec::new(),
@@ -1166,6 +1194,8 @@ mod tests {
             streaming_reply: None,
             context_tokens: 0,
             context_window: crate::protocol::default_context_window(),
+            context_window_override: Some(400_000),
+            reasoning_effort: crate::protocol::ReasoningEffort::High,
             steps: vec![],
             checkpoints: vec![],
             annotations: vec![],

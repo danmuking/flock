@@ -523,6 +523,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/mcp", post(mcp_handler))
         .route("/api/bots", get(list_bots_handler).post(create_bot_handler))
         .route("/api/bots/{id}/model", patch(update_bot_model_handler))
+        .route(
+            "/api/bots/{id}/model-config",
+            patch(update_bot_model_config_handler),
+        )
         .route("/api/bots/{id}/sandbox", patch(update_bot_sandbox_handler))
         .route(
             "/api/bots/{id}/coordinator-mode",
@@ -746,6 +750,33 @@ async fn update_bot_model_handler(
     Json(body): Json<UpdateBotModelBody>,
 ) -> impl IntoResponse {
     match manager.update_bot_model(&bot_id, body.model).await {
+        Ok(bot) => (StatusCode::OK, Json(serde_json::to_value(bot).unwrap())).into_response(),
+        Err(err) => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct UpdateBotModelConfigBody {
+    /// 0 clears override (back to Auto); positive value sets explicit context window.
+    #[serde(default)]
+    context_window: Option<u64>,
+    #[serde(default)]
+    reasoning_effort: Option<crate::protocol::ReasoningEffort>,
+}
+
+async fn update_bot_model_config_handler(
+    State(manager): State<BotManager>,
+    Path(bot_id): Path<String>,
+    Json(body): Json<UpdateBotModelConfigBody>,
+) -> impl IntoResponse {
+    match manager
+        .update_bot_model_config(&bot_id, body.context_window, body.reasoning_effort)
+        .await
+    {
         Ok(bot) => (StatusCode::OK, Json(serde_json::to_value(bot).unwrap())).into_response(),
         Err(err) => (
             StatusCode::NOT_FOUND,

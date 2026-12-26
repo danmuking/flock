@@ -365,6 +365,25 @@ export function useDaemon() {
     [apiFetch]
   )
 
+  const updateBotModelConfig = useCallback(
+    async (
+      botId: string,
+      patch: {
+        context_window?: number
+        reasoning_effort?: 'auto' | 'low' | 'medium' | 'high' | 'max'
+      }
+    ) => {
+      const res = await apiFetch(`/api/bots/${botId}/model-config`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch)
+      })
+      if (!res.ok) throw new Error('Failed to update bot model config')
+      return (await res.json()) as BotState
+    },
+    [apiFetch]
+  )
+
   const updateBotSandbox = useCallback(
     async (botId: string, sandboxMode: 'standard' | 'auto_approve') => {
       const res = await apiFetch(`/api/bots/${botId}/sandbox`, {
@@ -1004,6 +1023,7 @@ export function useDaemon() {
     stopBot,
     removeBot,
     updateBotModel,
+    updateBotModelConfig,
     updateBotSandbox,
     updateBotCoordinatorMode,
     fetchBotBranches,

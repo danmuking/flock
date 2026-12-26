@@ -386,6 +386,12 @@ pub struct BotState {
     /// Estimated context window capacity for the active model (defaults to 200_000).
     #[serde(default = "default_context_window")]
     pub context_window: u64,
+    /// Optional user-selected context window override (None = auto-inferred from model/runtime).
+    #[serde(default)]
+    pub context_window_override: Option<u64>,
+    /// Reasoning / thinking intensity preference for supported CLIs (Auto = CLI default).
+    #[serde(default)]
+    pub reasoning_effort: ReasoningEffort,
     pub steps: Vec<BotTimelineStep>,
     #[serde(default)]
     pub checkpoints: Vec<BotCheckpoint>,
@@ -396,7 +402,55 @@ pub struct BotState {
     pub updated_at: DateTime<Utc>,
 }
 
+/// Reasoning / thinking intensity level forwarded to CLIs that support it (e.g. Claude Code `--effort`, Codex `model_reasoning_effort`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum ReasoningEffort {
+    #[default]
+    Auto,
+    Low,
+    Medium,
+    High,
+    Max,
+}
+
+impl ReasoningEffort {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ReasoningEffort::Auto => "auto",
+            ReasoningEffort::Low => "low",
+            ReasoningEffort::Medium => "medium",
+            ReasoningEffort::High => "high",
+            ReasoningEffort::Max => "max",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Self {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "low" => ReasoningEffort::Low,
+            "medium" | "med" => ReasoningEffort::Medium,
+            "high" => ReasoningEffort::High,
+            "max" | "xhigh" => ReasoningEffort::Max,
+            _ => ReasoningEffort::Auto,
+        }
+    }
+}
+
 pub fn default_context_window() -> u64 {
+    200_000
+}
+
+pub fn infer_context_window(runtime: &AgentRuntime, model: Option<&str>) -> u64 {
+    let m = model.unwrap_or("").to_ascii_lowercase();
+    if m.contains("gemini") || m.contains("1m") || *runtime == AgentRuntime::GeminiCli {
+        return 1_000_000;
+    }
+    if m.contains("gpt-5") || m.contains("codex") || m.contains("o3") || m.contains("o4") {
+        return 400_000;
+    }
+    if m.contains("deepseek") {
+        return 128_000;
+    }
     200_000
 }
 
@@ -408,6 +462,10 @@ pub struct CreateBotRequest {
     pub goal: String,
     pub runtime: Option<AgentRuntime>,
     pub model: Option<String>,
+    #[serde(default)]
+    pub context_window: Option<u64>,
+    #[serde(default)]
+    pub reasoning_effort: Option<ReasoningEffort>,
     pub sandbox_mode: Option<SandboxMode>,
     pub coordinator_mode: Option<CoordinatorMode>,
     pub parent_bot_id: Option<String>,

@@ -56,11 +56,17 @@ import type {
   MergeResult,
   NormalizedRect,
   PrResult,
+  ReasoningEffort,
   RuntimeInfo,
   SkillConfig,
   StepAttachment,
   UploadAttachmentResponse,
   VisualTraceFrame
+} from '../types/protocol'
+import {
+  CONTEXT_WINDOW_PRESETS,
+  REASONING_EFFORT_OPTIONS,
+  supportsNativeReasoningEffort
 } from '../types/protocol'
 import { useVoiceInput } from '../hooks/useVoiceInput'
 import { getModelsForRuntime } from '../utils/models'
@@ -125,6 +131,10 @@ interface BotStageProps {
   ) => Promise<UploadAttachmentResponse>
   onRewindCheckpoint: (checkpointId: string) => Promise<void>
   onUpdateModel: (model: string | null) => Promise<void>
+  onUpdateModelConfig: (patch: {
+    context_window?: number
+    reasoning_effort?: ReasoningEffort
+  }) => Promise<void>
   onUpdateSandbox: (mode: 'standard' | 'auto_approve') => Promise<void>
   onUpdateCoordinatorMode: (mode: CoordinatorMode) => Promise<void>
   onFetchBranches: () => Promise<string[]>
@@ -195,6 +205,7 @@ export const BotStage: React.FC<BotStageProps> = ({
   onUploadAttachment,
   onRewindCheckpoint,
   onUpdateModel,
+  onUpdateModelConfig,
   onUpdateSandbox,
   onUpdateCoordinatorMode,
   onFetchBranches,
@@ -352,6 +363,7 @@ export const BotStage: React.FC<BotStageProps> = ({
     seq: number
   } | null>(null)
   const [previewScale, setPreviewScale] = useState<'fit' | 'actual'>('fit')
+  const [contextPopoverOpen, setContextPopoverOpen] = useState(false)
   const lastCdpWheelRef = useRef(0)
 
   const flashToast = (msg: string) => {
@@ -1588,10 +1600,15 @@ export const BotStage: React.FC<BotStageProps> = ({
                         </span>
                       )}
 
-                      {/* Always-Visible Read-Only Context Usage Indicator (trigger compression via /compact) */}
+                      {/* Interactive Context Usage Indicator & Context Window / Reasoning Effort Popover */}
                       {bot.runtime !== 'shell' && (() => {
                         const reported = bot.context_tokens ?? 0
                         const cap = bot.context_window ?? 200000
+                        const activeOverride = bot.context_window_override ?? 0
+                        const activeEffort: ReasoningEffort =
+                          bot.reasoning_effort ?? 'auto'
+                        const nativeEffortSupported =
+                          supportsNativeReasoningEffort(bot.runtime)
                         const estimated =
                           reported > 0
                             ? reported
@@ -1607,36 +1624,171 @@ export const BotStage: React.FC<BotStageProps> = ({
                           Math.round((estimated / Math.max(1, cap)) * 100)
                         )
                         const fmt = (n: number) =>
-                          n >= 1000 ? `${Math.round(n / 1000)}k` : String(n)
+                          n >= 1_000_000
+                            ? `${(n / 1_000_000).toFixed(n % 1_000_000 === 0 ? 0 : 1)}M`
+                            : n >= 1000
+                              ? `${Math.round(n / 1000)}k`
+                              : String(n)
                         const prefix = isEstimated ? '~' : ''
                         return (
-                          <span
-                            className={`inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 font-mono text-[10px] font-medium ${
-                              pct >= 80
-                                ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                                : 'text-neutral-500 dark:text-neutral-400'
-                            }`}
-                            title={
-                              isEstimated
-                                ? `Estimated context usage: ~${estimated.toLocaleString()} / ${cap.toLocaleString()} tokens (${pct}%). Type /compact to compress context.`
-                                : `Context usage: ${estimated.toLocaleString()} / ${cap.toLocaleString()} tokens (${pct}%). Type /compact to compress context.`
-                            }
-                          >
-                            <span className="h-1 w-7 overflow-hidden rounded-full bg-black/[0.08] dark:bg-white/[0.12]">
-                              <span
-                                className={`block h-full rounded-full transition-all ${
-                                  pct >= 80
-                                    ? 'bg-amber-500'
-                                    : 'bg-neutral-600 dark:bg-neutral-300'
-                                }`}
-                                style={{ width: `${Math.max(pct, estimated > 0 ? 4 : 0)}%` }}
-                              />
-                            </span>
-                            <span>
-                              {prefix}
-                              {fmt(estimated)}/{fmt(cap)} · {pct}%
-                            </span>
-                          </span>
+                          <div className="relative">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setContextPopoverOpen((open) => !open)
+                              }
+                              className={`inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 font-mono text-[10px] font-medium transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08] ${
+                                pct >= 80
+                                  ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                  : 'text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-100'
+                              }`}
+                              title={
+                                isEstimated
+                                  ? `Estimated context usage: ~${estimated.toLocaleString()} / ${cap.toLocaleString()} tokens (${pct}%). Click to adjust context window or reasoning effort.`
+                                  : `Context usage: ${estimated.toLocaleString()} / ${cap.toLocaleString()} tokens (${pct}%). Click to adjust context window or reasoning effort.`
+                              }
+                            >
+                              <span className="h-1 w-7 overflow-hidden rounded-full bg-black/[0.08] dark:bg-white/[0.12]">
+                                <span
+                                  className={`block h-full rounded-full transition-all ${
+                                    pct >= 80
+                                      ? 'bg-amber-500'
+                                      : 'bg-neutral-600 dark:bg-neutral-300'
+                                  }`}
+                                  style={{
+                                    width: `${Math.max(pct, estimated > 0 ? 4 : 0)}%`
+                                  }}
+                                />
+                              </span>
+                              <span>
+                                {prefix}
+                                {fmt(estimated)}/{fmt(cap)} · {pct}%
+                              </span>
+                              {activeEffort !== 'auto' && (
+                                <span className="rounded bg-black/[0.06] px-1 py-0.25 text-[9px] uppercase text-neutral-700 dark:bg-white/[0.1] dark:text-neutral-200">
+                                  {activeEffort}
+                                </span>
+                              )}
+                            </button>
+
+                            {contextPopoverOpen && (
+                              <>
+                                <div
+                                  className="fixed inset-0 z-30"
+                                  onClick={() => setContextPopoverOpen(false)}
+                                />
+                                <div className="absolute right-0 top-7 z-40 w-64 rounded-xl border border-black/[0.08] bg-white p-3 shadow-xl dark:border-white/[0.1] dark:bg-[#141417]">
+                                  <div className="flex flex-col gap-3">
+                                    <div className="flex flex-col gap-1.5">
+                                      <div className="flex items-center justify-between text-[11px]">
+                                        <span className="font-medium text-neutral-900 dark:text-neutral-100">
+                                          Context Window
+                                        </span>
+                                        <span className="font-mono text-[10px] text-neutral-400">
+                                          {activeOverride === 0
+                                            ? `Auto (${fmt(cap)})`
+                                            : fmt(activeOverride)}
+                                        </span>
+                                      </div>
+                                      <div className="flex flex-wrap gap-1">
+                                        {CONTEXT_WINDOW_PRESETS.map((p) => (
+                                          <button
+                                            key={p.value}
+                                            type="button"
+                                            onClick={() => {
+                                              void onUpdateModelConfig({
+                                                context_window: p.value
+                                              })
+                                                .then(() =>
+                                                  flashToast(
+                                                    p.value === 0
+                                                      ? 'Context window set to Auto'
+                                                      : `Context window set to ${p.label}`
+                                                  )
+                                                )
+                                                .catch((err) =>
+                                                  flashToast(
+                                                    err instanceof Error
+                                                      ? err.message
+                                                      : 'Failed to update context window'
+                                                  )
+                                                )
+                                            }}
+                                            className={`rounded-md px-2 py-1 font-mono text-[10.5px] transition-colors ${
+                                              activeOverride === p.value
+                                                ? 'bg-neutral-950 font-medium text-white dark:bg-neutral-100 dark:text-neutral-950'
+                                                : 'border border-black/[0.08] bg-[#FAFAFA] text-neutral-600 hover:text-neutral-950 dark:border-white/[0.08] dark:bg-[#0F0F12] dark:text-neutral-300 dark:hover:text-white'
+                                            }`}
+                                          >
+                                            {p.label}
+                                          </button>
+                                        ))}
+                                      </div>
+                                    </div>
+
+                                    <div className="border-t border-black/[0.06] pt-2.5 dark:border-white/[0.08]">
+                                      <div className="mb-1.5 flex items-center justify-between text-[11px]">
+                                        <span className="font-medium text-neutral-900 dark:text-neutral-100">
+                                          Reasoning Effort
+                                        </span>
+                                        <span className="font-mono text-[10px] text-neutral-400">
+                                          {nativeEffortSupported
+                                            ? bot.runtime === 'claude_code'
+                                              ? '--effort'
+                                              : 'codex config'
+                                            : 'CLI default'}
+                                        </span>
+                                      </div>
+                                      <div className="flex flex-wrap gap-1">
+                                        {REASONING_EFFORT_OPTIONS.map((opt) => (
+                                          <button
+                                            key={opt.value}
+                                            type="button"
+                                            title={opt.description}
+                                            onClick={() => {
+                                              void onUpdateModelConfig({
+                                                reasoning_effort: opt.value
+                                              })
+                                                .then(() =>
+                                                  flashToast(
+                                                    nativeEffortSupported ||
+                                                      opt.value === 'auto'
+                                                      ? `Reasoning effort: ${opt.label}`
+                                                      : `Saved effort (${opt.label}) — ${bot.runtime.replace('_', ' ')} uses model default`
+                                                  )
+                                                )
+                                                .catch((err) =>
+                                                  flashToast(
+                                                    err instanceof Error
+                                                      ? err.message
+                                                      : 'Failed to update reasoning effort'
+                                                  )
+                                                )
+                                            }}
+                                            className={`rounded-md px-2 py-1 text-[10.5px] transition-colors ${
+                                              activeEffort === opt.value
+                                                ? 'bg-neutral-950 font-medium text-white dark:bg-neutral-100 dark:text-neutral-950'
+                                                : 'border border-black/[0.08] bg-[#FAFAFA] text-neutral-600 hover:text-neutral-950 dark:border-white/[0.08] dark:bg-[#0F0F12] dark:text-neutral-300 dark:hover:text-white'
+                                            }`}
+                                          >
+                                            {opt.label}
+                                          </button>
+                                        ))}
+                                      </div>
+                                      {!nativeEffortSupported && (
+                                        <p className="mt-1.5 text-[10px] leading-snug text-neutral-400 dark:text-neutral-500">
+                                          Native CLI effort flags apply to
+                                          Claude Code &amp; Codex. Type{' '}
+                                          <code>/compact</code> to compress
+                                          context.
+                                        </p>
+                                      )}
+                                    </div>
+                                  </div>
+                                </div>
+                              </>
+                            )}
+                          </div>
                         )
                       })()}
 
@@ -2091,19 +2243,47 @@ export const BotStage: React.FC<BotStageProps> = ({
                               }))
                             ]
                             return (
-                              <UiSelect
-                                value={bot.model ?? ''}
-                                options={modelOptions}
-                                onChange={(val) =>
-                                  void onUpdateModel(val || null)
-                                }
-                                variant="ghost"
-                                side="top"
-                                align="right"
-                                title="Select AI model for this Bot"
-                                ariaLabel="Select AI model"
-                                className="max-w-[175px]"
-                              />
+                              <>
+                                <UiSelect
+                                  value={bot.model ?? ''}
+                                  options={modelOptions}
+                                  onChange={(val) =>
+                                    void onUpdateModel(val || null)
+                                  }
+                                  variant="ghost"
+                                  side="top"
+                                  align="right"
+                                  title="Select AI model for this Bot"
+                                  ariaLabel="Select AI model"
+                                  className="max-w-[165px]"
+                                />
+                                <UiSelect
+                                  value={bot.reasoning_effort ?? 'auto'}
+                                  options={REASONING_EFFORT_OPTIONS.map((o) => ({
+                                    value: o.value,
+                                    label:
+                                      o.value === 'auto'
+                                        ? 'Effort: Auto'
+                                        : o.label,
+                                    description: o.description
+                                  }))}
+                                  onChange={(val) =>
+                                    void onUpdateModelConfig({
+                                      reasoning_effort: val as ReasoningEffort
+                                    })
+                                  }
+                                  variant="ghost"
+                                  side="top"
+                                  align="right"
+                                  title={
+                                    supportsNativeReasoningEffort(bot.runtime)
+                                      ? `Reasoning effort (${bot.runtime === 'claude_code' ? 'Claude --effort' : 'Codex model_reasoning_effort'})`
+                                      : 'Reasoning effort (native CLI flag supported on Claude Code & Codex)'
+                                  }
+                                  ariaLabel="Select reasoning effort"
+                                  className="max-w-[110px]"
+                                />
+                              </>
                             )
                           })()}
 

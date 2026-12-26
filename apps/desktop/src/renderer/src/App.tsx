@@ -41,6 +41,7 @@ export const App: React.FC = () => {
     stopBot,
     removeBot,
     updateBotModel,
+    updateBotModelConfig,
     updateBotSandbox,
     updateBotCoordinatorMode,
     fetchBotBranches,
@@ -524,6 +525,9 @@ export const App: React.FC = () => {
               }}
               onUpdateModel={async (model) => {
                 await updateBotModel(selectedBot.id, model)
+              }}
+              onUpdateModelConfig={async (patch) => {
+                await updateBotModelConfig(selectedBot.id, patch)
               }}
               onUpdateSandbox={async (mode) => {
                 await updateBotSandbox(selectedBot.id, mode)

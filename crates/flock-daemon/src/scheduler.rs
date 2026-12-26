@@ -349,6 +349,8 @@ impl RoutineScheduler {
                 goal: routine.goal.clone(),
                 runtime: Some(routine.runtime.clone()),
                 model: routine.model.clone(),
+                context_window: None,
+                reasoning_effort: None,
                 sandbox_mode: Some(routine.sandbox_mode),
                 coordinator_mode: None,
                 parent_bot_id: None,

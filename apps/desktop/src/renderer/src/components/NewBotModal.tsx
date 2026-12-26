@@ -13,14 +13,18 @@ import {
   Shield,
   X
 } from 'lucide-react'
-import type {
-  AgentRuntime,
-  BotState,
-  CoordinatorMode,
-  CreateBotRequest,
-  RuntimeInfo,
-  SandboxMode,
-  WorkspaceGitInfo
+import {
+  CONTEXT_WINDOW_PRESETS,
+  REASONING_EFFORT_OPTIONS,
+  supportsNativeReasoningEffort,
+  type AgentRuntime,
+  type BotState,
+  type CoordinatorMode,
+  type CreateBotRequest,
+  type ReasoningEffort,
+  type RuntimeInfo,
+  type SandboxMode,
+  type WorkspaceGitInfo
 } from '../types/protocol'
 import type { FlockSettings } from '../hooks/useSettings'
 import { FALLBACK_RUNTIMES, getModelsForRuntime } from '../utils/models'
@@ -60,6 +64,12 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
   const [nameError, setNameError] = useState(false)
   const [runtime, setRuntime] = useState<AgentRuntime>(settings.defaultRuntime)
   const [model, setModel] = useState(settings.defaultModel || '')
+  const [contextWindow, setContextWindow] = useState<number>(
+    settings.defaultContextWindow ?? 0
+  )
+  const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>(
+    settings.defaultReasoningEffort ?? 'auto'
+  )
   const [customModelMode, setCustomModelMode] = useState(false)
   const [repoPath, setRepoPath] = useState(
     () =>
@@ -87,6 +97,9 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
     setName('')
     setNameError(false)
     setRuntime(settings.defaultRuntime)
+    setModel(settings.defaultModel || '')
+    setContextWindow(settings.defaultContextWindow ?? 0)
+    setReasoningEffort(settings.defaultReasoningEffort ?? 'auto')
     setSandboxMode(settings.defaultSandboxMode)
     setCoordinatorMode('coordinator_first')
     setRepoPath(
@@ -99,7 +112,15 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
     setInitialGoal('')
     setShowAdvanced(false)
     window.setTimeout(() => nameInputRef.current?.focus(), 20)
-  }, [open, settings.defaultRuntime, settings.defaultSandboxMode, settings.defaultRepoPath])
+  }, [
+    open,
+    settings.defaultRuntime,
+    settings.defaultModel,
+    settings.defaultContextWindow,
+    settings.defaultReasoningEffort,
+    settings.defaultSandboxMode,
+    settings.defaultRepoPath
+  ])
 
   useEffect(() => {
     if (!open || disabled) return
@@ -152,6 +173,9 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
       goal: initialGoal.trim(),
       runtime,
       model: runtime === 'shell' ? undefined : model.trim() || undefined,
+      context_window:
+        runtime === 'shell' || contextWindow <= 0 ? undefined : contextWindow,
+      reasoning_effort: runtime === 'shell' ? undefined : reasoningEffort,
       sandbox_mode: sandboxMode,
       coordinator_mode: runtime === 'shell' ? 'direct' : coordinatorMode,
       depends_on: dependsOnId ? [dependsOnId] : [],
@@ -342,6 +366,56 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
               )}
             </div>
           </div>
+
+          {runtime !== 'shell' && (
+            <div className="grid grid-cols-2 gap-3">
+              <div className="flex flex-col gap-1.5">
+                <span className="text-xs font-medium text-neutral-800 dark:text-neutral-200">
+                  Context Window
+                </span>
+                <UiSelect
+                  value={String(contextWindow)}
+                  options={CONTEXT_WINDOW_PRESETS.map((p) => ({
+                    value: String(p.value),
+                    label:
+                      p.value === 0 ? 'Auto (Model Default)' : p.label
+                  }))}
+                  onChange={(val) => setContextWindow(Number(val) || 0)}
+                  ariaLabel="Context Window"
+                  className="font-mono"
+                />
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between gap-1">
+                  <span className="text-xs font-medium text-neutral-800 dark:text-neutral-200">
+                    Reasoning Effort
+                  </span>
+                  {!supportsNativeReasoningEffort(runtime) && (
+                    <span
+                      className="text-[10px] text-neutral-400 dark:text-neutral-500"
+                      title="Native CLI effort flag is supported on Claude Code and Codex; other runtimes use model defaults"
+                    >
+                      CLI default
+                    </span>
+                  )}
+                </div>
+                <UiSelect
+                  value={reasoningEffort}
+                  options={REASONING_EFFORT_OPTIONS.map((o) => ({
+                    value: o.value,
+                    label: o.label,
+                    description: o.description
+                  }))}
+                  onChange={(val) =>
+                    setReasoningEffort(val as ReasoningEffort)
+                  }
+                  align="right"
+                  ariaLabel="Reasoning Effort"
+                />
+              </div>
+            </div>
+          )}
 
           <div className="flex flex-col gap-1.5">
 

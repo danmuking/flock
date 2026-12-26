@@ -350,6 +350,11 @@ async fn execute_tool(manager: &BotManager, name: &str, args: &Value) -> Result<
                     goal: goal.to_string(),
                     runtime,
                     model: args.get("model").and_then(|v| v.as_str()).map(String::from),
+                    context_window: args.get("context_window").and_then(|v| v.as_u64()),
+                    reasoning_effort: args
+                        .get("reasoning_effort")
+                        .and_then(|v| v.as_str())
+                        .map(crate::protocol::ReasoningEffort::from_str),
                     sandbox_mode: None,
                     coordinator_mode: args
                         .get("coordinator_mode")

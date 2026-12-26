@@ -182,6 +182,8 @@ impl BotManager {
                     p.state.model.clone(),
                     p.state.sandbox_mode,
                     p.state.repo_path.clone(),
+                    p.state.context_window_override,
+                    p.state.reasoning_effort,
                 )
             });
 
@@ -240,7 +242,7 @@ impl BotManager {
         let explicit_runtime = req.runtime.is_some();
         let runtime = req
             .runtime
-            .or_else(|| parent_defaults.as_ref().map(|(rt, _, _, _)| rt.clone()))
+            .or_else(|| parent_defaults.as_ref().map(|(rt, _, _, _, _, _)| rt.clone()))
             .unwrap_or_default();
         let model = req
             .model
@@ -250,16 +252,27 @@ impl BotManager {
                 if !explicit_runtime
                     || parent_defaults
                         .as_ref()
-                        .is_some_and(|(rt, _, _, _)| *rt == runtime)
+                        .is_some_and(|(rt, _, _, _, _, _)| *rt == runtime)
                 {
-                    parent_defaults.as_ref().and_then(|(_, m, _, _)| m.clone())
+                    parent_defaults
+                        .as_ref()
+                        .and_then(|(_, m, _, _, _, _)| m.clone())
                 } else {
                     None
                 }
             });
         let sandbox_mode = req
             .sandbox_mode
-            .or_else(|| parent_defaults.as_ref().map(|(_, _, sb, _)| *sb))
+            .or_else(|| parent_defaults.as_ref().map(|(_, _, sb, _, _, _)| *sb))
+            .unwrap_or_default();
+        let context_window_override = req
+            .context_window
+            .filter(|&v| v > 0)
+            .map(|v| v.clamp(16_000, 2_000_000))
+            .or_else(|| parent_defaults.as_ref().and_then(|(_, _, _, _, cw, _)| *cw));
+        let reasoning_effort = req
+            .reasoning_effort
+            .or_else(|| parent_defaults.as_ref().map(|(_, _, _, _, _, re)| *re))
             .unwrap_or_default();
         let repo_path = req
             .repo_path
@@ -267,7 +280,7 @@ impl BotManager {
             .or_else(|| {
                 parent_defaults
                     .as_ref()
-                    .map(|(_, _, _, rp)| rp.clone())
+                    .map(|(_, _, _, rp, _, _)| rp.clone())
                     .filter(|s| !s.trim().is_empty())
             })
             .unwrap_or_else(|| {
@@ -370,7 +383,8 @@ impl BotManager {
                 CoordinatorMode::CoordinatorFirst
             }
         });
-        let context_window = infer_context_window(&runtime, model.as_deref());
+        let context_window = context_window_override
+            .unwrap_or_else(|| crate::protocol::infer_context_window(&runtime, model.as_deref()));
         let bot_state = BotState {
             id: bot_id.clone(),
             name,
@@ -400,6 +414,8 @@ impl BotManager {
             streaming_reply: None,
             context_tokens: 0,
             context_window,
+            context_window_override,
+            reasoning_effort,
             steps: initial_step.iter().cloned().collect(),
             checkpoints: initial_checkpoint.iter().cloned().collect(),
             annotations: vec![],
@@ -716,8 +732,19 @@ impl BotManager {
         is_initial_launch: bool,
     ) {
         if is_initial_launch {
-            let (program, args) =
-                resolve_runtime_binary_and_args(runtime, model, custom_cmd, sandbox_mode);
+            let reasoning_effort = {
+                let map = self.bots.read().await;
+                map.get(bot_id)
+                    .map(|e| e.state.reasoning_effort)
+                    .unwrap_or_default()
+            };
+            let (program, args) = resolve_runtime_binary_and_args(
+                runtime,
+                model,
+                custom_cmd,
+                sandbox_mode,
+                reasoning_effort,
+            );
             match self.spawn_pty_process(bot_id, runtime, sandbox_mode, workdir, &program, &args) {
                 Ok(handle) => {
                     let writer = handle.writer.clone();
@@ -1660,11 +1687,77 @@ impl BotManager {
                 .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
             if entry.state.model != normalized {
                 entry.state.model = normalized.clone();
-                entry.state.context_window =
-                    infer_context_window(&entry.state.runtime, normalized.as_deref());
+                entry.state.context_window = entry.state.context_window_override.unwrap_or_else(
+                    || {
+                        crate::protocol::infer_context_window(
+                            &entry.state.runtime,
+                            normalized.as_deref(),
+                        )
+                    },
+                );
                 entry.state.updated_at = Utc::now();
                 // If not actively running, reset PTY & ACP so the next turn launches with the new model
                 if !entry.state.status.is_active() {
+                    entry.pty = None;
+                    if let Some(acp) = entry.acp.take() {
+                        acp.terminate();
+                    }
+                }
+            }
+            entry.state.clone()
+        };
+
+        let _ = self.storage.upsert_bot(&snapshot);
+        let _ = self.events.send(ServerEvent::BotUpdated {
+            bot: snapshot.clone(),
+        });
+        Ok(snapshot)
+    }
+
+    /// Updates a Bot's context window override (0 = Auto) and/or reasoning effort.
+    pub async fn update_bot_model_config(
+        &self,
+        bot_id: &str,
+        context_window: Option<u64>,
+        reasoning_effort: Option<crate::protocol::ReasoningEffort>,
+    ) -> Result<BotState, String> {
+        let snapshot = {
+            let mut map = self.bots.write().await;
+            let entry = map
+                .get_mut(bot_id)
+                .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+            let mut changed = false;
+            let mut effort_changed = false;
+
+            if let Some(cw) = context_window {
+                let next_override = if cw == 0 {
+                    None
+                } else {
+                    Some(cw.clamp(16_000, 2_000_000))
+                };
+                if entry.state.context_window_override != next_override {
+                    entry.state.context_window_override = next_override;
+                    entry.state.context_window = next_override.unwrap_or_else(|| {
+                        crate::protocol::infer_context_window(
+                            &entry.state.runtime,
+                            entry.state.model.as_deref(),
+                        )
+                    });
+                    changed = true;
+                }
+            }
+
+            if let Some(effort) = reasoning_effort {
+                if entry.state.reasoning_effort != effort {
+                    entry.state.reasoning_effort = effort;
+                    changed = true;
+                    effort_changed = true;
+                }
+            }
+
+            if changed {
+                entry.state.updated_at = Utc::now();
+                if effort_changed && !entry.state.status.is_active() {
                     entry.pty = None;
                     if let Some(acp) = entry.acp.take() {
                         acp.terminate();
@@ -1817,17 +1910,19 @@ impl BotManager {
                 entry.state.runtime.clone(),
                 entry.state.model.clone(),
                 entry.state.sandbox_mode,
+                entry.state.reasoning_effort,
                 PathBuf::from(&entry.state.workdir),
                 entry.custom_command.clone(),
             )
         };
 
-        let (runtime, model, sandbox_mode, workdir, custom_cmd) = need_spawn;
+        let (runtime, model, sandbox_mode, reasoning_effort, workdir, custom_cmd) = need_spawn;
         let (program, args) = resolve_runtime_binary_and_args(
             &runtime,
             model.as_deref(),
             custom_cmd.as_deref(),
             sandbox_mode,
+            reasoning_effort,
         );
         match self.spawn_pty_process(bot_id, &runtime, sandbox_mode, &workdir, &program, &args) {
             Ok(handle) => {
@@ -3559,9 +3654,11 @@ impl BotManager {
     ) {
         let manager = self.clone();
         tokio::spawn(async move {
-            let existing_session_id = {
+            let (existing_session_id, reasoning_effort) = {
                 let map = manager.bots.read().await;
-                map.get(&bot_id).and_then(|e| e.cli_session_id.clone())
+                map.get(&bot_id)
+                    .map(|e| (e.cli_session_id.clone(), e.state.reasoning_effort))
+                    .unwrap_or((None, crate::protocol::ReasoningEffort::Auto))
             };
 
             let all_mcp = manager.list_mcp_servers();
@@ -3576,6 +3673,7 @@ impl BotManager {
                 model.as_deref(),
                 existing_session_id.as_deref(),
                 sandbox_mode,
+                reasoning_effort,
                 mcp_config_path.as_deref(),
                 &filtered_mcp,
                 &prompt,
@@ -3991,6 +4089,8 @@ impl BotManager {
                     streaming_reply: None,
                     context_tokens: 0,
                     context_window: crate::protocol::default_context_window(),
+                    context_window_override: None,
+                    reasoning_effort: crate::protocol::ReasoningEffort::Auto,
                     steps: vec![init_step.clone()],
                     checkpoints: vec![],
                     annotations: vec![],
@@ -4526,11 +4626,38 @@ fn supports_structured_headless(runtime: &AgentRuntime, custom: Option<&str>) ->
     )
 }
 
+fn append_reasoning_effort_args(
+    runtime: &AgentRuntime,
+    effort: crate::protocol::ReasoningEffort,
+    args: &mut Vec<String>,
+) {
+    if effort == crate::protocol::ReasoningEffort::Auto {
+        return;
+    }
+    match runtime {
+        AgentRuntime::ClaudeCode => {
+            args.push("--effort".into());
+            args.push(effort.as_str().into());
+        }
+        AgentRuntime::Codex => {
+            let codex_val = match effort {
+                crate::protocol::ReasoningEffort::Max => "xhigh",
+                other => other.as_str(),
+            };
+            args.push("-c".into());
+            args.push(format!("model_reasoning_effort=\"{codex_val}\""));
+        }
+        _ => {}
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn build_structured_cli_invocation(
     runtime: &AgentRuntime,
     model: Option<&str>,
     session_id: Option<&str>,
     sandbox_mode: SandboxMode,
+    reasoning_effort: crate::protocol::ReasoningEffort,
     mcp_config_path: Option<&str>,
     mcp_servers: &[crate::extensions::McpServerConfig],
     prompt: &str,
@@ -4593,6 +4720,7 @@ fn build_structured_cli_invocation(
                 args.push("--model".into());
                 args.push(m.into());
             }
+            append_reasoning_effort_args(runtime, reasoning_effort, &mut args);
             if let Some(sid) = session_id {
                 args.push("--resume".into());
                 args.push(sid.into());
@@ -4613,6 +4741,7 @@ fn build_structured_cli_invocation(
                 args.push("--model".into());
                 args.push(m.into());
             }
+            append_reasoning_effort_args(runtime, reasoning_effort, &mut args);
             args.extend(crate::extensions::build_codex_mcp_cli_args(mcp_servers));
             args.push(prompt.into());
         }
@@ -4632,20 +4761,6 @@ struct ParsedSubagentTask {
     completed: bool,
     failed: bool,
     summary: Option<String>,
-}
-
-fn infer_context_window(runtime: &AgentRuntime, model: Option<&str>) -> u64 {
-    let m = model.unwrap_or("").to_ascii_lowercase();
-    if m.contains("gemini") || m.contains("1m") || *runtime == AgentRuntime::GeminiCli {
-        return 1_000_000;
-    }
-    if m.contains("gpt-5") || m.contains("codex") || m.contains("o3") || m.contains("o4") {
-        return 400_000;
-    }
-    if m.contains("deepseek") {
-        return 128_000;
-    }
-    200_000
 }
 
 #[derive(Default, Debug, PartialEq, Eq)]
@@ -5052,6 +5167,7 @@ fn resolve_runtime_binary_and_args(
     model: Option<&str>,
     custom: Option<&str>,
     sandbox_mode: SandboxMode,
+    reasoning_effort: crate::protocol::ReasoningEffort,
 ) -> (String, Vec<String>) {
     if let Some(c) = custom.filter(|s| !s.trim().is_empty()) {
         let mut parts = c.split_whitespace();
@@ -5133,6 +5249,8 @@ fn resolve_runtime_binary_and_args(
         args.push(m.into());
     }
 
+    append_reasoning_effort_args(runtime, reasoning_effort, &mut args);
+
     (prog, args)
 }
 
@@ -5142,8 +5260,13 @@ fn resolve_runtime_command(
     model: Option<&str>,
     custom: Option<&str>,
 ) -> String {
-    let (prog, args) =
-        resolve_runtime_binary_and_args(runtime, model, custom, SandboxMode::AutoApprove);
+    let (prog, args) = resolve_runtime_binary_and_args(
+        runtime,
+        model,
+        custom,
+        SandboxMode::AutoApprove,
+        crate::protocol::ReasoningEffort::Auto,
+    );
     if args.is_empty() {
         prog
     } else {
@@ -5196,6 +5319,8 @@ mod tests {
                 goal: "Build REST API".into(),
                 runtime: Some(AgentRuntime::Simulated),
                 model: None,
+                context_window: None,
+                reasoning_effort: None,
                 sandbox_mode: None,
                 coordinator_mode: None,
                 parent_bot_id: None,
@@ -5216,6 +5341,8 @@ mod tests {
                 goal: "Wire UI to REST API".into(),
                 runtime: Some(AgentRuntime::Simulated),
                 model: None,
+                context_window: None,
+                reasoning_effort: None,
                 sandbox_mode: None,
                 coordinator_mode: None,
                 parent_bot_id: Some(bot_a.id.clone()),
@@ -5274,6 +5401,8 @@ mod tests {
                 goal: "Do work".into(),
                 runtime: Some(AgentRuntime::Simulated),
                 model: None,
+                context_window: None,
+                reasoning_effort: None,
                 sandbox_mode: None,
                 coordinator_mode: None,
                 parent_bot_id: None,
@@ -5293,6 +5422,8 @@ mod tests {
                 goal: "Do work".into(),
                 runtime: Some(AgentRuntime::Simulated),
                 model: None,
+                context_window: None,
+                reasoning_effort: None,
                 sandbox_mode: None,
                 coordinator_mode: None,
                 parent_bot_id: None,
@@ -5318,6 +5449,8 @@ mod tests {
                 goal: String::new(),
                 runtime: Some(AgentRuntime::Simulated),
                 model: None,
+                context_window: None,
+                reasoning_effort: None,
                 sandbox_mode: None,
                 coordinator_mode: None,
                 parent_bot_id: None,
@@ -5371,6 +5504,8 @@ mod tests {
                 goal: String::new(),
                 runtime: Some(AgentRuntime::Simulated),
                 model: Some("claude-opus-4-6".into()),
+                context_window: None,
+                reasoning_effort: None,
                 sandbox_mode: None,
                 coordinator_mode: None,
                 parent_bot_id: None,
@@ -5389,6 +5524,8 @@ mod tests {
                 goal: String::new(),
                 runtime: Some(AgentRuntime::Simulated),
                 model: Some("gpt-5.2-codex".into()),
+                context_window: None,
+                reasoning_effort: None,
                 sandbox_mode: None,
                 coordinator_mode: None,
                 parent_bot_id: Some(lead.id.clone()),
@@ -5485,6 +5622,8 @@ mod tests {
                 goal: String::new(),
                 runtime: Some(AgentRuntime::Simulated),
                 model: None,
+                context_window: None,
+                reasoning_effort: None,
                 sandbox_mode: None,
                 coordinator_mode: None,
                 parent_bot_id: None,
@@ -5533,6 +5672,7 @@ mod tests {
             Some("claude-4.6-sonnet"),
             None,
             SandboxMode::Standard,
+            crate::protocol::ReasoningEffort::Auto,
             None,
             &[],
             "Explain main.rs",
@@ -5549,6 +5689,7 @@ mod tests {
             None,
             Some("sess-abc-123"),
             SandboxMode::AutoApprove,
+            crate::protocol::ReasoningEffort::High,
             None,
             &[],
             "Now add unit tests",
@@ -5556,26 +5697,31 @@ mod tests {
         assert!(args_t2.contains(&"--resume".to_string()));
         assert!(args_t2.contains(&"sess-abc-123".to_string()));
         assert!(args_t2.contains(&"--force".to_string()));
+        assert!(!args_t2.contains(&"--effort".to_string()));
 
-        // Claude Code receives --mcp-config and Codex receives -c mcp_servers.*
+        // Claude Code receives --mcp-config + --effort and Codex receives -c mcp_servers.* + model_reasoning_effort
         let sample_mcp = vec![crate::extensions::builtin_flock_mcp(17420)];
         let (_, claude_args) = build_structured_cli_invocation(
             &AgentRuntime::ClaudeCode,
             None,
             None,
             SandboxMode::AutoApprove,
+            crate::protocol::ReasoningEffort::High,
             Some("/tmp/wt/.flock/mcp.json"),
             &sample_mcp,
             "Audit repo",
         );
         assert!(claude_args.contains(&"--mcp-config".to_string()));
         assert!(claude_args.contains(&"/tmp/wt/.flock/mcp.json".to_string()));
+        assert!(claude_args.contains(&"--effort".to_string()));
+        assert!(claude_args.contains(&"high".to_string()));
 
         let (_, codex_args) = build_structured_cli_invocation(
             &AgentRuntime::Codex,
             None,
             None,
             SandboxMode::AutoApprove,
+            crate::protocol::ReasoningEffort::Max,
             None,
             &sample_mcp,
             "Audit repo",
@@ -5583,6 +5729,9 @@ mod tests {
         assert!(codex_args
             .iter()
             .any(|a| a.contains("mcp_servers.flock-core.url=\"http://127.0.0.1:17420/mcp\"")));
+        assert!(codex_args
+            .iter()
+            .any(|a| a == "model_reasoning_effort=\"xhigh\""));
 
         let parsed = parse_structured_cli_line(
             r#"{"type":"assistant","session_id":"sess-abc-123","message":{"content":[{"type":"text","text":"Hello from Cursor CLI"}]}}"#,
@@ -5632,6 +5781,7 @@ mod tests {
             Some("deepseek-v4-pro"),
             Some("cb-sess-9"),
             SandboxMode::AutoApprove,
+            crate::protocol::ReasoningEffort::Auto,
             None,
             &[],
             "Audit repo",
@@ -5656,6 +5806,8 @@ mod tests {
                 goal: String::new(),
                 runtime: Some(AgentRuntime::Simulated),
                 model: None,
+                context_window: None,
+                reasoning_effort: None,
                 sandbox_mode: None,
                 coordinator_mode: None,
                 parent_bot_id: None,
@@ -5674,6 +5826,8 @@ mod tests {
                 goal: String::new(),
                 runtime: Some(AgentRuntime::Simulated),
                 model: None,
+                context_window: None,
+                reasoning_effort: None,
                 sandbox_mode: None,
                 coordinator_mode: None,
                 parent_bot_id: Some(lead.id.clone()),
@@ -5692,6 +5846,8 @@ mod tests {
                 goal: String::new(),
                 runtime: Some(AgentRuntime::Simulated),
                 model: None,
+                context_window: None,
+                reasoning_effort: None,
                 sandbox_mode: None,
                 coordinator_mode: None,
                 parent_bot_id: Some(lead.id.clone()),
@@ -5791,6 +5947,8 @@ mod tests {
                 goal: String::new(),
                 runtime: Some(AgentRuntime::Simulated),
                 model: None,
+                context_window: None,
+                reasoning_effort: None,
                 sandbox_mode: None,
                 coordinator_mode: None,
                 parent_bot_id: None,
@@ -5809,6 +5967,8 @@ mod tests {
                 goal: String::new(),
                 runtime: Some(AgentRuntime::Simulated),
                 model: None,
+                context_window: None,
+                reasoning_effort: None,
                 sandbox_mode: None,
                 coordinator_mode: None,
                 parent_bot_id: Some(lead.id.clone()),
@@ -5874,6 +6034,8 @@ mod tests {
                 goal: String::new(),
                 runtime: Some(AgentRuntime::Simulated),
                 model: Some("claude-sonnet-4-6".into()),
+                context_window: None,
+                reasoning_effort: None,
                 sandbox_mode: None,
                 coordinator_mode: None,
                 parent_bot_id: None,
@@ -5989,6 +6151,8 @@ mod tests {
                 goal: String::new(),
                 runtime: Some(AgentRuntime::Simulated),
                 model: None,
+                context_window: None,
+                reasoning_effort: None,
                 sandbox_mode: None,
                 coordinator_mode: None,
                 parent_bot_id: None,
@@ -6009,6 +6173,8 @@ mod tests {
                 goal: String::new(),
                 runtime: Some(AgentRuntime::Simulated),
                 model: None,
+                context_window: None,
+                reasoning_effort: None,
                 sandbox_mode: None,
                 coordinator_mode: None,
                 parent_bot_id: Some(lead.id.clone()),
@@ -6072,6 +6238,8 @@ mod tests {
                 goal: String::new(),
                 runtime: Some(AgentRuntime::CodeBuddy),
                 model: Some("deepseek-v4".into()),
+                context_window: None,
+                reasoning_effort: None,
                 sandbox_mode: Some(SandboxMode::AutoApprove),
                 coordinator_mode: None,
                 parent_bot_id: None,
@@ -6091,6 +6259,8 @@ mod tests {
                 goal: String::new(),
                 runtime: None,
                 model: None,
+                context_window: None,
+                reasoning_effort: None,
                 sandbox_mode: None,
                 coordinator_mode: None,
                 parent_bot_id: Some(lead.id.clone()),
@@ -6117,6 +6287,8 @@ mod tests {
                 goal: String::new(),
                 runtime: None,
                 model: None,
+                context_window: None,
+                reasoning_effort: None,
                 sandbox_mode: None,
                 coordinator_mode: None,
                 parent_bot_id: Some(lead.id.clone()),

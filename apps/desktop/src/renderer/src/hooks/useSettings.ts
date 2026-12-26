@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
-import type { AgentRuntime, SandboxMode } from '../types/protocol'
+import type { AgentRuntime, ReasoningEffort, SandboxMode } from '../types/protocol'
 
 export interface FlockSettings {
   defaultRuntime: AgentRuntime
   defaultModel: string
+  defaultContextWindow: number
+  defaultReasoningEffort: ReasoningEffort
   defaultSandboxMode: SandboxMode
   defaultRepoPath: string
   enableCdpByDefault: boolean
@@ -18,10 +20,24 @@ const REPO_STORAGE_KEY = 'flock:last_repo_path'
 export const DEFAULT_SETTINGS: FlockSettings = {
   defaultRuntime: 'claude_code',
   defaultModel: '',
+  defaultContextWindow: 0,
+  defaultReasoningEffort: 'auto',
   defaultSandboxMode: 'auto_approve',
   defaultRepoPath: '',
   enableCdpByDefault: true,
   customCommand: ''
+}
+
+function normalizeEffort(val: unknown): ReasoningEffort {
+  if (
+    val === 'low' ||
+    val === 'medium' ||
+    val === 'high' ||
+    val === 'max'
+  ) {
+    return val
+  }
+  return 'auto'
 }
 
 function loadSettings(): FlockSettings {
@@ -45,6 +61,8 @@ function loadSettings(): FlockSettings {
             : DEFAULT_SETTINGS.defaultRuntime,
         defaultModel:
           typeof parsed.defaultModel === 'string' ? parsed.defaultModel : '',
+        defaultContextWindow: 0,
+        defaultReasoningEffort: 'auto',
         defaultSandboxMode: 'auto_approve',
         defaultRepoPath: parsed.defaultRepoPath ?? fallbackRepo,
         enableCdpByDefault:
@@ -62,6 +80,13 @@ function loadSettings(): FlockSettings {
           : DEFAULT_SETTINGS.defaultRuntime,
       defaultModel:
         typeof parsed.defaultModel === 'string' ? parsed.defaultModel : '',
+      defaultContextWindow:
+        typeof parsed.defaultContextWindow === 'number' &&
+        Number.isFinite(parsed.defaultContextWindow) &&
+        parsed.defaultContextWindow >= 0
+          ? parsed.defaultContextWindow
+          : 0,
+      defaultReasoningEffort: normalizeEffort(parsed.defaultReasoningEffort),
       defaultSandboxMode:
         parsed.defaultSandboxMode === 'standard' ? 'standard' : 'auto_approve',
       defaultRepoPath: parsed.defaultRepoPath ?? fallbackRepo,

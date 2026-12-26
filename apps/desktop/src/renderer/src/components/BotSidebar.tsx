@@ -90,6 +90,12 @@ const STATUS_DOT: Record<
     shortLabel: 'Done',
     pill: 'bg-black/[0.05] text-neutral-600 dark:bg-white/[0.08] dark:text-neutral-300'
   },
+  cancelled: {
+    dot: 'bg-neutral-400 dark:bg-neutral-600',
+    label: 'Cancelled',
+    shortLabel: 'Cancelled',
+    pill: 'bg-black/[0.04] text-neutral-400 line-through dark:bg-white/[0.06] dark:text-neutral-500'
+  },
   error: {
     dot: 'bg-rose-500',
     label: 'Error',

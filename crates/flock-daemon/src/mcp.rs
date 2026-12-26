@@ -182,22 +182,22 @@ pub fn mcp_tool_definitions() -> Value {
                     "runtime": {
                         "type": "string",
                         "enum": [
-                            "antigravity",
                             "codebuddy",
-                            "cursor_cli",
                             "claude_code",
                             "codex",
+                            "cursor_cli",
                             "gemini_cli",
                             "open_code",
+                            "antigravity",
                             "aider",
                             "shell",
                             "simulated"
                         ],
-                        "description": "Agent CLI runtime to launch for this sub-agent"
+                        "description": "Optional Agent CLI runtime. OMIT to automatically inherit the parent Lead Bot's active runtime unless the user explicitly asks for another CLI."
                     },
                     "model": {
                         "type": "string",
-                        "description": "Optional AI model ID passed via --model (e.g. claude-sonnet-4-6, gpt-5.3-codex, gemini-2.5-pro)"
+                        "description": "Optional AI model ID. OMIT to inherit the parent Lead Bot's active model."
                     },
                     "parent_bot_id": { "type": "string", "description": "Optional Lead Bot ID ($FLOCK_BOT_ID); when set, completion results are automatically sent back to this parent Bot" },
                     "depends_on": {

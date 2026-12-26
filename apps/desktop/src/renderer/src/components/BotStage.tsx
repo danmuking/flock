@@ -162,6 +162,7 @@ const STATUS_BADGE: Record<BotStatus, { label: string; dot: string }> = {
   inspecting_ui: { label: 'Inspecting UI', dot: 'bg-emerald-500 animate-pulse' },
   needs_input: { label: 'Needs Input', dot: 'bg-amber-500 animate-ping' },
   done: { label: 'Ready', dot: 'bg-zinc-900 dark:bg-zinc-200' },
+  cancelled: { label: 'Cancelled', dot: 'bg-zinc-400 dark:bg-zinc-600' },
   error: { label: 'Error', dot: 'bg-rose-500' }
 }
 

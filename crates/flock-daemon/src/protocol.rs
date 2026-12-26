@@ -12,6 +12,7 @@ pub enum BotStatus {
     InspectingUi,
     NeedsInput,
     Done,
+    Cancelled,
     Error,
 }
 
@@ -25,6 +26,7 @@ impl BotStatus {
             Self::InspectingUi => "inspecting_ui",
             Self::NeedsInput => "needs_input",
             Self::Done => "done",
+            Self::Cancelled => "cancelled",
             Self::Error => "error",
         }
     }
@@ -37,6 +39,7 @@ impl BotStatus {
             "inspecting_ui" => Self::InspectingUi,
             "needs_input" => Self::NeedsInput,
             "done" => Self::Done,
+            "cancelled" => Self::Cancelled,
             "error" => Self::Error,
             _ => Self::Idle,
         }

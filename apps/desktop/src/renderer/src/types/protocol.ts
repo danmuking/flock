@@ -6,6 +6,7 @@ export type BotStatus =
   | 'inspecting_ui'
   | 'needs_input'
   | 'done'
+  | 'cancelled'
   | 'error'
 
 export type AgentRuntime =

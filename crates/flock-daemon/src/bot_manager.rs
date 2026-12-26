@@ -170,16 +170,106 @@ impl BotManager {
             .filter(|s| !s.is_empty())
             .ok_or_else(|| "Bot name is required".to_string())?;
         let bot_id = Uuid::new_v4().to_string();
+        let parent_bot_id = req.parent_bot_id.filter(|s| !s.trim().is_empty());
 
-        let runtime = req.runtime.unwrap_or_default();
+        // Inherit parent Lead Bot's runtime/model/sandbox/repo when omitted on a dispatched child task,
+        // and cancel any previous active/queued sibling task with the same name (re-dispatch semantics).
+        let parent_defaults = if let Some(pid) = &parent_bot_id {
+            let mut map = self.bots.write().await;
+            let defaults = map.get(pid).map(|p| {
+                (
+                    p.state.runtime.clone(),
+                    p.state.model.clone(),
+                    p.state.sandbox_mode,
+                    p.state.repo_path.clone(),
+                )
+            });
+
+            // Cancel previous non-terminal sibling task with the same name under the same parent
+            let cancel_now = Utc::now();
+            let superseded_ids: Vec<String> = map
+                .values()
+                .filter(|e| {
+                    e.state.parent_bot_id.as_deref() == Some(pid.as_str())
+                        && e.state.name.eq_ignore_ascii_case(&name)
+                        && (e.state.status.is_active()
+                            || matches!(e.state.status, BotStatus::Queued | BotStatus::NeedsInput))
+                })
+                .map(|e| e.state.id.clone())
+                .collect();
+
+            for old_id in superseded_ids {
+                if let Some(old_entry) = map.get_mut(&old_id) {
+                    if let Some(acp) = old_entry.acp.take() {
+                        acp.terminate();
+                    }
+                    if let Some(pty) = old_entry.pty.take() {
+                        if let Ok(mut guard) = pty.writer.lock() {
+                            let _ = guard.write_all(&[0x03]);
+                            let _ = guard.flush();
+                        }
+                    }
+                    old_entry.state.status = BotStatus::Cancelled;
+                    old_entry.state.pending_approval = None;
+                    old_entry.state.queued_prompts.clear();
+                    old_entry.state.streaming_thought = None;
+                    old_entry.state.streaming_reply = None;
+                    old_entry.state.summary = "Cancelled — superseded by re-dispatched task".into();
+                    old_entry.state.updated_at = cancel_now;
+                    old_entry.notified_parent = true;
+                    let cancel_step = BotTimelineStep {
+                        id: Uuid::new_v4().to_string(),
+                        kind: "system".into(),
+                        text: "Cancelled — superseded by re-dispatched task".into(),
+                        attachments: vec![],
+                        timestamp: cancel_now,
+                    };
+                    old_entry.state.steps.push(cancel_step.clone());
+                    let snap = old_entry.state.clone();
+                    let _ = self.storage.upsert_bot(&snap);
+                    let _ = self.storage.insert_step(&old_id, &cancel_step);
+                    let _ = self.events.send(ServerEvent::BotUpdated { bot: snap });
+                }
+            }
+
+            defaults
+        } else {
+            None
+        };
+
+        let explicit_runtime = req.runtime.is_some();
+        let runtime = req
+            .runtime
+            .or_else(|| parent_defaults.as_ref().map(|(rt, _, _, _)| rt.clone()))
+            .unwrap_or_default();
         let model = req
             .model
             .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
-        let sandbox_mode = req.sandbox_mode.unwrap_or_default();
+            .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"))
+            .or_else(|| {
+                if !explicit_runtime
+                    || parent_defaults
+                        .as_ref()
+                        .is_some_and(|(rt, _, _, _)| *rt == runtime)
+                {
+                    parent_defaults.as_ref().and_then(|(_, m, _, _)| m.clone())
+                } else {
+                    None
+                }
+            });
+        let sandbox_mode = req
+            .sandbox_mode
+            .or_else(|| parent_defaults.as_ref().map(|(_, _, sb, _)| *sb))
+            .unwrap_or_default();
         let repo_path = req
             .repo_path
             .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                parent_defaults
+                    .as_ref()
+                    .map(|(_, _, _, rp)| rp.clone())
+                    .filter(|s| !s.trim().is_empty())
+            })
             .unwrap_or_else(|| {
                 std::env::current_dir()
                     .map(|p| p.to_string_lossy().to_string())
@@ -223,7 +313,6 @@ impl BotManager {
         });
 
         let depends_on = req.depends_on;
-        let parent_bot_id = req.parent_bot_id.filter(|s| !s.trim().is_empty());
 
         // Check whether this Bot must wait in the queue (unmet dependencies OR concurrency cap)
         let (should_queue, queue_summary) = if !has_initial_goal {
@@ -5910,5 +5999,79 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(updated.coordinator_mode, CoordinatorMode::Strict);
+    }
+
+    #[tokio::test]
+    async fn child_inherits_parent_runtime_and_redispatch_cancels_previous_task() {
+        let store = Arc::new(Storage::open_in_memory().unwrap());
+        let manager = BotManager::new(store, 17420);
+
+        let lead = manager
+            .create_bot(CreateBotRequest {
+                name: Some("Lead-CodeBuddy".into()),
+                goal: String::new(),
+                runtime: Some(AgentRuntime::CodeBuddy),
+                model: Some("deepseek-v4".into()),
+                sandbox_mode: Some(SandboxMode::AutoApprove),
+                coordinator_mode: None,
+                parent_bot_id: None,
+                depends_on: vec![],
+                repo_path: Some(".".into()),
+                preview_url: None,
+                command: None,
+                enable_cdp: Some(false),
+            })
+            .await
+            .unwrap();
+
+        // Dispatch child WITHOUT runtime/model/sandbox -> must inherit CodeBuddy + deepseek-v4 + AutoApprove
+        let child1 = manager
+            .create_bot(CreateBotRequest {
+                name: Some("Audit-Worker".into()),
+                goal: String::new(),
+                runtime: None,
+                model: None,
+                sandbox_mode: None,
+                coordinator_mode: None,
+                parent_bot_id: Some(lead.id.clone()),
+                depends_on: vec![],
+                repo_path: None,
+                preview_url: None,
+                command: None,
+                enable_cdp: Some(false),
+            })
+            .await
+            .unwrap();
+        assert_eq!(child1.runtime, AgentRuntime::CodeBuddy);
+        assert_eq!(child1.model.as_deref(), Some("deepseek-v4"));
+        assert_eq!(child1.sandbox_mode, SandboxMode::AutoApprove);
+
+        // Mark child1 active, then re-dispatch same task name under the same parent
+        {
+            let mut map = manager.bots.write().await;
+            map.get_mut(&child1.id).unwrap().state.status = BotStatus::Coding;
+        }
+        let child2 = manager
+            .create_bot(CreateBotRequest {
+                name: Some("audit-worker".into()),
+                goal: String::new(),
+                runtime: None,
+                model: None,
+                sandbox_mode: None,
+                coordinator_mode: None,
+                parent_bot_id: Some(lead.id.clone()),
+                depends_on: vec![],
+                repo_path: None,
+                preview_url: None,
+                command: None,
+                enable_cdp: Some(false),
+            })
+            .await
+            .unwrap();
+        assert_eq!(child2.runtime, AgentRuntime::CodeBuddy);
+
+        let old = manager.get_bot(&child1.id).await.unwrap();
+        assert_eq!(old.status, BotStatus::Cancelled);
+        assert!(old.summary.contains("Cancelled"));
     }
 }

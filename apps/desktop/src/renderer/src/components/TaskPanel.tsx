@@ -63,6 +63,13 @@ export const TaskStatusIcon: React.FC<{
       />
     )
   }
+  if (status === 'cancelled') {
+    return (
+      <XCircle
+        className={`${className} shrink-0 text-neutral-400 dark:text-neutral-500`}
+      />
+    )
+  }
   if (status === 'error') {
     return <XCircle className={`${className} shrink-0 text-rose-500`} />
   }

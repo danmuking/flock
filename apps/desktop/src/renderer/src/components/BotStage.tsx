@@ -507,6 +507,18 @@ export const BotStage: React.FC<BotStageProps> = ({
     if (chatInputRef.current) {
       chatInputRef.current.style.height = 'auto'
     }
+    if (
+      pendingAttachments.length === 0 &&
+      msg.toLowerCase() === '/compact' &&
+      bot.runtime !== 'shell'
+    ) {
+      void onCompact()
+        .then(() => flashToast('Context compacted into fresh session'))
+        .catch((err) =>
+          flashToast(err instanceof Error ? err.message : 'Compact failed')
+        )
+      return
+    }
     onSendMessage(msg, pendingAttachments)
   }
 
@@ -1285,49 +1297,57 @@ export const BotStage: React.FC<BotStageProps> = ({
                         </span>
                       )}
 
-                      {/* Context Usage & One-Click Compact Pill */}
-                      {((bot.context_tokens ?? 0) > 0 || bot.steps.length >= 6) &&
-                        bot.runtime !== 'shell' && (() => {
-                          const used = bot.context_tokens ?? 0
-                          const cap = bot.context_window ?? 200000
-                          const pct = Math.min(
-                            100,
-                            Math.round((used / Math.max(1, cap)) * 100)
-                          )
-                          const fmt = (n: number) =>
-                            n >= 1000 ? `${Math.round(n / 1000)}k` : String(n)
-                          return (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                void onCompact()
-                                  .then(() =>
-                                    flashToast('Context compacted into fresh session')
-                                  )
-                                  .catch((err) =>
-                                    flashToast(
-                                      err instanceof Error
-                                        ? err.message
-                                        : 'Compact failed'
-                                    )
-                                  )
-                              }}
-                              className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 font-mono text-[10px] font-medium transition-colors ${
-                                pct >= 80
-                                  ? 'bg-amber-500/15 text-amber-700 hover:bg-amber-500/25 dark:text-amber-300'
-                                  : 'text-neutral-500 hover:bg-black/[0.04] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100'
-                              }`}
-                              title={
-                                used > 0
-                                  ? `Context usage: ${used.toLocaleString()} / ${cap.toLocaleString()} tokens (${pct}%). Click to /compact.`
-                                  : 'Click to compact conversation context into a fresh session'
-                              }
-                            >
-                              <Sparkles className="h-2.5 w-2.5 opacity-75" />
-                              {used > 0 ? `${fmt(used)}/${fmt(cap)} · ${pct}%` : 'Compact'}
-                            </button>
-                          )
-                        })()}
+                      {/* Always-Visible Read-Only Context Usage Indicator (trigger compression via /compact) */}
+                      {bot.runtime !== 'shell' && (() => {
+                        const reported = bot.context_tokens ?? 0
+                        const cap = bot.context_window ?? 200000
+                        const estimated =
+                          reported > 0
+                            ? reported
+                            : Math.round(
+                                bot.steps.reduce(
+                                  (acc, s) => acc + (s.text?.length ?? 0),
+                                  0
+                                ) / 4
+                              )
+                        const isEstimated = reported === 0 && estimated > 0
+                        const pct = Math.min(
+                          100,
+                          Math.round((estimated / Math.max(1, cap)) * 100)
+                        )
+                        const fmt = (n: number) =>
+                          n >= 1000 ? `${Math.round(n / 1000)}k` : String(n)
+                        const prefix = isEstimated ? '~' : ''
+                        return (
+                          <span
+                            className={`inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 font-mono text-[10px] font-medium ${
+                              pct >= 80
+                                ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                : 'text-neutral-500 dark:text-neutral-400'
+                            }`}
+                            title={
+                              isEstimated
+                                ? `Estimated context usage: ~${estimated.toLocaleString()} / ${cap.toLocaleString()} tokens (${pct}%). Type /compact to compress context.`
+                                : `Context usage: ${estimated.toLocaleString()} / ${cap.toLocaleString()} tokens (${pct}%). Type /compact to compress context.`
+                            }
+                          >
+                            <span className="h-1 w-7 overflow-hidden rounded-full bg-black/[0.08] dark:bg-white/[0.12]">
+                              <span
+                                className={`block h-full rounded-full transition-all ${
+                                  pct >= 80
+                                    ? 'bg-amber-500'
+                                    : 'bg-neutral-600 dark:bg-neutral-300'
+                                }`}
+                                style={{ width: `${Math.max(pct, estimated > 0 ? 4 : 0)}%` }}
+                              />
+                            </span>
+                            <span>
+                              {prefix}
+                              {fmt(estimated)}/{fmt(cap)} · {pct}%
+                            </span>
+                          </span>
+                        )
+                      })()}
 
                       {!bot.parent_bot_id && bot.runtime !== 'shell' && (() => {
                         const mode: CoordinatorMode =
@@ -1465,6 +1485,51 @@ export const BotStage: React.FC<BotStageProps> = ({
                       onHover={setMentionIdx}
                       onSelect={insertMention}
                     />
+
+                    {/* Slash Command Autocomplete Popover (/compact) */}
+                    {mentionTrigger === null &&
+                      bot.runtime !== 'shell' &&
+                      chatInput.startsWith('/') &&
+                      !chatInput.includes(' ') &&
+                      '/compact'.startsWith(chatInput.toLowerCase()) && (
+                        <div className="absolute right-0 bottom-full left-0 z-30 mb-1.5 overflow-hidden rounded-xl border border-black/[0.08] bg-white p-1 shadow-lg dark:border-white/[0.1] dark:bg-[#141417]">
+                          <button
+                            type="button"
+                            onMouseDown={(e) => {
+                              e.preventDefault()
+                              setChatInput('/compact')
+                              chatInputRef.current?.focus()
+                            }}
+                            onClick={() => {
+                              setChatInput('')
+                              void onCompact()
+                                .then(() =>
+                                  flashToast(
+                                    'Context compacted into fresh session'
+                                  )
+                                )
+                                .catch((err) =>
+                                  flashToast(
+                                    err instanceof Error
+                                      ? err.message
+                                      : 'Compact failed'
+                                  )
+                                )
+                            }}
+                            className="flex w-full items-center justify-between gap-2 rounded-lg bg-black/[0.04] px-2.5 py-1.5 text-left text-xs text-neutral-900 transition-colors hover:bg-black/[0.07] dark:bg-white/[0.06] dark:text-neutral-100 dark:hover:bg-white/[0.1]"
+                          >
+                            <span className="flex items-center gap-2">
+                              <Sparkles className="h-3.5 w-3.5 text-neutral-500 dark:text-neutral-400" />
+                              <span className="font-mono font-medium">
+                                /compact
+                              </span>
+                            </span>
+                            <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                              Compress conversation context into a fresh session
+                            </span>
+                          </button>
+                        </div>
+                      )}
 
                     {/* Hidden image file picker */}
                     <input
@@ -1689,6 +1754,18 @@ export const BotStage: React.FC<BotStageProps> = ({
                               setMentionTrigger(null)
                               return
                             }
+                          }
+                          if (
+                            e.key === 'Tab' &&
+                            mentionTrigger === null &&
+                            bot.runtime !== 'shell' &&
+                            chatInput.startsWith('/') &&
+                            !chatInput.includes(' ') &&
+                            '/compact'.startsWith(chatInput.toLowerCase())
+                          ) {
+                            e.preventDefault()
+                            setChatInput('/compact')
+                            return
                           }
                           if (e.key === 'Enter' && !e.shiftKey) {
                             if (

@@ -1027,7 +1027,18 @@ impl BotManager {
             }
 
             match turn_result.unwrap_or_else(|| Err("ACP stream closed unexpectedly".into())) {
-                Ok(_) => {
+                Ok(res_val) => {
+                    if let Some(tokens) = res_val
+                        .pointer("/usage/totalTokens")
+                        .or_else(|| res_val.pointer("/usage/total_tokens"))
+                        .or_else(|| res_val.pointer("/_meta/totalTokens"))
+                        .and_then(|v| v.as_u64())
+                        .filter(|&n| n > 0)
+                    {
+                        manager
+                            .update_stream_draft(&bot_id, None, None, Some(tokens))
+                            .await;
+                    }
                     manager.finalize_native_subagent_tasks(&bot_id, true).await;
                     let mut should_schedule = false;
                     {
@@ -1560,6 +1571,8 @@ impl BotManager {
                 .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
             if entry.state.model != normalized {
                 entry.state.model = normalized.clone();
+                entry.state.context_window =
+                    infer_context_window(&entry.state.runtime, normalized.as_deref());
                 entry.state.updated_at = Utc::now();
                 // If not actively running, reset PTY & ACP so the next turn launches with the new model
                 if !entry.state.status.is_active() {
@@ -1697,6 +1710,11 @@ impl BotManager {
         text: String,
         attachments: Vec<StepAttachment>,
     ) -> Result<(), String> {
+        if attachments.is_empty() && text.trim().eq_ignore_ascii_case("/compact") {
+            Box::pin(self.compact_bot(bot_id)).await?;
+            return Ok(());
+        }
+
         if let GuardDecision::Block { reason } = evaluate_command(&text) {
             self.push_step(
                 bot_id,

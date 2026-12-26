@@ -125,8 +125,66 @@ const CopyableCodeBlock: React.FC<{ code: string; lang?: string }> = ({
   )
 }
 
-const MarkdownContent: React.FC<{ text: string }> = ({ text }) => {
+const ARTIFACT_EXT_RE =
+  /\.(md|mdx|ts|tsx|js|jsx|mjs|cjs|rs|py|go|java|c|cpp|h|hpp|json|jsonc|yaml|yml|toml|html|htm|css|scss|svg|png|jpg|jpeg|webp|gif|pdf|csv|tsv|txt|sh|bash|zsh|sql|xml|log)(?::\d+(?::\d+)?)?(?:#L\d+(?:-L?\d+)?)?$/i
+
+function looksLikeArtifactTarget(raw: string): boolean {
+  const t = raw.trim()
+  if (!t || t.length > 260 || /\s/.test(t)) return false
+  if (/^https?:\/\//i.test(t) || /^file:\/\//i.test(t)) return true
+  if (ARTIFACT_EXT_RE.test(t)) return true
+  // Relative path with slash and a filename dot (e.g. src/app.config)
+  if (/^(?:\.?\.?\/)?[\w@.-]+(?:\/[\w@.-]+)+(?::\d+)?$/.test(t) && t.includes('.')) {
+    return true
+  }
+  return false
+}
+
+function annotateArtifactCodeHtml(html: string): string {
+  // Only annotate inline <code>...</code> (skip <pre><code>...</code></pre>)
+  return html.replace(/<code(?![^>]*class=)([^>]*)>([^<]+)<\/code>/gi, (full, attrs, inner) => {
+    const decoded = inner
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .trim()
+    if (!looksLikeArtifactTarget(decoded)) return full
+    const escapedAttr = decoded.replace(/"/g, '&quot;')
+    return `<code${attrs} data-artifact-target="${escapedAttr}" class="cursor-pointer underline decoration-dotted decoration-neutral-400 underline-offset-2 transition-colors hover:text-neutral-950 hover:decoration-solid dark:decoration-neutral-500 dark:hover:text-white" title="Open ${escapedAttr} in Preview / Code">${inner}</code>`
+  })
+}
+
+const MarkdownContent: React.FC<{
+  text: string
+  onOpenArtifact?: (target: string) => void
+}> = ({ text, onOpenArtifact }) => {
   const blocks = useMemo(() => splitMarkdownBlocks(text), [text])
+
+  const handleContainerClick = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (!onOpenArtifact) return
+    const targetEl = e.target as HTMLElement | null
+    if (!targetEl) return
+    const anchor = targetEl.closest('a[href]') as HTMLAnchorElement | null
+    if (anchor) {
+      const href = anchor.getAttribute('href')?.trim()
+      if (href && href !== '#') {
+        e.preventDefault()
+        onOpenArtifact(href)
+      }
+      return
+    }
+    const codeEl = targetEl.closest(
+      'code[data-artifact-target]'
+    ) as HTMLElement | null
+    if (codeEl && !codeEl.closest('pre')) {
+      const target = codeEl.getAttribute('data-artifact-target')?.trim()
+      if (target) {
+        e.preventDefault()
+        onOpenArtifact(target)
+      }
+    }
+  }
 
   if (blocks.length === 0) {
     return (
@@ -137,7 +195,10 @@ const MarkdownContent: React.FC<{ text: string }> = ({ text }) => {
   }
 
   return (
-    <div className="flex min-w-0 max-w-full flex-col gap-1">
+    <div
+      onClick={handleContainerClick}
+      className="flex min-w-0 max-w-full flex-col gap-1"
+    >
       {blocks.map((block, idx) => {
         if (block.type === 'code') {
           return (
@@ -150,11 +211,12 @@ const MarkdownContent: React.FC<{ text: string }> = ({ text }) => {
         }
         const rawHtml = marked.parse(block.content, { gfm: true, breaks: true })
         const safe = sanitizeHtml(typeof rawHtml === 'string' ? rawHtml : '')
+        const annotated = onOpenArtifact ? annotateArtifactCodeHtml(safe) : safe
         return (
           <div
             key={idx}
-            className="min-w-0 max-w-full break-words text-[13px] leading-relaxed text-neutral-800 [overflow-wrap:anywhere] dark:text-neutral-200 [&_a]:break-all [&_a]:underline [&_a]:underline-offset-2 [&_blockquote]:my-2 [&_blockquote]:border-l-2 [&_blockquote]:border-neutral-300 [&_blockquote]:pl-3 [&_blockquote]:text-neutral-500 dark:[&_blockquote]:border-neutral-700 dark:[&_blockquote]:text-neutral-400 [&_code]:break-all [&_code]:rounded [&_code]:bg-black/[0.055] [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[11.5px] dark:[&_code]:bg-white/[0.09] [&_h1]:mb-1.5 [&_h1]:mt-2 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:mb-1 [&_h2]:mt-2 [&_h2]:text-sm [&_h2]:font-semibold [&_h3]:mb-1 [&_h3]:mt-1.5 [&_h3]:text-[13px] [&_h3]:font-semibold [&_li]:my-0.5 [&_ol]:my-1.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_p:first-child]:mt-0 [&_p:last-child]:mb-0 [&_p]:my-1.5 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_table]:my-2 [&_table]:block [&_table]:max-w-full [&_table]:overflow-x-auto [&_table]:border-collapse [&_table]:text-xs [&_td]:border [&_td]:border-black/[0.08] [&_td]:px-2 [&_td]:py-1 dark:[&_td]:border-white/[0.08] [&_th]:border [&_th]:border-black/[0.08] [&_th]:bg-[#FAFAFA] [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_th]:font-semibold dark:[&_th]:border-white/[0.08] dark:[&_th]:bg-[#0F0F12] [&_ul]:my-1.5 [&_ul]:list-disc [&_ul]:pl-5"
-            dangerouslySetInnerHTML={{ __html: safe }}
+            className="min-w-0 max-w-full break-words text-[13px] leading-relaxed text-neutral-800 [overflow-wrap:anywhere] dark:text-neutral-200 [&_a]:break-all [&_a]:cursor-pointer [&_a]:underline [&_a]:underline-offset-2 [&_blockquote]:my-2 [&_blockquote]:border-l-2 [&_blockquote]:border-neutral-300 [&_blockquote]:pl-3 [&_blockquote]:text-neutral-500 dark:[&_blockquote]:border-neutral-700 dark:[&_blockquote]:text-neutral-400 [&_code]:break-all [&_code]:rounded [&_code]:bg-black/[0.055] [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[11.5px] dark:[&_code]:bg-white/[0.09] [&_h1]:mb-1.5 [&_h1]:mt-2 [&_h1]:text-base [&_h1]:font-semibold [&_h2]:mb-1 [&_h2]:mt-2 [&_h2]:text-sm [&_h2]:font-semibold [&_h3]:mb-1 [&_h3]:mt-1.5 [&_h3]:text-[13px] [&_h3]:font-semibold [&_li]:my-0.5 [&_ol]:my-1.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_p:first-child]:mt-0 [&_p:last-child]:mb-0 [&_p]:my-1.5 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_table]:my-2 [&_table]:block [&_table]:max-w-full [&_table]:overflow-x-auto [&_table]:border-collapse [&_table]:text-xs [&_td]:border [&_td]:border-black/[0.08] [&_td]:px-2 [&_td]:py-1 dark:[&_td]:border-white/[0.08] [&_th]:border [&_th]:border-black/[0.08] [&_th]:bg-[#FAFAFA] [&_th]:px-2 [&_th]:py-1 [&_th]:text-left [&_th]:font-semibold dark:[&_th]:border-white/[0.08] dark:[&_th]:bg-[#0F0F12] [&_ul]:my-1.5 [&_ul]:list-disc [&_ul]:pl-5"
+            dangerouslySetInnerHTML={{ __html: annotated }}
           />
         )
       })}
@@ -536,7 +598,14 @@ const OrchestrationMailCard: React.FC<{
   timestamp: string
   onReplyOrchestration?: (replyToId: string, body: string) => Promise<void>
   onInspectBotDiff?: (botId: string) => void
-}> = ({ entries, timestamp, onReplyOrchestration, onInspectBotDiff }) => {
+  onOpenArtifact?: (target: string) => void
+}> = ({
+  entries,
+  timestamp,
+  onReplyOrchestration,
+  onInspectBotDiff,
+  onOpenArtifact
+}) => {
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({})
   const [replyingId, setReplyingId] = useState<string | null>(null)
   const [repliedIds, setRepliedIds] = useState<Record<string, boolean>>({})
@@ -692,20 +761,35 @@ const OrchestrationMailCard: React.FC<{
 
                 {entry.body && (
                   <div className="mt-1.5 text-xs text-neutral-600 dark:text-neutral-400">
-                    <MarkdownContent text={entry.body} />
+                    <MarkdownContent
+                      text={entry.body}
+                      onOpenArtifact={onOpenArtifact}
+                    />
                   </div>
                 )}
 
                 {entry.filesModified.length > 0 && (
                   <div className="mt-2 flex flex-wrap gap-1">
-                    {entry.filesModified.map((f) => (
-                      <span
-                        key={f}
-                        className="rounded bg-black/[0.045] px-1.5 py-0.5 font-mono text-[10px] text-neutral-600 dark:bg-white/[0.07] dark:text-neutral-300"
-                      >
-                        {f}
-                      </span>
-                    ))}
+                    {entry.filesModified.map((f) =>
+                      onOpenArtifact ? (
+                        <button
+                          key={f}
+                          type="button"
+                          onClick={() => onOpenArtifact(f)}
+                          className="cursor-pointer rounded bg-black/[0.045] px-1.5 py-0.5 font-mono text-[10px] text-neutral-600 underline decoration-dotted underline-offset-2 transition-colors hover:bg-black/[0.08] hover:text-neutral-950 hover:decoration-solid dark:bg-white/[0.07] dark:text-neutral-300 dark:hover:bg-white/[0.12] dark:hover:text-white"
+                          title={`Open ${f} in Code / Preview`}
+                        >
+                          {f}
+                        </button>
+                      ) : (
+                        <span
+                          key={f}
+                          className="rounded bg-black/[0.045] px-1.5 py-0.5 font-mono text-[10px] text-neutral-600 dark:bg-white/[0.07] dark:text-neutral-300"
+                        >
+                          {f}
+                        </span>
+                      )
+                    )}
                   </div>
                 )}
 
@@ -770,6 +854,7 @@ interface ChatMessageStreamProps {
   onRewindCheckpoint: (checkpointId: string) => Promise<void>
   onReplyOrchestration?: (replyToId: string, body: string) => Promise<void>
   onInspectBotDiff?: (botId: string) => void
+  onOpenArtifact?: (target: string) => void
 }
 
 export const ChatMessageStream: React.FC<ChatMessageStreamProps> = ({
@@ -782,7 +867,8 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = ({
   rewindingId,
   onRewindCheckpoint,
   onReplyOrchestration,
-  onInspectBotDiff
+  onInspectBotDiff,
+  onOpenArtifact
 }) => {
   const [confirmRewindId, setConfirmRewindId] = useState<string | null>(null)
   const [lightboxAtt, setLightboxAtt] = useState<StepAttachment | null>(null)
@@ -943,6 +1029,7 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = ({
                 timestamp={step.timestamp}
                 onReplyOrchestration={onReplyOrchestration}
                 onInspectBotDiff={onInspectBotDiff}
+                onOpenArtifact={onOpenArtifact}
               />
             )
           }
@@ -1015,7 +1102,10 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = ({
                 </span>
               </div>
 
-              <MarkdownContent text={step.text} />
+              <MarkdownContent
+                text={step.text}
+                onOpenArtifact={onOpenArtifact}
+              />
             </div>
           </div>
         )
@@ -1044,7 +1134,10 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = ({
               </span>
               <span className="font-mono font-normal">Streaming</span>
             </div>
-            <MarkdownContent text={streamingReply} />
+            <MarkdownContent
+              text={streamingReply}
+              onOpenArtifact={onOpenArtifact}
+            />
           </div>
         </div>
       )}

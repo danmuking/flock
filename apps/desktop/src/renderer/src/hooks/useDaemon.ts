@@ -70,6 +70,8 @@ export function useDaemon() {
 
   const wsRef = useRef<WebSocket | null>(null)
   const reconnectTimer = useRef<number | null>(null)
+  const pendingViewportFramesRef = useRef<Record<string, string>>({})
+  const viewportFlushTimerRef = useRef<number | null>(null)
 
   const apiFetch = useCallback(
     async (path: string, init?: RequestInit) => {
@@ -213,10 +215,18 @@ export function useDaemon() {
             }))
             break
           case 'bot_viewport_frame':
-            setViewportFrames((prev) => ({
-              ...prev,
-              [msg.bot_id]: `data:${msg.mime};base64,${msg.data_base64}`
-            }))
+            pendingViewportFramesRef.current[msg.bot_id] =
+              `data:${msg.mime};base64,${msg.data_base64}`
+            if (viewportFlushTimerRef.current === null) {
+              viewportFlushTimerRef.current = window.setTimeout(() => {
+                viewportFlushTimerRef.current = null
+                const batch = pendingViewportFramesRef.current
+                pendingViewportFramesRef.current = {}
+                if (Object.keys(batch).length > 0) {
+                  setViewportFrames((prev) => ({ ...prev, ...batch }))
+                }
+              }, 120)
+            }
             break
           default:
             break
@@ -231,6 +241,10 @@ export function useDaemon() {
     void connect()
     return () => {
       if (reconnectTimer.current) window.clearTimeout(reconnectTimer.current)
+      if (viewportFlushTimerRef.current !== null) {
+        window.clearTimeout(viewportFlushTimerRef.current)
+        viewportFlushTimerRef.current = null
+      }
       wsRef.current?.close()
       wsRef.current = null
     }

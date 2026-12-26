@@ -347,12 +347,80 @@ export const BotStage: React.FC<BotStageProps> = ({
   const [verifyBusy, setVerifyBusy] = useState(false)
   const [verifyResult, setVerifyResult] = useState<HookRunResult | null>(null)
   const [actionToast, setActionToast] = useState<string | null>(null)
+  const [requestedCodeFile, setRequestedCodeFile] = useState<{
+    path: string
+    seq: number
+  } | null>(null)
+  const [previewScale, setPreviewScale] = useState<'fit' | 'actual'>('fit')
+  const lastCdpWheelRef = useRef(0)
 
   const flashToast = (msg: string) => {
     setActionToast(msg)
     window.setTimeout(() => {
       setActionToast((cur) => (cur === msg ? null : cur))
     }, 3500)
+  }
+
+  const handleOpenArtifact = (rawTarget: string) => {
+    const trimmed = rawTarget.trim()
+    if (!trimmed) return
+
+    // 1. HTTP/HTTPS URL -> open in right Preview pane
+    if (/^https?:\/\//i.test(trimmed)) {
+      setUrlInput(trimmed)
+      onSetPreviewUrl(trimmed)
+      setRightPane('preview')
+      flashToast(`Opened ${trimmed} in Preview`)
+      return
+    }
+
+    // 2. Explicit diff/review pseudo-link -> open Review pane
+    if (/^(#review|#diff|diff:|review:)/i.test(trimmed)) {
+      setRightPane('review')
+      return
+    }
+
+    // 3. Workspace file path (strip file://, line/col suffixes, and repo/worktree prefix)
+    let cleaned = trimmed.replace(/^file:\/\//i, '')
+    try {
+      cleaned = decodeURIComponent(cleaned)
+    } catch {
+      // keep raw path if not URI-encoded
+    }
+    cleaned = cleaned.replace(/#L\d+(?:-L?\d+)?$/i, '').replace(/:\d+(?::\d+)?$/, '')
+
+    const prefixes = [bot.repo_path]
+      .filter((p): p is string => Boolean(p))
+      .map((p) => p.replace(/\/+$/, ''))
+    for (const prefix of prefixes) {
+      if (cleaned === prefix || cleaned.startsWith(`${prefix}/`)) {
+        cleaned = cleaned.slice(prefix.length).replace(/^\/+/, '')
+        break
+      }
+    }
+    cleaned = cleaned.replace(/^\.\//, '').replace(/^\/+/, '')
+
+    if (!cleaned || cleaned.startsWith('..')) {
+      flashToast(`Cannot preview path outside workspace: ${trimmed}`)
+      return
+    }
+
+    // Resolve exact or suffix match against known workspace files when available
+    let resolved = cleaned
+    if (workspaceFiles.length > 0 && !workspaceFiles.includes(cleaned)) {
+      const suffixMatch = workspaceFiles.find(
+        (f) => f === cleaned || f.endsWith(`/${cleaned}`)
+      )
+      if (suffixMatch) {
+        resolved = suffixMatch
+      }
+    }
+
+    setRightPane('code')
+    setRequestedCodeFile((prev) => ({
+      path: resolved,
+      seq: (prev?.seq ?? 0) + 1
+    }))
   }
 
   // Keep URL input & @file autocomplete list synced when switching Bots
@@ -597,7 +665,12 @@ export const BotStage: React.FC<BotStageProps> = ({
   }
 
   const handleCdpWheel = (e: React.WheelEvent<HTMLImageElement>) => {
-    if (interactMode !== 'interact') return
+    // Allow Alt+Wheel (or Draw mode) to scroll the host Preview panel itself
+    if (interactMode !== 'interact' || e.altKey) return
+    e.stopPropagation()
+    const now = Date.now()
+    if (now - lastCdpWheelRef.current < 50) return
+    lastCdpWheelRef.current = now
     onBrowserInteract({
       action: 'scroll',
       delta_x: e.deltaX,
@@ -1056,6 +1129,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                       onSelectBot(targetBotId)
                       setRightPane('review')
                     }}
+                    onOpenArtifact={handleOpenArtifact}
                   />
 
                   {/* Prominent Inline Approval Card in Center Stream */}
@@ -2485,6 +2559,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                     <button
                       type="button"
                       onClick={() => setInteractMode('interact')}
+                      title="Forward clicks & wheel to page (hold Alt + wheel to scroll panel)"
                       className={`flex items-center gap-1 rounded px-1.5 py-0.5 ${
                         interactMode === 'interact'
                           ? 'bg-white font-medium text-neutral-900 dark:text-neutral-100 shadow-2xs dark:bg-white/10 dark:text-white'
@@ -2497,6 +2572,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                     <button
                       type="button"
                       onClick={() => setInteractMode('annotate')}
+                      title="Draw visual annotations (wheel scrolls preview panel)"
                       className={`flex items-center gap-1 rounded px-1.5 py-0.5 ${
                         interactMode === 'annotate'
                           ? 'bg-neutral-950 dark:bg-neutral-100 dark:text-neutral-950 font-medium text-white'
@@ -2507,6 +2583,19 @@ export const BotStage: React.FC<BotStageProps> = ({
                       Draw
                     </button>
                   </div>
+
+                  {viewportFrame && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPreviewScale((s) => (s === 'fit' ? 'actual' : 'fit'))
+                      }
+                      className="shrink-0 rounded-md border border-slate-200/90 bg-[#FAFAFA] px-1.5 py-0.5 font-mono text-[10px] text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-white/10 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-white/10"
+                      title="Toggle between Fit-to-pane and scrollable 100% viewport"
+                    >
+                      {previewScale === 'fit' ? 'Fit' : '100%'}
+                    </button>
+                  )}
 
                   <button
                     type="button"
@@ -2537,10 +2626,20 @@ export const BotStage: React.FC<BotStageProps> = ({
                   ref={viewportRef}
                   tabIndex={0}
                   onKeyDown={handleCdpKeyDown}
-                  className="relative flex flex-1 items-center justify-center overflow-hidden bg-zinc-100 outline-none dark:bg-[#09090B]"
+                  className={`relative flex min-h-0 flex-1 overflow-auto bg-zinc-100 outline-none dark:bg-[#09090B] ${
+                    previewScale === 'actual' && viewportFrame
+                      ? 'items-start justify-start p-3'
+                      : 'items-center justify-center'
+                  }`}
                 >
                   {viewportFrame ? (
-                    <div className="relative aspect-[16/10] max-h-full w-full">
+                    <div
+                      className={
+                        previewScale === 'actual'
+                          ? 'relative aspect-[16/10] w-[1024px] shrink-0'
+                          : 'relative aspect-[16/10] max-h-full w-full'
+                      }
+                    >
                       <img
                         src={viewportFrame}
                         alt={`${bot.name} CDP viewport`}
@@ -2564,7 +2663,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                       />
                     </div>
                   ) : hasLiveUrl ? (
-                    <div className="relative h-full w-full">
+                    <div className="relative h-full w-full min-h-[320px]">
                       <iframe
                         key={`${bot.preview_url}-${reloadKey}`}
                         src={bot.preview_url}
@@ -2602,6 +2701,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                   botId={bot.id}
                   theme={theme}
                   maximized={inspectorMaximized}
+                  requestedFile={requestedCodeFile}
                   onFetchTree={onFetchFileTree}
                   onReadFile={onReadFile}
                   onWriteFile={onWriteFile}

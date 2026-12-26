@@ -55,6 +55,7 @@ interface CodeWorkspaceProps {
   botId: string
   theme: 'light' | 'dark'
   maximized?: boolean
+  requestedFile?: { path: string; seq: number } | null
   onToggleMaximize?: () => void
   onFetchTree: () => Promise<FileTreeNode[]>
   onReadFile: (path: string) => Promise<FileContentResponse>
@@ -382,10 +383,13 @@ const GIT_BADGE_CLASS: Record<string, string> = {
   D: 'text-rose-600 dark:text-rose-400'
 }
 
-export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
+const LARGE_TEXT_FILE_BYTES = 512_000
+
+export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
   botId,
   theme,
   maximized = false,
+  requestedFile,
   onToggleMaximize,
   onFetchTree,
   onReadFile,
@@ -394,9 +398,11 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
   onClose
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null)
+  const openSeqRef = useRef(0)
   const [containerWidth, setContainerWidth] = useState(640)
   const [tree, setTree] = useState<FileTreeNode[]>([])
   const [loadingTree, setLoadingTree] = useState(false)
+  const [loadingFile, setLoadingFile] = useState(false)
   const [treeVisible, setTreeVisible] = useState(true)
   const [treeWidth, setTreeWidth] = useState<number>(() => {
     const raw = window.localStorage.getItem('flock:file_tree_width')
@@ -510,6 +516,8 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
   }, [])
 
   useEffect(() => {
+    openSeqRef.current += 1
+    setLoadingFile(false)
     setActivePath(null)
     setActiveFileKind('text')
     setActiveMimeType(undefined)
@@ -523,12 +531,15 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
 
   const openFile = useCallback(
     async (path: string) => {
+      const seq = ++openSeqRef.current
+      setLoadingFile(true)
       setFileError(null)
       setJustSaved(false)
       setQuickOpen(false)
       setQuickQuery('')
       try {
         const res = await onReadFile(path)
+        if (seq !== openSeqRef.current) return
         const kind = res.kind ?? 'text'
         const richKind = detectRichPreviewKind(res.path, kind)
         setActivePath(res.path)
@@ -543,13 +554,24 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
           setTreeVisible(false)
         }
       } catch (err) {
+        if (seq !== openSeqRef.current) return
         setFileError(
           err instanceof Error ? err.message : 'Unable to open file'
         )
+      } finally {
+        if (seq === openSeqRef.current) {
+          setLoadingFile(false)
+        }
       }
     },
     [onReadFile]
   )
+
+  useEffect(() => {
+    if (requestedFile?.path) {
+      void openFile(requestedFile.path)
+    }
+  }, [requestedFile, openFile])
 
   const isBinaryPreview = activeFileKind !== 'text'
   const richPreviewKind = activePath
@@ -629,14 +651,18 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [activePath, handleSave, quickOpen])
 
+  const isLargeTextFile =
+    activeFileKind === 'text' && activeSizeBytes > LARGE_TEXT_FILE_BYTES
+
   const extensions = useMemo(() => {
-    const lang = activePath ? getLanguageExtension(activePath) : []
+    const lang =
+      activePath && !isLargeTextFile ? getLanguageExtension(activePath) : []
     const surface =
       theme === 'dark' ? flockDarkEditorTheme : flockLightEditorTheme
     return wordWrap
       ? [...lang, surface, EditorView.lineWrapping]
       : [...lang, surface]
-  }, [activePath, theme, wordWrap])
+  }, [activePath, isLargeTextFile, theme, wordWrap])
 
   const pathParts = activePath ? activePath.split('/') : []
 
@@ -1037,6 +1063,14 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
               ) : (
                 <span>{lineCount} lines</span>
               )}
+              {isLargeTextFile && (
+                <span className="text-amber-600 dark:text-amber-400">
+                  Large file · plain text
+                </span>
+              )}
+              {loadingFile && (
+                <span className="text-neutral-500">Loading…</span>
+              )}
             </div>
             <div className="flex items-center gap-2.5">
               {!isBinaryPreview && viewMode === 'code' && (
@@ -1135,4 +1169,4 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = ({
       )}
     </div>
   )
-}
+})

@@ -794,7 +794,7 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = ({
 
           return (
             <div key={step.id} className="group flex min-w-0 flex-col items-end gap-1">
-              <div className="flex max-w-[84%] min-w-0 flex-col gap-2 overflow-hidden rounded-2xl rounded-tr-sm bg-neutral-950 px-4 py-2.5 text-sm text-white shadow-xs dark:bg-neutral-100 dark:text-neutral-950">
+              <div className="flex max-w-[84%] min-w-0 flex-col gap-2 overflow-hidden rounded-2xl rounded-tr-sm bg-neutral-950 px-4 py-2.5 text-sm text-white shadow-xs selection:bg-white/30 selection:text-white dark:bg-neutral-100 dark:text-neutral-950 dark:selection:bg-neutral-900/25 dark:selection:text-neutral-950">
                 {step.attachments && step.attachments.length > 0 && (
                   <div className="flex flex-wrap gap-1.5">
                     {step.attachments.map((att) => (

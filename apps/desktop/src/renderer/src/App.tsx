@@ -47,6 +47,9 @@ export const App: React.FC = () => {
     steerBot,
     compactBot,
     clearQueue,
+    updateQueuedPrompt,
+    removeQueuedPrompt,
+    sendQueuedPromptNow,
     replyOrchestrationMessage,
     mergeBot,
     createPr,
@@ -559,6 +562,19 @@ export const App: React.FC = () => {
               onSteer={(text) => steerBot(selectedBot.id, text)}
               onCompact={() => compactBot(selectedBot.id).then(() => undefined)}
               onClearQueue={() => clearQueue(selectedBot.id).then(() => undefined)}
+              onUpdateQueuedPrompt={(itemId, text) =>
+                updateQueuedPrompt(selectedBot.id, itemId, text).then(
+                  () => undefined
+                )
+              }
+              onRemoveQueuedPrompt={(itemId) =>
+                removeQueuedPrompt(selectedBot.id, itemId).then(() => undefined)
+              }
+              onSendQueuedPromptNow={(itemId) =>
+                sendQueuedPromptNow(selectedBot.id, itemId).then(
+                  () => undefined
+                )
+              }
               onReplyOrchestration={(replyToId, body) =>
                 replyOrchestrationMessage(replyToId, body, selectedBot.id).then(
                   () => undefined

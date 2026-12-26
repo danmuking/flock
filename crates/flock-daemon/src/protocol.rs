@@ -192,6 +192,14 @@ pub struct UploadAttachmentResponse {
 }
 
 /// Compact human-readable timeline step (replaces noisy raw terminal walls by default).
+/// A pending user prompt waiting in a Bot's serial turn queue.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct QueuedPrompt {
+    pub id: String,
+    pub text: String,
+    pub created_at: DateTime<Utc>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BotTimelineStep {
     pub id: String,
@@ -362,7 +370,7 @@ pub struct BotState {
     pub diff_deletions: usize,
     /// Pending user prompts queued while this Bot is actively running a turn.
     #[serde(default)]
-    pub queued_prompts: Vec<String>,
+    pub queued_prompts: Vec<QueuedPrompt>,
     /// Live in-flight thinking draft (synced on WS Snapshot so tab switches/refreshes never lose text).
     #[serde(default)]
     pub streaming_thought: Option<String>,

@@ -86,6 +86,12 @@ export interface UploadAttachmentResponse {
   size_bytes: number
 }
 
+export interface QueuedPrompt {
+  id: string
+  text: string
+  created_at: string
+}
+
 export interface BotTimelineStep {
   id: string
   kind:
@@ -202,7 +208,7 @@ export interface BotState {
   diff_files?: number
   diff_additions?: number
   diff_deletions?: number
-  queued_prompts?: string[]
+  queued_prompts?: QueuedPrompt[]
   streaming_thought?: string | null
   streaming_reply?: string | null
   context_tokens?: number

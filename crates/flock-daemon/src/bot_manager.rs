@@ -21,8 +21,8 @@ use crate::protocol::{
     AgentRuntime, BotCheckpoint, BotDiffSummary, BotOverlayHighlight, BotState, BotStatus,
     BotTimelineStep, BrowserAction, CoordinatorMode, CreateBotRequest, CreatePrRequest,
     DiffCommentRequest, HookRunResult, MergeResult, NormalizedRect, OrchestrationMessage,
-    OrchestrationReplyRequest, OrchestrationSendRequest, PendingApproval, PrResult, SandboxMode,
-    ServerEvent, StepAttachment, UploadAttachmentRequest, UploadAttachmentResponse,
+    OrchestrationReplyRequest, OrchestrationSendRequest, PendingApproval, PrResult, QueuedPrompt,
+    SandboxMode, ServerEvent, StepAttachment, UploadAttachmentRequest, UploadAttachmentResponse,
     VisualAnnotation, VisualTraceFrame,
 };
 use crate::sandbox::{build_sandboxed_command, build_std_command};
@@ -1734,8 +1734,13 @@ impl BotManager {
                 } else {
                     text
                 };
-                entry.state.queued_prompts.push(queued_text);
-                entry.state.updated_at = Utc::now();
+                let now_q = Utc::now();
+                entry.state.queued_prompts.push(QueuedPrompt {
+                    id: Uuid::new_v4().to_string(),
+                    text: queued_text,
+                    created_at: now_q,
+                });
+                entry.state.updated_at = now_q;
                 let snapshot = entry.state.clone();
                 let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
                 return Ok(());
@@ -1935,6 +1940,102 @@ impl BotManager {
         Ok(snapshot)
     }
 
+    /// Updates the text of a single queued prompt by ID.
+    pub async fn update_queued_prompt(
+        &self,
+        bot_id: &str,
+        item_id: &str,
+        text: String,
+    ) -> Result<BotState, String> {
+        let trimmed = text.trim().to_string();
+        if trimmed.is_empty() {
+            return Err("Queued message cannot be empty".into());
+        }
+        if let GuardDecision::Block { reason } = evaluate_command(&trimmed) {
+            return Err(reason);
+        }
+        let snapshot = {
+            let mut map = self.bots.write().await;
+            let entry = map
+                .get_mut(bot_id)
+                .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+            let item = entry
+                .state
+                .queued_prompts
+                .iter_mut()
+                .find(|q| q.id == item_id)
+                .ok_or_else(|| format!("Queued item not found: {item_id}"))?;
+            item.text = trimmed;
+            entry.state.updated_at = Utc::now();
+            entry.state.clone()
+        };
+        let _ = self.events.send(ServerEvent::BotUpdated {
+            bot: snapshot.clone(),
+        });
+        Ok(snapshot)
+    }
+
+    /// Removes a single queued prompt by ID.
+    pub async fn remove_queued_prompt(
+        &self,
+        bot_id: &str,
+        item_id: &str,
+    ) -> Result<BotState, String> {
+        let snapshot = {
+            let mut map = self.bots.write().await;
+            let entry = map
+                .get_mut(bot_id)
+                .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+            let before = entry.state.queued_prompts.len();
+            entry.state.queued_prompts.retain(|q| q.id != item_id);
+            if entry.state.queued_prompts.len() == before {
+                return Err(format!("Queued item not found: {item_id}"));
+            }
+            entry.state.updated_at = Utc::now();
+            entry.state.clone()
+        };
+        let _ = self.events.send(ServerEvent::BotUpdated {
+            bot: snapshot.clone(),
+        });
+        Ok(snapshot)
+    }
+
+    /// Immediately dispatches a specific queued prompt by ID: removes it from the queue and
+    /// interrupts/steers the active turn (or sends directly if the Bot is already idle).
+    pub async fn send_queued_prompt_now(
+        &self,
+        bot_id: &str,
+        item_id: &str,
+    ) -> Result<BotState, String> {
+        let (prompt_text, was_active) = {
+            let mut map = self.bots.write().await;
+            let entry = map
+                .get_mut(bot_id)
+                .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+            let pos = entry
+                .state
+                .queued_prompts
+                .iter()
+                .position(|q| q.id == item_id)
+                .ok_or_else(|| format!("Queued item not found: {item_id}"))?;
+            let item = entry.state.queued_prompts.remove(pos);
+            let active = entry.state.status.is_active();
+            entry.state.updated_at = Utc::now();
+            let snap = entry.state.clone();
+            let _ = self.events.send(ServerEvent::BotUpdated { bot: snap });
+            (item.text, active)
+        };
+
+        if was_active {
+            self.steer_bot(bot_id, prompt_text).await?;
+        } else {
+            self.send_message(bot_id, prompt_text).await?;
+        }
+        self.get_bot(bot_id)
+            .await
+            .ok_or_else(|| format!("Bot not found: {bot_id}"))
+    }
+
     /// Compacts a Bot's conversation context: resets the live session / token counter and injects
     /// a distilled summary of recent turns into a fresh context window.
     pub async fn compact_bot(&self, bot_id: &str) -> Result<BotState, String> {
@@ -2046,7 +2147,7 @@ impl BotManager {
                         if !entry.state.status.is_active()
                             && !entry.state.queued_prompts.is_empty() =>
                     {
-                        let p = entry.state.queued_prompts.remove(0);
+                        let p = entry.state.queued_prompts.remove(0).text;
                         entry.state.updated_at = Utc::now();
                         let snap = entry.state.clone();
                         let _ = self.events.send(ServerEvent::BotUpdated { bot: snap });
@@ -5651,12 +5752,37 @@ mod tests {
             .await
             .unwrap();
         let queued = manager.get_bot(&bot.id).await.unwrap();
-        assert_eq!(
-            queued.queued_prompts,
-            vec!["Follow-up task 1", "Follow-up task 2"]
-        );
+        let queued_texts: Vec<&str> = queued.queued_prompts.iter().map(|q| q.text.as_str()).collect();
+        assert_eq!(queued_texts, vec!["Follow-up task 1", "Follow-up task 2"]);
 
-        // Clear queue
+        // Edit first queued item in-place
+        let first_id = queued.queued_prompts[0].id.clone();
+        let second_id = queued.queued_prompts[1].id.clone();
+        let edited = manager
+            .update_queued_prompt(&bot.id, &first_id, "Follow-up task 1 (edited)".into())
+            .await
+            .unwrap();
+        assert_eq!(edited.queued_prompts[0].text, "Follow-up task 1 (edited)");
+
+        // Remove second queued item individually
+        let after_rm = manager
+            .remove_queued_prompt(&bot.id, &second_id)
+            .await
+            .unwrap();
+        assert_eq!(after_rm.queued_prompts.len(), 1);
+
+        // Send remaining queued item immediately (interrupt & steer)
+        let sent_now = manager
+            .send_queued_prompt_now(&bot.id, &first_id)
+            .await
+            .unwrap();
+        assert!(sent_now.queued_prompts.is_empty());
+        assert!(sent_now
+            .steps
+            .iter()
+            .any(|s| s.kind == "user" && s.text.contains("Follow-up task 1 (edited)")));
+
+        // Clear queue still works cleanly
         let cleared = manager.clear_queued_prompts(&bot.id).await.unwrap();
         assert!(cleared.queued_prompts.is_empty());
 

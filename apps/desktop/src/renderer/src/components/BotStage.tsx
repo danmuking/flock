@@ -5,6 +5,7 @@ import {
   AtSign,
   Bot,
   Check,
+  ChevronDown,
   ChevronRight,
   Code2,
   Crosshair,
@@ -30,6 +31,7 @@ import {
   PanelRight,
   PanelRightClose,
   Pause,
+  Pencil,
   Play,
   Plus,
   RefreshCw,
@@ -146,6 +148,9 @@ interface BotStageProps {
   onSteer: (text: string) => Promise<void>
   onCompact: () => Promise<void>
   onClearQueue: () => Promise<void>
+  onUpdateQueuedPrompt: (itemId: string, text: string) => Promise<void>
+  onRemoveQueuedPrompt: (itemId: string) => Promise<void>
+  onSendQueuedPromptNow: (itemId: string) => Promise<void>
   onReplyOrchestration: (replyToId: string, body: string) => Promise<void>
 }
 
@@ -210,8 +215,15 @@ export const BotStage: React.FC<BotStageProps> = ({
   onSteer,
   onCompact,
   onClearQueue,
+  onUpdateQueuedPrompt,
+  onRemoveQueuedPrompt,
+  onSendQueuedPromptNow,
   onReplyOrchestration
 }) => {
+  const [queueExpanded, setQueueExpanded] = useState(true)
+  const [editingQueueId, setEditingQueueId] = useState<string | null>(null)
+  const [editingQueueText, setEditingQueueText] = useState('')
+  const [queueBusyId, setQueueBusyId] = useState<string | null>(null)
   const splitContainerRef = useRef<HTMLDivElement | null>(null)
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const chatEndRef = useRef<HTMLDivElement | null>(null)
@@ -1020,28 +1032,216 @@ export const BotStage: React.FC<BotStageProps> = ({
                     onRespondApproval={onRespondBotApproval}
                   />
 
-                  {/* Queued Follow-Up Prompts Bar (Serial Turn Queue) */}
+                  {/* Queued Follow-Up Prompts Bar (Expandable, Editable, Send-Now) */}
                   {(bot.queued_prompts?.length ?? 0) > 0 && (
-                    <div className="mb-1.5 flex items-center justify-between gap-2 rounded-xl border border-black/[0.07] bg-[#FAFAFA] px-3 py-1.5 text-[11px] dark:border-white/[0.08] dark:bg-[#141417]">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <span className="inline-flex shrink-0 items-center rounded-md bg-neutral-900 px-1.5 py-0.5 text-[10px] font-medium text-white dark:bg-neutral-100 dark:text-neutral-950">
-                          Queued ({bot.queued_prompts!.length})
-                        </span>
-                        <span className="truncate text-neutral-600 dark:text-neutral-300">
-                          {bot.queued_prompts![0]}
-                        </span>
+                    <div className="mb-1.5 overflow-hidden rounded-xl border border-black/[0.07] bg-[#FAFAFA] text-[11px] dark:border-white/[0.08] dark:bg-[#141417]">
+                      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setQueueExpanded((v) => !v)}
+                          className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                        >
+                          {queueExpanded ? (
+                            <ChevronDown className="h-3 w-3 shrink-0 text-neutral-400" />
+                          ) : (
+                            <ChevronRight className="h-3 w-3 shrink-0 text-neutral-400" />
+                          )}
+                          <span className="inline-flex shrink-0 items-center rounded-md bg-neutral-900 px-1.5 py-0.5 text-[10px] font-medium text-white dark:bg-neutral-100 dark:text-neutral-950">
+                            Queued ({bot.queued_prompts!.length})
+                          </span>
+                          {!queueExpanded && (
+                            <span className="truncate text-neutral-600 dark:text-neutral-300">
+                              {bot.queued_prompts![0].text}
+                            </span>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingQueueId(null)
+                            void onClearQueue()
+                              .then(() => flashToast('Cleared queued prompts'))
+                              .catch((err) =>
+                                flashToast(
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'Failed to clear queue'
+                                )
+                              )
+                          }}
+                          className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.08] dark:hover:text-neutral-100"
+                        >
+                          Clear all
+                        </button>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void onClearQueue().then(() =>
-                            flashToast('Cleared queued prompts')
-                          )
-                        }}
-                        className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-medium text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.08] dark:hover:text-neutral-100"
-                      >
-                        Clear
-                      </button>
+
+                      {queueExpanded && (
+                        <div className="flex max-h-44 flex-col divide-y divide-black/[0.05] overflow-y-auto border-t border-black/[0.06] dark:divide-white/[0.06] dark:border-white/[0.07]">
+                          {bot.queued_prompts!.map((item, idx) => {
+                            const isEditing = editingQueueId === item.id
+                            const isBusy = queueBusyId === item.id
+                            return (
+                              <div
+                                key={item.id}
+                                className="flex items-start gap-2 px-2.5 py-1.5 transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.02]"
+                              >
+                                <span className="mt-0.5 w-4 shrink-0 font-mono text-[10px] text-neutral-400 dark:text-neutral-500">
+                                  #{idx + 1}
+                                </span>
+
+                                {isEditing ? (
+                                  <div className="flex min-w-0 flex-1 items-center gap-1.5">
+                                    <input
+                                      type="text"
+                                      value={editingQueueText}
+                                      onChange={(e) =>
+                                        setEditingQueueText(e.target.value)
+                                      }
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Escape') {
+                                          setEditingQueueId(null)
+                                        } else if (e.key === 'Enter') {
+                                          e.preventDefault()
+                                          const next = editingQueueText.trim()
+                                          if (!next) return
+                                          setQueueBusyId(item.id)
+                                          void onUpdateQueuedPrompt(
+                                            item.id,
+                                            next
+                                          )
+                                            .then(() => {
+                                              setEditingQueueId(null)
+                                              flashToast('Updated queued message')
+                                            })
+                                            .catch((err) =>
+                                              flashToast(
+                                                err instanceof Error
+                                                  ? err.message
+                                                  : 'Failed to update message'
+                                              )
+                                            )
+                                            .finally(() => setQueueBusyId(null))
+                                        }
+                                      }}
+                                      autoFocus
+                                      className="min-w-0 flex-1 rounded-md border border-black/[0.12] bg-white px-2 py-0.5 text-[11px] text-neutral-900 focus:outline-none dark:border-white/[0.15] dark:bg-[#0B0B0D] dark:text-neutral-100"
+                                    />
+                                    <button
+                                      type="button"
+                                      disabled={
+                                        isBusy || !editingQueueText.trim()
+                                      }
+                                      onClick={() => {
+                                        const next = editingQueueText.trim()
+                                        if (!next) return
+                                        setQueueBusyId(item.id)
+                                        void onUpdateQueuedPrompt(item.id, next)
+                                          .then(() => {
+                                            setEditingQueueId(null)
+                                            flashToast('Updated queued message')
+                                          })
+                                          .catch((err) =>
+                                            flashToast(
+                                              err instanceof Error
+                                                ? err.message
+                                                : 'Failed to update message'
+                                            )
+                                          )
+                                          .finally(() => setQueueBusyId(null))
+                                      }}
+                                      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded bg-neutral-900 text-white hover:bg-neutral-800 disabled:opacity-40 dark:bg-neutral-100 dark:text-neutral-950"
+                                      title="Save (Enter)"
+                                    >
+                                      <Check className="h-3 w-3" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => setEditingQueueId(null)}
+                                      className="inline-flex h-5 w-5 shrink-0 items-center justify-center rounded text-neutral-500 hover:bg-black/[0.06] dark:text-neutral-400 dark:hover:bg-white/[0.08]"
+                                      title="Cancel (Esc)"
+                                    >
+                                      <X className="h-3 w-3" />
+                                    </button>
+                                  </div>
+                                ) : (
+                                  <>
+                                    <div
+                                      onDoubleClick={() => {
+                                        setEditingQueueId(item.id)
+                                        setEditingQueueText(item.text)
+                                      }}
+                                      className="min-w-0 flex-1 whitespace-pre-wrap break-words text-neutral-700 dark:text-neutral-200"
+                                      title="Double-click to edit"
+                                    >
+                                      {item.text}
+                                    </div>
+                                    <div className="flex shrink-0 items-center gap-0.5">
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={() => {
+                                          setQueueBusyId(item.id)
+                                          void onSendQueuedPromptNow(item.id)
+                                            .then(() =>
+                                              flashToast(
+                                                'Interrupted current turn and sent message'
+                                              )
+                                            )
+                                            .catch((err) =>
+                                              flashToast(
+                                                err instanceof Error
+                                                  ? err.message
+                                                  : 'Failed to send message'
+                                              )
+                                            )
+                                            .finally(() => setQueueBusyId(null))
+                                        }}
+                                        className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[10px] font-medium text-neutral-700 transition-colors hover:bg-black/[0.06] hover:text-neutral-950 disabled:opacity-40 dark:text-neutral-300 dark:hover:bg-white/[0.08] dark:hover:text-white"
+                                        title="Send immediately (interrupts current turn)"
+                                      >
+                                        <ArrowUp className="h-2.5 w-2.5" />
+                                        Send
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={() => {
+                                          setEditingQueueId(item.id)
+                                          setEditingQueueText(item.text)
+                                        }}
+                                        className="inline-flex h-5 w-5 items-center justify-center rounded text-neutral-500 transition-colors hover:bg-black/[0.06] hover:text-neutral-900 disabled:opacity-40 dark:text-neutral-400 dark:hover:bg-white/[0.08] dark:hover:text-neutral-100"
+                                        title="Edit queued message"
+                                      >
+                                        <Pencil className="h-2.5 w-2.5" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={isBusy}
+                                        onClick={() => {
+                                          setQueueBusyId(item.id)
+                                          void onRemoveQueuedPrompt(item.id)
+                                            .catch((err) =>
+                                              flashToast(
+                                                err instanceof Error
+                                                  ? err.message
+                                                  : 'Failed to remove message'
+                                              )
+                                            )
+                                            .finally(() => setQueueBusyId(null))
+                                        }}
+                                        className="inline-flex h-5 w-5 items-center justify-center rounded text-neutral-400 transition-colors hover:bg-black/[0.06] hover:text-rose-600 disabled:opacity-40 dark:text-neutral-500 dark:hover:bg-white/[0.08] dark:hover:text-rose-400"
+                                        title="Remove from queue"
+                                      >
+                                        <X className="h-2.5 w-2.5" />
+                                      </button>
+                                    </div>
+                                  </>
+                                )}
+                              </div>
+                            )
+                          })}
+                        </div>
+                      )}
                     </div>
                   )}
 

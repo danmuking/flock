@@ -535,6 +535,14 @@ pub fn build_router(state: AppState) -> Router {
             "/api/bots/{id}/queue",
             axum::routing::delete(clear_queue_handler),
         )
+        .route(
+            "/api/bots/{id}/queue/{item_id}",
+            patch(update_queued_prompt_handler).delete(remove_queued_prompt_handler),
+        )
+        .route(
+            "/api/bots/{id}/queue/{item_id}/send",
+            post(send_queued_prompt_now_handler),
+        )
         .route("/api/orchestration/send", post(orchestration_send_handler))
         .route("/api/orchestration/reply", post(orchestration_reply_handler))
         .route(
@@ -851,6 +859,57 @@ async fn clear_queue_handler(
     Path(bot_id): Path<String>,
 ) -> impl IntoResponse {
     match manager.clear_queued_prompts(&bot_id).await {
+        Ok(bot) => (StatusCode::OK, Json(serde_json::to_value(bot).unwrap())).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct UpdateQueuedPromptBody {
+    text: String,
+}
+
+async fn update_queued_prompt_handler(
+    State(manager): State<BotManager>,
+    Path((bot_id, item_id)): Path<(String, String)>,
+    Json(body): Json<UpdateQueuedPromptBody>,
+) -> impl IntoResponse {
+    match manager
+        .update_queued_prompt(&bot_id, &item_id, body.text)
+        .await
+    {
+        Ok(bot) => (StatusCode::OK, Json(serde_json::to_value(bot).unwrap())).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn remove_queued_prompt_handler(
+    State(manager): State<BotManager>,
+    Path((bot_id, item_id)): Path<(String, String)>,
+) -> impl IntoResponse {
+    match manager.remove_queued_prompt(&bot_id, &item_id).await {
+        Ok(bot) => (StatusCode::OK, Json(serde_json::to_value(bot).unwrap())).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn send_queued_prompt_now_handler(
+    State(manager): State<BotManager>,
+    Path((bot_id, item_id)): Path<(String, String)>,
+) -> impl IntoResponse {
+    match manager.send_queued_prompt_now(&bot_id, &item_id).await {
         Ok(bot) => (StatusCode::OK, Json(serde_json::to_value(bot).unwrap())).into_response(),
         Err(err) => (
             StatusCode::BAD_REQUEST,

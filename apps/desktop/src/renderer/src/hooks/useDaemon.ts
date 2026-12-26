@@ -865,6 +865,50 @@ export function useDaemon() {
     [apiFetch]
   )
 
+  const updateQueuedPrompt = useCallback(
+    async (botId: string, itemId: string, text: string) => {
+      const res = await apiFetch(`/api/bots/${botId}/queue/${itemId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text })
+      })
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string }
+        throw new Error(err.error || 'Failed to update queued message')
+      }
+      return (await res.json()) as BotState
+    },
+    [apiFetch]
+  )
+
+  const removeQueuedPrompt = useCallback(
+    async (botId: string, itemId: string) => {
+      const res = await apiFetch(`/api/bots/${botId}/queue/${itemId}`, {
+        method: 'DELETE'
+      })
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string }
+        throw new Error(err.error || 'Failed to remove queued message')
+      }
+      return (await res.json()) as BotState
+    },
+    [apiFetch]
+  )
+
+  const sendQueuedPromptNow = useCallback(
+    async (botId: string, itemId: string) => {
+      const res = await apiFetch(`/api/bots/${botId}/queue/${itemId}/send`, {
+        method: 'POST'
+      })
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { error?: string }
+        throw new Error(err.error || 'Failed to send queued message')
+      }
+      return (await res.json()) as BotState
+    },
+    [apiFetch]
+  )
+
   const replyOrchestrationMessage = useCallback(
     async (replyToId: string, body: string, fromBotId?: string) => {
       const res = await apiFetch('/api/orchestration/reply', {
@@ -902,6 +946,9 @@ export function useDaemon() {
     steerBot,
     compactBot,
     clearQueue,
+    updateQueuedPrompt,
+    removeQueuedPrompt,
+    sendQueuedPromptNow,
     replyOrchestrationMessage,
     uploadAttachment,
     rewindCheckpoint,

@@ -134,7 +134,8 @@ pub struct AcpSession {
 
 impl AcpSession {
     /// Spawns a persistent ACP subprocess and performs the `initialize` -> `session/new`
-    /// (-> optional `session/set_model`) handshake.
+    /// (-> optional `session/set_model`) handshake, passing Flock's filtered MCP servers.
+    #[allow(clippy::too_many_arguments)]
     pub async fn connect(
         bot_id: &str,
         runtime: AgentRuntime,
@@ -142,6 +143,7 @@ impl AcpSession {
         sandbox_mode: SandboxMode,
         workdir: &Path,
         daemon_port: u16,
+        mcp_servers: &[crate::extensions::McpServerConfig],
     ) -> Result<Arc<Self>, String> {
         let (program, args, extra_env) = resolve_acp_launch(&runtime)
             .ok_or_else(|| format!("Runtime {:?} does not support ACP", runtime))?;
@@ -155,6 +157,7 @@ impl AcpSession {
             sandbox_mode,
             workdir,
             daemon_port,
+            mcp_servers,
         )
         .await
     }
@@ -170,6 +173,7 @@ impl AcpSession {
         sandbox_mode: SandboxMode,
         workdir: &Path,
         daemon_port: u16,
+        mcp_servers: &[crate::extensions::McpServerConfig],
     ) -> Result<Arc<Self>, String> {
         let mut cmd = build_std_command(program, args, workdir, sandbox_mode, bot_id, daemon_port);
         for (k, v) in extra_env {
@@ -377,13 +381,14 @@ impl AcpSession {
             .await
             .map_err(|e| format!("ACP initialize failed for {:?}: {e}", runtime))?;
 
-        // Handshake Step 2: session/new
+        // Handshake Step 2: session/new (with Orca-aligned Host MCP server delivery)
+        let acp_mcp_servers = crate::extensions::build_acp_mcp_servers(mcp_servers);
         let sess_res = session
             .call_rpc(
                 "session/new",
                 json!({
                     "cwd": workdir.to_string_lossy(),
-                    "mcpServers": []
+                    "mcpServers": acp_mcp_servers
                 }),
                 Duration::from_secs(15),
             )
@@ -829,6 +834,7 @@ for line in sys.stdin:
             SandboxMode::AutoApprove,
             Path::new("/tmp"),
             17420,
+            &[],
         )
         .await
         .expect("ACP connect should succeed");

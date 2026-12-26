@@ -54,6 +54,8 @@ struct LiveBotEntry {
     notified_parent: bool,
     /// Tracks whether the Lead Coordinator preamble has already been injected for the current mode.
     lead_preamble_injected: bool,
+    /// Digest of the MCP server set delivered to the active ACP session (for targeted hot-reconnect).
+    mcp_digest: Option<String>,
 }
 
 #[derive(Clone)]
@@ -110,6 +112,7 @@ impl BotManager {
                             dispatch_id: format!("disp-{}", &Uuid::new_v4().to_string()[..8]),
                             notified_parent: already_done,
                             lead_preamble_injected: had_steps,
+                            mcp_digest: None,
                         },
                     );
                 }
@@ -333,6 +336,7 @@ impl BotManager {
                     dispatch_id: format!("disp-{}", &Uuid::new_v4().to_string()[..8]),
                     notified_parent: false,
                     lead_preamble_injected: false,
+                    mcp_digest: None,
                 },
             );
         }
@@ -485,12 +489,20 @@ impl BotManager {
             None => expanded_goal,
         };
 
-        // Orca-style Dispatch / Lead Preamble:
+        // Orca-style Dispatch / Lead Preamble + Shared Skills Index:
         // - Worker Bots receive identity, dispatch fence ID, and reporting protocol.
         // - Top-level Lead Bots receive Lead Coordinator instructions once on their first turn.
+        // - All real AI Bots receive a compact `<available_skills>` index for autonomous discovery.
         let effective_prompt = if runtime != AgentRuntime::Simulated
             && runtime != AgentRuntime::Shell
         {
+            let skills_index = crate::extensions::build_available_skills_index(
+                &self.list_skills(Some(&repo_path)),
+            );
+            let with_skills = match skills_index {
+                Some(idx) => format!("{idx}\n\n{base_prompt}"),
+                None => base_prompt,
+            };
             if let Some((parent_id, parent_name)) = parent_info {
                 build_worker_dispatch_preamble(
                     bot_id,
@@ -498,7 +510,7 @@ impl BotManager {
                     &parent_id,
                     &parent_name,
                     self.daemon_port,
-                    &base_prompt,
+                    &with_skills,
                 )
             } else if inject_lead_preamble {
                 build_lead_coordinator_preamble(
@@ -506,10 +518,10 @@ impl BotManager {
                     &bot_name,
                     coordinator_mode,
                     self.daemon_port,
-                    &base_prompt,
+                    &with_skills,
                 )
             } else {
-                base_prompt
+                with_skills
             }
         } else {
             base_prompt
@@ -684,12 +696,42 @@ impl BotManager {
     ) {
         let manager = self.clone();
         tokio::spawn(async move {
-            // 1. Reuse existing live persistent ACP session if available
+            // 0. Resolve Orca-aligned anti-shadowed MCP servers and compute digest
+            let all_mcp = manager.list_mcp_servers();
+            let filtered_mcp = crate::extensions::filter_host_mcp_servers_for_runtime(
+                &all_mcp, &runtime, &workdir,
+            );
+            let _ = crate::extensions::write_worktree_mcp_config(&workdir, &filtered_mcp);
+            let current_mcp_digest = crate::extensions::compute_mcp_digest(&filtered_mcp);
+
+            // 1. Reuse existing live persistent ACP session if alive AND MCP digest unchanged
             let existing = {
-                let map = manager.bots.read().await;
-                map.get(&bot_id)
-                    .and_then(|e| e.acp.clone())
-                    .filter(|s| s.is_alive())
+                let mut map = manager.bots.write().await;
+                if let Some(entry) = map.get_mut(&bot_id) {
+                    let digest_matches =
+                        entry.mcp_digest.as_deref() == Some(current_mcp_digest.as_str());
+                    if let Some(s) = entry.acp.clone() {
+                        if s.is_alive() && digest_matches {
+                            Some(s)
+                        } else {
+                            // MCP config changed or session died — terminate cleanly for hot-reconnect
+                            if !digest_matches {
+                                info!(
+                                    "Host MCP config changed for bot {}; hot-reconnecting ACP session",
+                                    bot_id
+                                );
+                            }
+                            if let Some(old) = entry.acp.take() {
+                                old.terminate();
+                            }
+                            None
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
             };
 
             let session = match existing {
@@ -701,12 +743,14 @@ impl BotManager {
                     sandbox_mode,
                     &workdir,
                     manager.daemon_port,
+                    &filtered_mcp,
                 )
                 .await
                 {
                     Ok(s) => {
                         if let Some(entry) = manager.bots.write().await.get_mut(&bot_id) {
                             entry.acp = Some(s.clone());
+                            entry.mcp_digest = Some(current_mcp_digest);
                         }
                         s
                     }
@@ -1807,12 +1851,19 @@ impl BotManager {
         let prompt_for_turn = if runtime == AgentRuntime::Simulated {
             text
         } else if inject_lead_preamble {
+            let skills_index = crate::extensions::build_available_skills_index(
+                &self.list_skills(Some(&repo_path)),
+            );
+            let with_skills = match skills_index {
+                Some(idx) => format!("{idx}\n\n{expanded}"),
+                None => expanded,
+            };
             build_lead_coordinator_preamble(
                 bot_id,
                 &bot_name,
                 coordinator_mode,
                 self.daemon_port,
-                &expanded,
+                &with_skills,
             )
         } else {
             expanded
@@ -2246,14 +2297,42 @@ impl BotManager {
     }
 
     pub fn list_skills(&self, repo_path: Option<&PathBuf>) -> Vec<crate::extensions::SkillConfig> {
-        let mut skills = self.storage.load_skills().unwrap_or_default();
+        let mut skills: Vec<crate::extensions::SkillConfig> = Vec::new();
+        let mut seen_names: HashSet<String> = HashSet::new();
+
+        // 1. Project-local workspace skills (.agents/skills, .flock/skills, .claude/skills, .cursor/skills, .codex/skills, .codebuddy/skills)
         if let Some(rp) = repo_path {
             for ws_skill in crate::extensions::discover_workspace_skills(rp) {
-                if !skills.iter().any(|s| s.name.eq_ignore_ascii_case(&ws_skill.name)) {
+                if seen_names.insert(ws_skill.name.to_ascii_lowercase()) {
                     skills.push(ws_skill);
                 }
             }
         }
+
+        // 2. Flock-managed SQLite skills (user + builtin), enriched with canonical `.agents/skills` path when materialized
+        let canonical_home = dirs::home_dir().map(|h| h.join(".agents").join("skills"));
+        for mut sk in self.storage.load_skills().unwrap_or_default() {
+            if seen_names.insert(sk.name.to_ascii_lowercase()) {
+                if sk.path.is_none() {
+                    if let Some(root) = &canonical_home {
+                        let slug = crate::extensions::skill_slug(&sk.name);
+                        let candidate = root.join(slug).join("SKILL.md");
+                        if candidate.is_file() {
+                            sk.path = Some(candidate.to_string_lossy().to_string());
+                        }
+                    }
+                }
+                skills.push(sk);
+            }
+        }
+
+        // 3. Global skills discovered from ~/.agents/skills and installed CLI provider roots (canonicalize-deduped)
+        for global_skill in crate::extensions::discover_global_skills() {
+            if seen_names.insert(global_skill.name.to_ascii_lowercase()) {
+                skills.push(global_skill);
+            }
+        }
+
         skills
     }
 
@@ -2264,7 +2343,10 @@ impl BotManager {
         if req.name.trim().is_empty() || req.instructions.trim().is_empty() {
             return Err("Skill name and instructions are required".into());
         }
-        let sk = crate::extensions::make_skill(req);
+        let mut sk = crate::extensions::make_skill(req);
+        if let Some(path) = crate::extensions::sync_skill_to_canonical_and_providers(&sk) {
+            sk.path = Some(path.to_string_lossy().to_string());
+        }
         self.storage.upsert_skill(&sk)?;
         Ok(sk)
     }
@@ -2279,6 +2361,7 @@ impl BotManager {
             .iter_mut()
             .find(|s| s.id == id)
             .ok_or_else(|| format!("Skill not found: {id}"))?;
+        let old_name = sk.name.clone();
         if let Some(name) = req.name.filter(|s| !s.trim().is_empty()) {
             sk.name = name.trim().to_lowercase().replace(' ', "-");
         }
@@ -2291,11 +2374,21 @@ impl BotManager {
         if let Some(enabled) = req.enabled {
             sk.enabled = enabled;
         }
+        if old_name != sk.name {
+            crate::extensions::remove_skill_from_canonical_and_providers(&old_name);
+        }
+        sk.path = crate::extensions::sync_skill_to_canonical_and_providers(sk)
+            .map(|p| p.to_string_lossy().to_string());
         self.storage.upsert_skill(sk)?;
         Ok(sk.clone())
     }
 
     pub fn delete_skill(&self, id: &str) -> Result<(), String> {
+        if let Ok(skills) = self.storage.load_skills() {
+            if let Some(sk) = skills.into_iter().find(|s| s.id == id) {
+                crate::extensions::remove_skill_from_canonical_and_providers(&sk.name);
+            }
+        }
         self.storage.delete_skill(id)
     }
 
@@ -3203,11 +3296,20 @@ impl BotManager {
                 map.get(&bot_id).and_then(|e| e.cli_session_id.clone())
             };
 
+            let all_mcp = manager.list_mcp_servers();
+            let filtered_mcp = crate::extensions::filter_host_mcp_servers_for_runtime(
+                &all_mcp, &runtime, &workdir,
+            );
+            let mcp_config_path =
+                crate::extensions::write_worktree_mcp_config(&workdir, &filtered_mcp);
+
             let (program, args) = build_structured_cli_invocation(
                 &runtime,
                 model.as_deref(),
                 existing_session_id.as_deref(),
                 sandbox_mode,
+                mcp_config_path.as_deref(),
+                &filtered_mcp,
                 &prompt,
             );
 
@@ -3645,6 +3747,7 @@ impl BotManager {
                         dispatch_id: format!("disp-{}", &Uuid::new_v4().to_string()[..8]),
                         notified_parent: true,
                         lead_preamble_injected: true,
+                        mcp_digest: None,
                     },
                 );
                 Some(child_state)
@@ -4160,6 +4263,8 @@ fn build_structured_cli_invocation(
     model: Option<&str>,
     session_id: Option<&str>,
     sandbox_mode: SandboxMode,
+    mcp_config_path: Option<&str>,
+    mcp_servers: &[crate::extensions::McpServerConfig],
     prompt: &str,
 ) -> (String, Vec<String>) {
     let clean_model = model
@@ -4210,6 +4315,12 @@ fn build_structured_cli_invocation(
             if auto_approve {
                 args.push("--dangerously-skip-permissions".into());
             }
+            if *runtime == AgentRuntime::ClaudeCode {
+                if let Some(cfg_path) = mcp_config_path.filter(|s| !s.trim().is_empty()) {
+                    args.push("--mcp-config".into());
+                    args.push(cfg_path.into());
+                }
+            }
             if let Some(m) = clean_model {
                 args.push("--model".into());
                 args.push(m.into());
@@ -4234,6 +4345,7 @@ fn build_structured_cli_invocation(
                 args.push("--model".into());
                 args.push(m.into());
             }
+            args.extend(crate::extensions::build_codex_mcp_cli_args(mcp_servers));
             args.push(prompt.into());
         }
         _ => {
@@ -5153,6 +5265,8 @@ mod tests {
             Some("claude-4.6-sonnet"),
             None,
             SandboxMode::Standard,
+            None,
+            &[],
             "Explain main.rs",
         );
         assert!(args_t1.contains(&"-p".to_string()));
@@ -5167,11 +5281,40 @@ mod tests {
             None,
             Some("sess-abc-123"),
             SandboxMode::AutoApprove,
+            None,
+            &[],
             "Now add unit tests",
         );
         assert!(args_t2.contains(&"--resume".to_string()));
         assert!(args_t2.contains(&"sess-abc-123".to_string()));
         assert!(args_t2.contains(&"--force".to_string()));
+
+        // Claude Code receives --mcp-config and Codex receives -c mcp_servers.*
+        let sample_mcp = vec![crate::extensions::builtin_flock_mcp(17420)];
+        let (_, claude_args) = build_structured_cli_invocation(
+            &AgentRuntime::ClaudeCode,
+            None,
+            None,
+            SandboxMode::AutoApprove,
+            Some("/tmp/wt/.flock/mcp.json"),
+            &sample_mcp,
+            "Audit repo",
+        );
+        assert!(claude_args.contains(&"--mcp-config".to_string()));
+        assert!(claude_args.contains(&"/tmp/wt/.flock/mcp.json".to_string()));
+
+        let (_, codex_args) = build_structured_cli_invocation(
+            &AgentRuntime::Codex,
+            None,
+            None,
+            SandboxMode::AutoApprove,
+            None,
+            &sample_mcp,
+            "Audit repo",
+        );
+        assert!(codex_args
+            .iter()
+            .any(|a| a.contains("mcp_servers.flock-core.url=\"http://127.0.0.1:17420/mcp\"")));
 
         let parsed = parse_structured_cli_line(
             r#"{"type":"assistant","session_id":"sess-abc-123","message":{"content":[{"type":"text","text":"Hello from Cursor CLI"}]}}"#,
@@ -5221,6 +5364,8 @@ mod tests {
             Some("deepseek-v4-pro"),
             Some("cb-sess-9"),
             SandboxMode::AutoApprove,
+            None,
+            &[],
             "Audit repo",
         );
         assert!(cb_args.contains(&"-p".to_string()));

@@ -1,9 +1,11 @@
-use std::collections::HashMap;
-use std::path::Path;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
+
+use crate::protocol::AgentRuntime;
 
 /// External MCP server configuration (stdio or streamable HTTP) synced to Bots.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -67,7 +69,7 @@ pub struct McpProbeResult {
     pub error: Option<String>,
 }
 
-/// Reusable Skill definition invokable via `@skill:<name>` in any AI prompt.
+/// Reusable Skill definition invokable via `@skill:<name>` or native `.agents/skills` discovery.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SkillConfig {
     pub id: String,
@@ -75,8 +77,11 @@ pub struct SkillConfig {
     pub description: String,
     pub instructions: String,
     pub enabled: bool,
-    /// "user" | "workspace" | "builtin"
+    /// "user" | "workspace" | "global" | "builtin"
     pub source: String,
+    /// Canonical or discovered `SKILL.md` path on disk (when materialized/discovered).
+    #[serde(default)]
+    pub path: Option<String>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -122,6 +127,7 @@ pub fn default_starter_skills() -> Vec<SkillConfig> {
             instructions: "Review the current branch changes carefully. Flag any logic bugs, race conditions, missing error handling, or security issues with exact file paths and line numbers, then propose minimal fixes.".into(),
             enabled: true,
             source: "builtin".into(),
+            path: None,
             created_at: now,
         },
         SkillConfig {
@@ -131,6 +137,7 @@ pub fn default_starter_skills() -> Vec<SkillConfig> {
             instructions: "Run the project test suite and typechecker. For each failure, trace the root cause, apply a clean minimal fix without disabling tests, and re-run until all checks pass.".into(),
             enabled: true,
             source: "builtin".into(),
+            path: None,
             created_at: now,
         },
         SkillConfig {
@@ -140,18 +147,65 @@ pub fn default_starter_skills() -> Vec<SkillConfig> {
             instructions: "Inspect the live browser viewport, check visual hierarchy, spacing, alignment, light/dark contrast, and console errors. Apply crisp Tailwind refinements and re-verify in the live preview.".into(),
             enabled: true,
             source: "builtin".into(),
+            path: None,
             created_at: now,
         },
     ]
 }
 
-/// Scans `.flock/skills/*/SKILL.md` and `.claude/skills/*/SKILL.md` inside a repository
-/// to auto-discover project-local skills.
+const WORKSPACE_SKILL_ROOTS: &[&str] = &[
+    ".agents/skills",
+    ".flock/skills",
+    ".claude/skills",
+    ".cursor/skills",
+    ".codex/skills",
+    ".codebuddy/skills",
+];
+
+const GLOBAL_SKILL_PROVIDER_DIRS: &[&str] = &[
+    ".claude",
+    ".cursor",
+    ".codex",
+    ".gemini",
+    ".codebuddy",
+    ".flock",
+];
+
+/// Scans project-local Orca-aligned skill roots (`.agents/skills`, `.flock/skills`,
+/// `.claude/skills`, `.cursor/skills`, `.codex/skills`, `.codebuddy/skills`) with
+/// `canonicalize` deduplication so symlinked provider copies never duplicate.
 pub fn discover_workspace_skills(repo_path: &Path) -> Vec<SkillConfig> {
+    let roots: Vec<(PathBuf, &str)> = WORKSPACE_SKILL_ROOTS
+        .iter()
+        .map(|rel| (repo_path.join(rel), "workspace"))
+        .collect();
+    discover_skills_in_roots(&roots)
+}
+
+/// Scans global user skill roots (`~/.agents/skills` canonical root + all CLI provider roots)
+/// with `canonicalize` deduplication.
+pub fn discover_global_skills() -> Vec<SkillConfig> {
+    let Some(home) = dirs::home_dir() else {
+        return Vec::new();
+    };
+    discover_global_skills_in_home(&home)
+}
+
+pub fn discover_global_skills_in_home(home: &Path) -> Vec<SkillConfig> {
+    let mut roots: Vec<(PathBuf, &str)> = vec![(home.join(".agents").join("skills"), "global")];
+    for provider_dir in GLOBAL_SKILL_PROVIDER_DIRS {
+        roots.push((home.join(provider_dir).join("skills"), "global"));
+    }
+    discover_skills_in_roots(&roots)
+}
+
+fn discover_skills_in_roots(roots: &[(PathBuf, &str)]) -> Vec<SkillConfig> {
     let mut found = Vec::new();
-    for rel_dir in [".flock/skills", ".claude/skills"] {
-        let dir = repo_path.join(rel_dir);
-        let Ok(entries) = std::fs::read_dir(&dir) else {
+    let mut seen_canonical: HashSet<PathBuf> = HashSet::new();
+    let mut seen_names: HashSet<String> = HashSet::new();
+
+    for (dir, source) in roots {
+        let Ok(entries) = std::fs::read_dir(dir) else {
             continue;
         };
         for entry in entries.flatten() {
@@ -159,23 +213,165 @@ pub fn discover_workspace_skills(repo_path: &Path) -> Vec<SkillConfig> {
             if !skill_md.is_file() {
                 continue;
             }
+            let canonical = std::fs::canonicalize(&skill_md).unwrap_or_else(|_| skill_md.clone());
+            if !seen_canonical.insert(canonical.clone()) {
+                continue;
+            }
             let Ok(raw) = std::fs::read_to_string(&skill_md) else {
                 continue;
             };
             let folder_name = entry.file_name().to_string_lossy().to_string();
             let (name, description, body) = parse_skill_markdown(&folder_name, &raw);
+            let name_key = name.to_ascii_lowercase();
+            if !seen_names.insert(name_key) {
+                continue;
+            }
+            let id_prefix = if *source == "workspace" { "ws" } else { "global" };
             found.push(SkillConfig {
-                id: format!("ws-{name}"),
+                id: format!("{id_prefix}-{name}"),
                 name,
                 description,
                 instructions: body,
                 enabled: true,
-                source: "workspace".into(),
+                source: (*source).into(),
+                path: Some(canonical.to_string_lossy().to_string()),
                 created_at: Utc::now(),
             });
         }
     }
     found
+}
+
+/// Sanitizes a skill name into a safe single-segment directory slug.
+pub fn skill_slug(name: &str) -> String {
+    let slug: String = name
+        .trim()
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '-'
+            }
+        })
+        .collect();
+    slug.trim_matches('-').to_string()
+}
+
+/// Orca-aligned Canonical Skill Sync:
+/// Materializes a Flock-managed skill to `~/.agents/skills/<slug>/SKILL.md` and creates
+/// symlinks inside every installed CLI provider's skills folder (`~/.claude/skills`,
+/// `~/.cursor/skills`, `~/.codex/skills`, `~/.gemini/skills`, `~/.codebuddy/skills`,
+/// `~/.flock/skills`) without ever overwriting user-owned real directories.
+pub fn sync_skill_to_canonical_and_providers(skill: &SkillConfig) -> Option<PathBuf> {
+    let home = dirs::home_dir()?;
+    sync_skill_in_home(&home, skill)
+}
+
+pub fn sync_skill_in_home(home: &Path, skill: &SkillConfig) -> Option<PathBuf> {
+    let slug = skill_slug(&skill.name);
+    if slug.is_empty() {
+        return None;
+    }
+    if !skill.enabled {
+        remove_skill_in_home(home, &slug);
+        return None;
+    }
+
+    let canonical_dir = home.join(".agents").join("skills").join(&slug);
+    std::fs::create_dir_all(&canonical_dir).ok()?;
+    let skill_md = canonical_dir.join("SKILL.md");
+    let escaped_desc = skill.description.replace('"', "\\\"");
+    let content = format!(
+        "---\nname: {slug}\ndescription: \"{escaped_desc}\"\nmanaged_by: flock\n---\n\n{}\n",
+        skill.instructions.trim()
+    );
+    std::fs::write(&skill_md, content).ok()?;
+
+    // Project symlinks into each installed CLI's native skills directory (Orca provider placement)
+    for provider_dir in GLOBAL_SKILL_PROVIDER_DIRS {
+        let provider_root = home.join(provider_dir);
+        if !provider_root.is_dir() {
+            continue;
+        }
+        let skills_root = provider_root.join("skills");
+        if std::fs::create_dir_all(&skills_root).is_err() {
+            continue;
+        }
+        let link_path = skills_root.join(&slug);
+        if let Ok(meta) = std::fs::symlink_metadata(&link_path) {
+            if meta.file_type().is_symlink() {
+                let _ = std::fs::remove_file(&link_path);
+            } else {
+                // Never overwrite a user-owned real skill directory
+                continue;
+            }
+        }
+        #[cfg(unix)]
+        {
+            let _ = std::os::unix::fs::symlink(&canonical_dir, &link_path);
+        }
+        #[cfg(windows)]
+        {
+            let _ = std::os::windows::fs::symlink_dir(&canonical_dir, &link_path);
+        }
+    }
+
+    Some(skill_md)
+}
+
+/// Removes a Flock-managed skill's symlinks and canonical folder (only if managed by Flock).
+pub fn remove_skill_from_canonical_and_providers(skill_name: &str) {
+    if let Some(home) = dirs::home_dir() {
+        remove_skill_in_home(&home, skill_name);
+    }
+}
+
+pub fn remove_skill_in_home(home: &Path, skill_name: &str) {
+    let slug = skill_slug(skill_name);
+    if slug.is_empty() {
+        return;
+    }
+    let canonical_dir = home.join(".agents").join("skills").join(&slug);
+
+    for provider_dir in GLOBAL_SKILL_PROVIDER_DIRS {
+        let link_path = home.join(provider_dir).join("skills").join(&slug);
+        if let Ok(meta) = std::fs::symlink_metadata(&link_path) {
+            if meta.file_type().is_symlink() {
+                let _ = std::fs::remove_file(&link_path);
+            }
+        }
+    }
+
+    // Only delete the canonical folder if its SKILL.md was written by Flock
+    let skill_md = canonical_dir.join("SKILL.md");
+    if let Ok(raw) = std::fs::read_to_string(&skill_md) {
+        if raw.contains("managed_by: flock") {
+            let _ = std::fs::remove_dir_all(&canonical_dir);
+        }
+    }
+}
+
+/// Builds a compact `<available_skills>` index injected on a Bot's first turn so even CLIs
+/// without native `.agents/skills` discovery know every enabled skill and its `SKILL.md` path.
+pub fn build_available_skills_index(skills: &[SkillConfig]) -> Option<String> {
+    let enabled: Vec<&SkillConfig> = skills.iter().filter(|s| s.enabled).collect();
+    if enabled.is_empty() {
+        return None;
+    }
+    let mut lines = vec![
+        "=== AVAILABLE SKILLS (shared via `.agents/skills`) ===".to_string(),
+        "When a task matches a skill below, read its SKILL.md (or follow its guidance):".to_string(),
+    ];
+    for sk in enabled.iter().take(24) {
+        if let Some(path) = &sk.path {
+            lines.push(format!("- `{}`: {} ({})", sk.name, sk.description, path));
+        } else {
+            lines.push(format!("- `{}`: {}", sk.name, sk.description));
+        }
+    }
+    Some(lines.join("\n"))
 }
 
 fn parse_skill_markdown(fallback_name: &str, raw: &str) -> (String, String, String) {
@@ -256,6 +452,215 @@ pub fn write_worktree_mcp_config(
         }
     }
     None
+}
+
+/// Orca-aligned native CLI MCP config discovery (`agent-mcp-config-locations.ts`):
+/// Reads the names of MCP servers already configured in the target CLI's own user/project files
+/// so Flock never shadows or duplicates the user's native per-CLI MCP definitions.
+pub fn discover_agent_own_mcp_names(runtime: &AgentRuntime, workdir: &Path) -> HashSet<String> {
+    let Some(home) = dirs::home_dir() else {
+        return HashSet::new();
+    };
+    discover_agent_own_mcp_names_in(runtime, &home, workdir)
+}
+
+pub fn discover_agent_own_mcp_names_in(
+    runtime: &AgentRuntime,
+    home: &Path,
+    workdir: &Path,
+) -> HashSet<String> {
+    let mut names = HashSet::new();
+    let collect_json_keys = |path: &Path, key_path: &[&str], out: &mut HashSet<String>| {
+        let Ok(raw) = std::fs::read_to_string(path) else {
+            return;
+        };
+        let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            return;
+        };
+        let mut cursor = &val;
+        for seg in key_path {
+            let Some(next) = cursor.get(*seg) else {
+                return;
+            };
+            cursor = next;
+        }
+        if let Some(obj) = cursor.as_object() {
+            for k in obj.keys() {
+                out.insert(k.to_ascii_lowercase());
+            }
+        }
+    };
+
+    match runtime {
+        AgentRuntime::ClaudeCode => {
+            let claude_json = home.join(".claude.json");
+            collect_json_keys(&claude_json, &["mcpServers"], &mut names);
+            let wd_str = workdir.to_string_lossy().to_string();
+            collect_json_keys(&claude_json, &["projects", &wd_str, "mcpServers"], &mut names);
+            collect_json_keys(&workdir.join(".mcp.json"), &["mcpServers"], &mut names);
+        }
+        AgentRuntime::Codex => {
+            if let Ok(raw) = std::fs::read_to_string(home.join(".codex").join("config.toml")) {
+                for line in raw.lines() {
+                    let trimmed = line.trim();
+                    if let Some(rest) = trimmed.strip_prefix("[mcp_servers.") {
+                        if let Some(name) = rest.strip_suffix(']') {
+                            let clean = name.split('.').next().unwrap_or(name).trim().trim_matches('"');
+                            if !clean.is_empty() {
+                                names.insert(clean.to_ascii_lowercase());
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        AgentRuntime::CursorCli => {
+            collect_json_keys(&home.join(".cursor").join("mcp.json"), &["mcpServers"], &mut names);
+            collect_json_keys(&workdir.join(".cursor").join("mcp.json"), &["mcpServers"], &mut names);
+        }
+        AgentRuntime::GeminiCli => {
+            collect_json_keys(&home.join(".gemini").join("settings.json"), &["mcpServers"], &mut names);
+        }
+        AgentRuntime::OpenCode => {
+            collect_json_keys(
+                &home.join(".config").join("opencode").join("opencode.json"),
+                &["mcp"],
+                &mut names,
+            );
+            collect_json_keys(&workdir.join("opencode.json"), &["mcp"], &mut names);
+        }
+        AgentRuntime::Antigravity => {
+            collect_json_keys(
+                &home.join(".gemini").join("config").join("mcp_config.json"),
+                &["mcpServers"],
+                &mut names,
+            );
+        }
+        AgentRuntime::CodeBuddy => {
+            collect_json_keys(&home.join(".codebuddy").join("mcp.json"), &["mcpServers"], &mut names);
+            collect_json_keys(&workdir.join(".codebuddy").join("mcp.json"), &["mcpServers"], &mut names);
+        }
+        AgentRuntime::Aider | AgentRuntime::Shell | AgentRuntime::Simulated => {}
+    }
+
+    names
+}
+
+/// Orca-aligned anti-shadowing filter (`deliverHostMcpServers`):
+/// Keeps all enabled Flock host MCP servers except non-builtin ones already defined in the
+/// target CLI's own native config.
+pub fn filter_host_mcp_servers(
+    servers: &[McpServerConfig],
+    own_names: &HashSet<String>,
+) -> Vec<McpServerConfig> {
+    servers
+        .iter()
+        .filter(|s| s.enabled)
+        .filter(|s| s.builtin || !own_names.contains(&s.name.to_ascii_lowercase()))
+        .cloned()
+        .collect()
+}
+
+pub fn filter_host_mcp_servers_for_runtime(
+    servers: &[McpServerConfig],
+    runtime: &AgentRuntime,
+    workdir: &Path,
+) -> Vec<McpServerConfig> {
+    let own = discover_agent_own_mcp_names(runtime, workdir);
+    filter_host_mcp_servers(servers, &own)
+}
+
+/// Computes a deterministic digest of the effective MCP servers for a Bot session,
+/// enabling Orca-style targeted hot-reconnect when host MCP config changes.
+pub fn compute_mcp_digest(servers: &[McpServerConfig]) -> String {
+    let mut entries: Vec<String> = servers
+        .iter()
+        .filter(|s| s.enabled)
+        .map(|s| {
+            let mut env_pairs: Vec<(&String, &String)> = s.env.iter().collect();
+            env_pairs.sort_by(|a, b| a.0.cmp(b.0));
+            format!(
+                "{}|{}|{:?}|{:?}|{:?}|{:?}",
+                s.name, s.transport, s.command, s.args, s.url, env_pairs
+            )
+        })
+        .collect();
+    entries.sort();
+    entries.join(";;")
+}
+
+/// Converts Flock `McpServerConfig` entries into ACP `session/new` `mcpServers` JSON array.
+pub fn build_acp_mcp_servers(servers: &[McpServerConfig]) -> Vec<serde_json::Value> {
+    let mut out = Vec::new();
+    for srv in servers.iter().filter(|s| s.enabled) {
+        if srv.transport == "http" {
+            if let Some(url) = &srv.url {
+                out.push(serde_json::json!({
+                    "type": "http",
+                    "name": srv.name,
+                    "url": url,
+                    "headers": [],
+                }));
+            }
+        } else if let Some(cmd) = &srv.command {
+            let env_arr: Vec<serde_json::Value> = srv
+                .env
+                .iter()
+                .map(|(k, v)| serde_json::json!({ "name": k, "value": v }))
+                .collect();
+            out.push(serde_json::json!({
+                "type": "stdio",
+                "name": srv.name,
+                "command": cmd,
+                "args": srv.args,
+                "env": env_arr,
+            }));
+        }
+    }
+    out
+}
+
+/// Converts Flock `McpServerConfig` entries into Codex `-c mcp_servers.<name>.*=...` CLI flags.
+pub fn build_codex_mcp_cli_args(servers: &[McpServerConfig]) -> Vec<String> {
+    let mut args = Vec::new();
+    for srv in servers.iter().filter(|s| s.enabled) {
+        let key: String = srv
+            .name
+            .chars()
+            .map(|c| {
+                if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+                    c
+                } else {
+                    '_'
+                }
+            })
+            .collect();
+        if key.is_empty() {
+            continue;
+        }
+        if srv.transport == "http" {
+            if let Some(url) = &srv.url {
+                args.push("-c".into());
+                args.push(format!(
+                    "mcp_servers.{key}.url={}",
+                    serde_json::to_string(url).unwrap_or_else(|_| format!("\"{url}\""))
+                ));
+            }
+        } else if let Some(cmd) = &srv.command {
+            args.push("-c".into());
+            args.push(format!(
+                "mcp_servers.{key}.command={}",
+                serde_json::to_string(cmd).unwrap_or_else(|_| format!("\"{cmd}\""))
+            ));
+            if !srv.args.is_empty() {
+                if let Ok(arr_lit) = serde_json::to_string(&srv.args) {
+                    args.push("-c".into());
+                    args.push(format!("mcp_servers.{key}.args={arr_lit}"));
+                }
+            }
+        }
+    }
+    args
 }
 
 /// Expands `@file:<path>`, `@skill:<name>`, `@bot:<name>`, `@diff`, and `@errors` tokens
@@ -360,6 +765,7 @@ pub fn make_skill(req: CreateSkillRequest) -> SkillConfig {
         instructions: req.instructions.trim().to_string(),
         enabled: true,
         source: "user".into(),
+        path: None,
         created_at: Utc::now(),
     }
 }
@@ -816,5 +1222,121 @@ mod tests {
         let exported = export_mcp_json(&configs);
         assert_eq!(exported["mcpServers"]["github"]["command"], "npx");
         assert_eq!(exported["mcpServers"]["remote"]["disabled"], true);
+    }
+
+    #[test]
+    fn orca_mcp_anti_shadowing_and_protocol_adapters() {
+        let tmp = std::env::temp_dir().join(format!("flock-mcp-orca-{}", Uuid::new_v4()));
+        let home = tmp.join("home");
+        let workdir = tmp.join("repo");
+        std::fs::create_dir_all(home.join(".codex")).unwrap();
+        std::fs::create_dir_all(&workdir).unwrap();
+
+        // Native Claude & Codex configs define `github`
+        std::fs::write(
+            home.join(".claude.json"),
+            r#"{"mcpServers": {"github": {"command": "gh-mcp"}}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            home.join(".codex").join("config.toml"),
+            "[mcp_servers.github]\ncommand = \"gh-mcp\"\n",
+        )
+        .unwrap();
+
+        let claude_own = discover_agent_own_mcp_names_in(&AgentRuntime::ClaudeCode, &home, &workdir);
+        assert!(claude_own.contains("github"));
+        let codex_own = discover_agent_own_mcp_names_in(&AgentRuntime::Codex, &home, &workdir);
+        assert!(codex_own.contains("github"));
+
+        let host_servers = vec![
+            builtin_flock_mcp(17420),
+            McpServerConfig {
+                id: "s1".into(),
+                name: "github".into(),
+                transport: "stdio".into(),
+                command: Some("npx".into()),
+                args: vec!["-y".into(), "gh".into()],
+                url: None,
+                env: HashMap::new(),
+                enabled: true,
+                builtin: false,
+                created_at: Utc::now(),
+            },
+            McpServerConfig {
+                id: "s2".into(),
+                name: "linear".into(),
+                transport: "http".into(),
+                command: None,
+                args: vec![],
+                url: Some("https://mcp.linear.app/mcp".into()),
+                env: HashMap::new(),
+                enabled: true,
+                builtin: false,
+                created_at: Utc::now(),
+            },
+        ];
+
+        // `github` is shadowed by native config; `flock-core` (builtin) and `linear` are delivered
+        let filtered = filter_host_mcp_servers(&host_servers, &claude_own);
+        let names: Vec<&str> = filtered.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, vec!["flock-core", "linear"]);
+
+        // ACP payload contains both HTTP servers
+        let acp_payload = build_acp_mcp_servers(&filtered);
+        assert_eq!(acp_payload.len(), 2);
+        assert_eq!(acp_payload[0]["name"], "flock-core");
+        assert_eq!(acp_payload[1]["url"], "https://mcp.linear.app/mcp");
+
+        // Codex CLI args contain -c mcp_servers.*
+        let codex_args = build_codex_mcp_cli_args(&filtered);
+        assert!(codex_args
+            .iter()
+            .any(|a| a.contains("mcp_servers.linear.url=\"https://mcp.linear.app/mcp\"")));
+
+        // Digest changes when server list changes
+        assert_ne!(compute_mcp_digest(&host_servers), compute_mcp_digest(&filtered));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn orca_skill_canonical_sync_provider_symlinks_and_dedup() {
+        let tmp = std::env::temp_dir().join(format!("flock-skill-orca-{}", Uuid::new_v4()));
+        let home = tmp.join("home");
+        std::fs::create_dir_all(home.join(".claude")).unwrap();
+        std::fs::create_dir_all(home.join(".cursor")).unwrap();
+
+        let sk = make_skill(CreateSkillRequest {
+            name: "Deploy Check".into(),
+            description: "Verify release checklist".into(),
+            instructions: "Run tests and verify bundle.".into(),
+        });
+
+        let canonical_md = sync_skill_in_home(&home, &sk).expect("should write canonical SKILL.md");
+        assert!(canonical_md.is_file());
+        assert!(home.join(".claude/skills/deploy-check/SKILL.md").is_file());
+        assert!(home.join(".cursor/skills/deploy-check/SKILL.md").is_file());
+
+        // Multi-root discovery deduplicates canonical + provider symlinks into 1 entry
+        let discovered = discover_global_skills_in_home(&home);
+        let matches: Vec<&SkillConfig> = discovered
+            .iter()
+            .filter(|s| s.name == "deploy-check")
+            .collect();
+        assert_eq!(matches.len(), 1);
+        assert!(matches[0].path.is_some());
+
+        // Compact available skills index includes the skill + path
+        let idx = build_available_skills_index(&discovered).expect("index expected");
+        assert!(idx.contains("deploy-check"));
+        assert!(idx.contains("Verify release checklist"));
+
+        // Removal cleans symlinks and Flock-managed canonical dir
+        remove_skill_in_home(&home, "deploy-check");
+        assert!(!canonical_md.exists());
+        assert!(!home.join(".claude/skills/deploy-check").exists());
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 }

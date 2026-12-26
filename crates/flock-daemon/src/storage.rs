@@ -860,6 +860,7 @@ impl Storage {
                     instructions: row.get(3)?,
                     enabled: enabled != 0,
                     source: row.get(5)?,
+                    path: None,
                     created_at: parse_dt(&created),
                 })
             })

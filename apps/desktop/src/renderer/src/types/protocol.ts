@@ -368,7 +368,8 @@ export interface SkillConfig {
   description: string
   instructions: string
   enabled: boolean
-  source: 'user' | 'workspace' | 'builtin' | string
+  source: 'user' | 'workspace' | 'global' | 'builtin' | string
+  path?: string | null
   created_at: string
 }
 

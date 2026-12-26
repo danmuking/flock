@@ -2,9 +2,11 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { marked } from 'marked'
 import {
   AlertTriangle,
+  ArrowUpRight,
   Bot,
   Brain,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Copy,
@@ -16,13 +18,15 @@ import {
   Globe,
   Image as ImageIcon,
   Loader2,
+  MessageSquare,
   RotateCcw,
   Search,
   ShieldAlert,
   Terminal,
   User,
   Wrench,
-  X
+  X,
+  XCircle
 } from 'lucide-react'
 import type {
   BotCheckpoint,
@@ -163,6 +167,12 @@ const MarkdownContent: React.FC<{ text: string }> = ({ text }) => {
  * versus a substantive AI response (rendered prominently in Markdown).
  */
 function isActivityStep(step: BotTimelineStep): boolean {
+  if (
+    step.kind === 'system' &&
+    /^spawned worker bot\b/i.test(step.text.trim())
+  ) {
+    return false
+  }
   if (
     step.kind === 'tool' ||
     step.kind === 'system' ||
@@ -544,23 +554,70 @@ const OrchestrationMailCard: React.FC<{
     }
   }
 
+  const primary = entries[0]
+  const hasFailed = entries.some(
+    (e) => e.outcome === 'failed' || e.kind === 'escalation'
+  )
+  const hasQuestion = entries.some((e) => e.kind === 'question')
+  const isAllDone = entries.every((e) => e.kind === 'worker_done')
+
+  const avatarCls = hasFailed
+    ? 'border-rose-300/80 bg-rose-50 text-rose-600 dark:border-rose-500/35 dark:bg-rose-500/15 dark:text-rose-400'
+    : hasQuestion
+      ? 'border-amber-300/80 bg-amber-50 text-amber-600 dark:border-amber-500/35 dark:bg-amber-500/15 dark:text-amber-300'
+      : isAllDone
+        ? 'border-emerald-300/80 bg-emerald-50 text-emerald-600 dark:border-emerald-500/35 dark:bg-emerald-500/15 dark:text-emerald-400'
+        : 'border-black/[0.08] bg-[#FAFAFA] text-neutral-600 dark:border-white/[0.1] dark:bg-[#141417] dark:text-neutral-300'
+
+  const accentBorder = hasFailed
+    ? 'border-l-2 border-l-rose-500/75'
+    : hasQuestion
+      ? 'border-l-2 border-l-amber-500/75'
+      : isAllDone
+        ? 'border-l-2 border-l-emerald-500/75'
+        : ''
+
   return (
     <div className="flex min-w-0 items-start gap-3">
-      <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border border-black/[0.08] bg-[#FAFAFA] text-neutral-600 dark:border-white/[0.1] dark:bg-[#141417] dark:text-neutral-300">
-        <GitFork className="h-3.5 w-3.5" />
+      <div
+        className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border ${avatarCls}`}
+      >
+        {hasFailed ? (
+          <XCircle className="h-3.5 w-3.5" />
+        ) : hasQuestion ? (
+          <MessageSquare className="h-3.5 w-3.5" />
+        ) : isAllDone ? (
+          <CheckCircle2 className="h-3.5 w-3.5" />
+        ) : (
+          <GitFork className="h-3.5 w-3.5" />
+        )}
       </div>
-      <div className="min-w-0 flex-1 space-y-2.5 overflow-hidden rounded-2xl border border-black/[0.09] bg-[#FAFAFA] px-4 py-3 text-sm dark:border-white/[0.1] dark:bg-[#141417]">
+      <div
+        className={`min-w-0 flex-1 space-y-2.5 overflow-hidden rounded-2xl border border-black/[0.09] bg-[#FAFAFA] px-4 py-3 text-sm dark:border-white/[0.1] dark:bg-[#141417] ${accentBorder}`}
+      >
         <div className="flex items-center justify-between gap-2 text-[10px] font-medium uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
-          <span className="text-neutral-600 dark:text-neutral-300">
+          <span
+            className={
+              hasFailed
+                ? 'text-rose-600 dark:text-rose-400'
+                : hasQuestion
+                  ? 'text-amber-700 dark:text-amber-300'
+                  : isAllDone
+                    ? 'text-emerald-700 dark:text-emerald-400'
+                    : 'text-neutral-600 dark:text-neutral-300'
+            }
+          >
             {entries.length > 1
-              ? `Orchestration Mailbox · ${entries.length} Updates`
-              : entries[0].kind === 'worker_done'
-                ? 'Worker Completion Report'
-                : entries[0].kind === 'question'
-                  ? 'Worker Question'
-                  : entries[0].kind === 'escalation'
-                    ? 'Worker Escalation'
-                    : 'Coordinator Reply'}
+              ? `← Orchestration Mailbox · ${entries.length} Updates`
+              : primary.kind === 'worker_done'
+                ? hasFailed
+                  ? '← Worker Failed'
+                  : '← Worker Completed'
+                : primary.kind === 'question'
+                  ? '← Worker Question'
+                  : primary.kind === 'escalation'
+                    ? '← Worker Escalation'
+                    : '← Coordinator Reply'}
           </span>
           <span className="font-mono font-normal">
             {new Date(timestamp).toLocaleTimeString([], {
@@ -893,6 +950,10 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = ({
 
         const isAnnotation = step.kind === 'annotation'
         const isHandoff = step.kind === 'handoff'
+        const isDispatch =
+          (isHandoff || step.kind === 'system') &&
+          /^(spawned worker|delegated|dispatched)/i.test(step.text.trim())
+        const isOutboundCard = isHandoff || isDispatch
         const isError = step.kind === 'error'
 
         return (
@@ -901,15 +962,17 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = ({
               className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border ${
                 isError
                   ? 'border-rose-200/80 bg-rose-50 text-rose-600 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-400'
-                  : 'border-black/[0.08] bg-[#FAFAFA] text-neutral-600 dark:border-white/[0.1] dark:bg-[#141417] dark:text-neutral-300'
+                  : isOutboundCard
+                    ? 'border-dashed border-black/[0.18] bg-[#FAFAFA] text-neutral-600 dark:border-white/[0.2] dark:bg-[#141417] dark:text-neutral-300'
+                    : 'border-black/[0.08] bg-[#FAFAFA] text-neutral-600 dark:border-white/[0.1] dark:bg-[#141417] dark:text-neutral-300'
               }`}
             >
               {isError ? (
                 <AlertTriangle className="h-3.5 w-3.5" />
               ) : isAnnotation ? (
                 <Crosshair className="h-3.5 w-3.5" />
-              ) : isHandoff ? (
-                <GitFork className="h-3.5 w-3.5" />
+              ) : isOutboundCard ? (
+                <ArrowUpRight className="h-3.5 w-3.5" />
               ) : (
                 <Bot className="h-3.5 w-3.5" />
               )}
@@ -918,9 +981,11 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = ({
               className={`min-w-0 flex-1 overflow-hidden rounded-2xl border px-4 py-3 text-sm leading-relaxed ${
                 isError
                   ? 'border-rose-200/80 bg-rose-50/70 text-rose-900 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-100'
-                  : isAnnotation || isHandoff
-                    ? 'border-black/[0.1] bg-[#FAFAFA] text-neutral-800 dark:border-white/[0.12] dark:bg-[#141417] dark:text-neutral-100'
-                    : 'border-black/[0.07] bg-white text-neutral-800 shadow-2xs dark:border-white/[0.08] dark:bg-[#0F0F12] dark:text-neutral-200'
+                  : isOutboundCard
+                    ? 'border-dashed border-black/[0.14] bg-[#FAFAFA]/80 text-neutral-700 dark:border-white/[0.16] dark:bg-[#121216] dark:text-neutral-200'
+                    : isAnnotation
+                      ? 'border-black/[0.1] bg-[#FAFAFA] text-neutral-800 dark:border-white/[0.12] dark:bg-[#141417] dark:text-neutral-100'
+                      : 'border-black/[0.07] bg-white text-neutral-800 shadow-2xs dark:border-white/[0.08] dark:bg-[#0F0F12] dark:text-neutral-200'
               }`}
             >
               <div className="mb-1.5 flex items-center justify-between gap-2 text-[10px] font-medium uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
@@ -935,9 +1000,11 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = ({
                     ? 'Error'
                     : isAnnotation
                       ? 'Visual / Diff Feedback'
-                      : isHandoff
-                        ? 'Agent Handoff'
-                        : botName}
+                      : isDispatch
+                        ? 'Dispatched Worker →'
+                        : isHandoff
+                          ? 'Task Handoff →'
+                          : botName}
                 </span>
                 <span className="font-mono font-normal">
                   {new Date(step.timestamp).toLocaleTimeString([], {

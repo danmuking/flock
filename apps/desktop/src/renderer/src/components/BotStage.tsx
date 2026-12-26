@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowUp,
@@ -253,6 +253,8 @@ export const BotStage: React.FC<BotStageProps> = ({
   }, [branchMenuOpen])
   const splitContainerRef = useRef<HTMLDivElement | null>(null)
   const viewportRef = useRef<HTMLDivElement | null>(null)
+  const chatScrollRef = useRef<HTMLDivElement | null>(null)
+  const scrollTopByBotRef = useRef<Record<string, number>>({})
   const chatEndRef = useRef<HTMLDivElement | null>(null)
   const chatInputRef = useRef<HTMLTextAreaElement | null>(null)
   const imageInputRef = useRef<HTMLInputElement | null>(null)
@@ -377,10 +379,35 @@ export const BotStage: React.FC<BotStageProps> = ({
     }
   }, [bot.id, bot.preview_url, onFetchFileTree])
 
-  // Auto-scroll AI chat stream when new steps arrive or model starts streaming
+  const lastStepCountByBotRef = useRef<Record<string, number>>({})
+
+  // Restore saved Chat scroll position synchronously before paint when returning from Terminal or switching Bots
+  useLayoutEffect(() => {
+    if (centerTab !== 'chat') return
+    const el = chatScrollRef.current
+    if (!el) return
+    const saved = scrollTopByBotRef.current[bot.id]
+    if (typeof saved === 'number') {
+      el.scrollTop = saved
+    } else {
+      el.scrollTop = el.scrollHeight
+    }
+  }, [centerTab, bot.id])
+
+  // Auto-scroll AI chat stream only when new steps arrive while in Chat (without clobbering restored scroll)
   useEffect(() => {
-    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [bot.steps.length, bot.status, bot.id])
+    const prevCount = lastStepCountByBotRef.current[bot.id]
+    lastStepCountByBotRef.current[bot.id] = bot.steps.length
+    if (centerTab !== 'chat') return
+    if (prevCount === undefined || bot.steps.length <= prevCount) return
+    const el = chatScrollRef.current
+    if (!el) return
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+    const latestStep = bot.steps[bot.steps.length - 1]
+    if (latestStep?.kind === 'user' || distFromBottom < 180) {
+      chatEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+    }
+  }, [bot.steps.length, bot.id, centerTab, bot.steps])
 
   useEffect(() => {
     if (!tracePlaying || traceFrames.length <= 1) return
@@ -963,7 +990,13 @@ export const BotStage: React.FC<BotStageProps> = ({
           ) : (
             <>
               {/* Centered AI Conversation Stream */}
-              <div className="flex-1 overflow-x-hidden overflow-y-auto px-6 py-6">
+              <div
+                ref={chatScrollRef}
+                onScroll={(e) => {
+                  scrollTopByBotRef.current[bot.id] = e.currentTarget.scrollTop
+                }}
+                className="flex-1 overflow-x-hidden overflow-y-auto px-6 py-6"
+              >
                 <div className="mx-auto flex w-full max-w-3xl min-w-0 flex-col gap-4">
                   {/* Goal Context Header Card (hidden for newly created Idle Bots until first message) */}
                   {bot.goal.trim() ? (

@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { marked } from 'marked'
+import { MermaidDiagram } from './MermaidDiagram'
 import { Download, Minus, Plus, RotateCcw, Search } from 'lucide-react'
 
 export type PreviewModeKind = 'markdown' | 'image' | 'svg' | 'pdf' | 'csv'
@@ -159,13 +160,39 @@ export const FilePreview: React.FC<FilePreviewProps> = React.memo(({
     !renderFullMarkdown &&
     content.length > LARGE_MARKDOWN_BYTES
 
-  const renderedMarkdown = useMemo(() => {
-    if (previewKind !== 'markdown') return ''
+  const markdownSegments = useMemo(() => {
+    if (previewKind !== 'markdown') return []
     const source = isMarkdownTruncated
       ? content.slice(0, LARGE_MARKDOWN_BYTES)
       : content
-    const raw = marked.parse(source, { gfm: true, breaks: true })
-    return sanitizeHtml(typeof raw === 'string' ? raw : '')
+    const segments: (
+      | { type: 'html'; html: string }
+      | { type: 'mermaid'; code: string }
+    )[] = []
+    const regex = /```mermaid[ \t]*\r?\n([\s\S]*?)```/gi
+    let lastIndex = 0
+    let match: RegExpExecArray | null
+    while ((match = regex.exec(source)) !== null) {
+      if (match.index > lastIndex) {
+        const chunk = source.slice(lastIndex, match.index)
+        const raw = marked.parse(chunk, { gfm: true, breaks: true })
+        segments.push({
+          type: 'html',
+          html: sanitizeHtml(typeof raw === 'string' ? raw : '')
+        })
+      }
+      segments.push({ type: 'mermaid', code: match[1] })
+      lastIndex = regex.lastIndex
+    }
+    if (lastIndex < source.length) {
+      const tail = source.slice(lastIndex)
+      const raw = marked.parse(tail, { gfm: true, breaks: true })
+      segments.push({
+        type: 'html',
+        html: sanitizeHtml(typeof raw === 'string' ? raw : '')
+      })
+    }
+    return segments
   }, [previewKind, content, isMarkdownTruncated])
 
   const tableData = useMemo(() => {
@@ -205,10 +232,15 @@ export const FilePreview: React.FC<FilePreviewProps> = React.memo(({
             </button>
           </div>
         )}
-        <article
-          className="flock-markdown mx-auto max-w-3xl text-[13.5px] leading-7 text-neutral-800 dark:text-neutral-200 [&_a]:underline [&_a]:underline-offset-2 [&_blockquote]:my-3 [&_blockquote]:border-l-2 [&_blockquote]:border-neutral-300 [&_blockquote]:pl-3.5 [&_blockquote]:text-neutral-500 dark:[&_blockquote]:border-neutral-700 dark:[&_blockquote]:text-neutral-400 [&_code]:rounded [&_code]:bg-black/[0.05] [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[12px] dark:[&_code]:bg-white/[0.08] [&_h1]:mb-3 [&_h1]:border-b [&_h1]:border-black/[0.07] [&_h1]:pb-2 [&_h1]:text-xl [&_h1]:font-semibold [&_h1]:tracking-tight [&_h1]:text-neutral-950 dark:[&_h1]:border-white/[0.08] dark:[&_h1]:text-neutral-50 [&_h2]:mb-2 [&_h2]:mt-6 [&_h2]:border-b [&_h2]:border-black/[0.06] [&_h2]:pb-1.5 [&_h2]:text-base [&_h2]:font-semibold [&_h2]:text-neutral-950 dark:[&_h2]:border-white/[0.08] dark:[&_h2]:text-neutral-50 [&_h3]:mb-1.5 [&_h3]:mt-4 [&_h3]:text-sm [&_h3]:font-semibold [&_h3]:text-neutral-900 dark:[&_h3]:text-neutral-100 [&_hr]:my-5 [&_hr]:border-black/[0.08] dark:[&_hr]:border-white/[0.08] [&_li]:my-0.5 [&_ol]:my-2.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-2.5 [&_pre]:my-3 [&_pre]:overflow-x-auto [&_pre]:rounded-xl [&_pre]:border [&_pre]:border-black/[0.06] [&_pre]:bg-[#FAFAFA] [&_pre]:p-3.5 [&_pre]:text-[12px] [&_pre]:leading-relaxed dark:[&_pre]:border-white/[0.08] dark:[&_pre]:bg-[#0F0F12] [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_table]:my-3 [&_table]:w-full [&_table]:border-collapse [&_table]:text-xs [&_td]:border [&_td]:border-black/[0.08] [&_td]:px-2.5 [&_td]:py-1.5 dark:[&_td]:border-white/[0.08] [&_th]:border [&_th]:border-black/[0.08] [&_th]:bg-[#FAFAFA] [&_th]:px-2.5 [&_th]:py-1.5 [&_th]:text-left [&_th]:font-semibold dark:[&_th]:border-white/[0.08] dark:[&_th]:bg-[#0F0F12] [&_ul]:my-2.5 [&_ul]:list-disc [&_ul]:pl-5"
-          dangerouslySetInnerHTML={{ __html: renderedMarkdown }}
-        />
+        <article className="flock-markdown mx-auto max-w-3xl text-[13.5px] leading-7 text-neutral-800 dark:text-neutral-200 [&_a]:underline [&_a]:underline-offset-2 [&_blockquote]:my-3 [&_blockquote]:border-l-2 [&_blockquote]:border-neutral-300 [&_blockquote]:pl-3.5 [&_blockquote]:text-neutral-500 dark:[&_blockquote]:border-neutral-700 dark:[&_blockquote]:text-neutral-400 [&_code]:rounded [&_code]:bg-black/[0.05] [&_code]:px-1.5 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-[12px] dark:[&_code]:bg-white/[0.08] [&_h1]:mb-3 [&_h1]:border-b [&_h1]:border-black/[0.07] [&_h1]:pb-2 [&_h1]:text-xl [&_h1]:font-semibold [&_h1]:tracking-tight [&_h1]:text-neutral-950 dark:[&_h1]:border-white/[0.08] dark:[&_h1]:text-neutral-50 [&_h2]:mb-2 [&_h2]:mt-6 [&_h2]:border-b [&_h2]:border-black/[0.06] [&_h2]:pb-1.5 [&_h2]:text-base [&_h2]:font-semibold [&_h2]:text-neutral-950 dark:[&_h2]:border-white/[0.08] dark:[&_h2]:text-neutral-50 [&_h3]:mb-1.5 [&_h3]:mt-4 [&_h3]:text-sm [&_h3]:font-semibold [&_h3]:text-neutral-900 dark:[&_h3]:text-neutral-100 [&_hr]:my-5 [&_hr]:border-black/[0.08] dark:[&_hr]:border-white/[0.08] [&_li]:my-0.5 [&_ol]:my-2.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_p]:my-2.5 [&_pre]:my-3 [&_pre]:overflow-x-auto [&_pre]:rounded-xl [&_pre]:border [&_pre]:border-black/[0.06] [&_pre]:bg-[#FAFAFA] [&_pre]:p-3.5 [&_pre]:text-[12px] [&_pre]:leading-relaxed dark:[&_pre]:border-white/[0.08] dark:[&_pre]:bg-[#0F0F12] [&_pre_code]:bg-transparent [&_pre_code]:p-0 [&_table]:my-3 [&_table]:w-full [&_table]:border-collapse [&_table]:text-xs [&_td]:border [&_td]:border-black/[0.08] [&_td]:px-2.5 [&_td]:py-1.5 dark:[&_td]:border-white/[0.08] [&_th]:border [&_th]:border-black/[0.08] [&_th]:bg-[#FAFAFA] [&_th]:px-2.5 [&_th]:py-1.5 [&_th]:text-left [&_th]:font-semibold dark:[&_th]:border-white/[0.08] dark:[&_th]:bg-[#0F0F12] [&_ul]:my-2.5 [&_ul]:list-disc [&_ul]:pl-5">
+          {markdownSegments.map((seg, i) =>
+            seg.type === 'mermaid' ? (
+              <MermaidDiagram key={i} code={seg.code} />
+            ) : (
+              <div key={i} dangerouslySetInnerHTML={{ __html: seg.html }} />
+            )
+          )}
+        </article>
       </div>
     )
   }

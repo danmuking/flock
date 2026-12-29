@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react'
 import { marked } from 'marked'
+import { MermaidDiagram } from './MermaidDiagram'
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -236,6 +237,9 @@ const MarkdownContent: React.FC<{
     >
       {blocks.map((block, idx) => {
         if (block.type === 'code') {
+          if ((block.lang ?? '').trim().toLowerCase() === 'mermaid') {
+            return <MermaidDiagram key={idx} code={block.content} />
+          }
           return (
             <CopyableCodeBlock
               key={idx}

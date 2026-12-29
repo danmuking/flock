@@ -132,6 +132,7 @@ impl Storage {
             "ALTER TABLE bots ADD COLUMN reasoning_effort TEXT NOT NULL DEFAULT 'auto'",
             [],
         );
+        let _ = conn.execute("ALTER TABLE bots ADD COLUMN cli_session_id TEXT", []);
 
         conn.execute_batch(
             "
@@ -288,9 +289,30 @@ impl Storage {
 
             CREATE INDEX IF NOT EXISTS idx_bot_memory_history_bot_created
                 ON bot_memory_history (bot_id, created_at DESC);
+
+            CREATE TABLE IF NOT EXISTS bot_dispatches (
+                id TEXT PRIMARY KEY,
+                parent_bot_id TEXT,
+                worker_bot_id TEXT NOT NULL,
+                prompt TEXT NOT NULL,
+                status TEXT NOT NULL,
+                outcome TEXT,
+                summary TEXT NOT NULL DEFAULT '',
+                reused_session INTEGER NOT NULL DEFAULT 0,
+                cli_session_id TEXT,
+                work_links_json TEXT NOT NULL DEFAULT '[]',
+                created_at TEXT NOT NULL,
+                settled_at TEXT
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_bot_dispatches_worker_created
+                ON bot_dispatches (worker_bot_id, created_at DESC);
+
+            CREATE INDEX IF NOT EXISTS idx_bot_dispatches_parent_created
+                ON bot_dispatches (parent_bot_id, created_at DESC);
             ",
         )
-        .map_err(|e| format!("Failed to create bot_checkpoints/orchestration_messages/bot_memory_history tables: {e}"))?;
+        .map_err(|e| format!("Failed to create bot_checkpoints/orchestration_messages/bot_memory_history/bot_dispatches tables: {e}"))?;
 
         let skill_count: i64 = conn
             .query_row("SELECT COUNT(*) FROM skills", [], |r| r.get(0))
@@ -1293,6 +1315,162 @@ impl Storage {
         out.reverse();
         Ok(out)
     }
+
+    pub fn update_bot_cli_session_id(
+        &self,
+        bot_id: &str,
+        cli_session_id: Option<&str>,
+    ) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "UPDATE bots SET cli_session_id = ?1 WHERE id = ?2",
+            params![cli_session_id, bot_id],
+        )
+        .map_err(|e| format!("Failed to persist cli_session_id: {e}"))?;
+        Ok(())
+    }
+
+    pub fn load_all_bot_cli_session_ids(
+        &self,
+    ) -> Result<std::collections::HashMap<String, String>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare("SELECT id, cli_session_id FROM bots WHERE cli_session_id IS NOT NULL")
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(|e| e.to_string())?;
+        let mut map = std::collections::HashMap::new();
+        for (id, sid) in rows.flatten() {
+            if crate::protocol::is_safe_cli_session_id(&sid) {
+                map.insert(id, sid);
+            }
+        }
+        Ok(map)
+    }
+
+    pub fn insert_dispatch(
+        &self,
+        d: &crate::protocol::BotDispatchSummary,
+    ) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let links_json = serde_json::to_string(&d.work_links).unwrap_or_else(|_| "[]".into());
+        conn.execute(
+            "INSERT OR REPLACE INTO bot_dispatches
+             (id, parent_bot_id, worker_bot_id, prompt, status, outcome, summary, reused_session, cli_session_id, work_links_json, created_at, settled_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            params![
+                d.id,
+                d.parent_bot_id,
+                d.worker_bot_id,
+                d.prompt,
+                d.status,
+                d.outcome,
+                d.summary,
+                if d.reused_session { 1 } else { 0 },
+                d.cli_session_id,
+                links_json,
+                d.created_at,
+                d.settled_at,
+            ],
+        )
+        .map_err(|e| format!("Failed to insert bot_dispatch: {e}"))?;
+        Ok(())
+    }
+
+    pub fn settle_dispatch(
+        &self,
+        dispatch_id: &str,
+        status: &str,
+        outcome: Option<&str>,
+        summary: &str,
+        cli_session_id: Option<&str>,
+    ) -> Result<Option<crate::protocol::BotDispatchSummary>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let now = Utc::now().to_rfc3339();
+        conn.execute(
+            "UPDATE bot_dispatches
+             SET status = ?1, outcome = ?2, summary = ?3,
+                 cli_session_id = COALESCE(?4, cli_session_id),
+                 settled_at = COALESCE(settled_at, ?5)
+             WHERE id = ?6",
+            params![status, outcome, summary, cli_session_id, now, dispatch_id],
+        )
+        .map_err(|e| format!("Failed to settle bot_dispatch: {e}"))?;
+        drop(conn);
+        self.get_dispatch(dispatch_id)
+    }
+
+    pub fn get_dispatch(
+        &self,
+        dispatch_id: &str,
+    ) -> Result<Option<crate::protocol::BotDispatchSummary>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let res = conn.query_row(
+            "SELECT id, parent_bot_id, worker_bot_id, prompt, status, outcome, summary,
+                    reused_session, cli_session_id, work_links_json, created_at, settled_at
+             FROM bot_dispatches
+             WHERE id = ?1",
+            params![dispatch_id],
+            map_dispatch_row,
+        );
+        match res {
+            Ok(d) => Ok(Some(d)),
+            Err(rusqlite::Error::QueryReturnedNoRows) => Ok(None),
+            Err(e) => Err(format!("Failed to load bot_dispatch: {e}")),
+        }
+    }
+
+    pub fn list_dispatches_for_bot(
+        &self,
+        bot_id: &str,
+        limit: usize,
+    ) -> Result<Vec<crate::protocol::BotDispatchSummary>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let capped = limit.clamp(1, 200) as i64;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, parent_bot_id, worker_bot_id, prompt, status, outcome, summary,
+                        reused_session, cli_session_id, work_links_json, created_at, settled_at
+                 FROM bot_dispatches
+                 WHERE worker_bot_id = ?1 OR parent_bot_id = ?1
+                 ORDER BY created_at DESC, rowid DESC
+                 LIMIT ?2",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![bot_id, capped], map_dispatch_row)
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+}
+
+fn map_dispatch_row(
+    row: &rusqlite::Row<'_>,
+) -> rusqlite::Result<crate::protocol::BotDispatchSummary> {
+    let reused_int: i64 = row.get(7)?;
+    let links_json: String = row.get(9)?;
+    let status: String = row.get(4)?;
+    Ok(crate::protocol::BotDispatchSummary {
+        id: row.get(0)?,
+        parent_bot_id: row.get(1)?,
+        worker_bot_id: row.get(2)?,
+        prompt: row.get(3)?,
+        status: status.clone(),
+        outcome: row.get(5)?,
+        summary: row.get(6)?,
+        reused_session: reused_int != 0,
+        cli_session_id: row.get(8)?,
+        liveness: status,
+        resume_available: false,
+        work_links: serde_json::from_str(&links_json).unwrap_or_default(),
+        created_at: row.get(10)?,
+        settled_at: row.get(11)?,
+    })
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

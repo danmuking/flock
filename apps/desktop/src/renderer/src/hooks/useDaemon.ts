@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   AccountUsageSnapshot,
   BotDiffSummary,
+  BotDispatchSummary,
   BotMemoryHistoryEntry,
   BotMemorySnapshot,
   BotState,
@@ -1356,6 +1357,43 @@ export function useDaemon() {
     void fetchAccountUsage().catch(() => {})
   }, [connected, fetchAccountUsage])
 
+  const fetchBotDispatches = useCallback(
+    async (botId: string, limit = 50): Promise<BotDispatchSummary[]> => {
+      const res = await apiFetch(
+        `/api/bots/${encodeURIComponent(botId)}/dispatches?limit=${limit}`
+      )
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Failed to load dispatches')
+      return (data.dispatches ?? []) as BotDispatchSummary[]
+    },
+    [apiFetch]
+  )
+
+  const sendDispatchFollowUp = useCallback(
+    async (
+      targetId: string,
+      prompt: string,
+      fromBotId?: string
+    ): Promise<BotDispatchSummary> => {
+      const res = await apiFetch(
+        `/api/dispatches/${encodeURIComponent(targetId)}/send`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            prompt,
+            ...(fromBotId ? { from_bot_id: fromBotId } : {})
+          })
+        }
+      )
+      const data = await res.json()
+      if (!res.ok)
+        throw new Error(data.error || 'Failed to reuse worker for follow-up')
+      return data as BotDispatchSummary
+    },
+    [apiFetch]
+  )
+
   return {
     connected,
     snapshotLoaded,
@@ -1374,6 +1412,8 @@ export function useDaemon() {
     accountUsage,
     fetchAccountUsage,
     refreshAccountUsage,
+    fetchBotDispatches,
+    sendDispatchFollowUp,
     fetchBotMemory,
     saveBotMemoryFile,
     deleteBotMemoryFile,

@@ -85,6 +85,7 @@ export const App: React.FC = () => {
     memoryRevisions,
     accountUsage,
     refreshAccountUsage,
+    sendDispatchFollowUp,
     fetchBotMemory,
     saveBotMemoryFile,
     deleteBotMemoryFile,
@@ -705,6 +706,11 @@ export const App: React.FC = () => {
               onTriggerBotMemoryTidy={triggerBotMemoryTidy}
               onFetchBotMemoryHistory={fetchBotMemoryHistory}
               onUndoBotMemory={undoBotMemory}
+              onReuseTask={(taskId, prompt) =>
+                sendDispatchFollowUp(taskId, prompt, selectedBot.id).then(
+                  () => undefined
+                )
+              }
             />
             </ErrorBoundary>
           ) : (

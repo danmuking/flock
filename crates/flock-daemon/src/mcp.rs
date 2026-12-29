@@ -246,6 +246,28 @@ pub fn mcp_tool_definitions() -> Value {
             }
         },
         {
+            "name": "flock_dispatch_send",
+            "description": "Orca-style Task & Session Reuse: atomically claim an idle/done Worker Bot (by worker_bot_id or previous dispatch_id) for a follow-up task, reusing its existing git worktree, branch, and persisted CLI session (--resume). Fails with CONFLICT if the worker is busy.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "target_id": {
+                        "type": "string",
+                        "description": "Existing Worker Bot ID or previous dispatch_id to reuse"
+                    },
+                    "prompt": {
+                        "type": "string",
+                        "description": "Follow-up task instructions for the reused Worker Bot"
+                    },
+                    "from_bot_id": {
+                        "type": "string",
+                        "description": "Optional Lead Bot ID ($FLOCK_BOT_ID) to wake when this follow-up dispatch finishes"
+                    }
+                },
+                "required": ["target_id", "prompt"]
+            }
+        },
+        {
             "name": "flock_get_bot_diff",
             "description": "Inspect the changed files and unified diff produced by a Worker Bot in its isolated worktree.",
             "inputSchema": {
@@ -483,6 +505,30 @@ async fn execute_tool(
                 .await?;
             Ok(json!([{ "type": "text", "text": format!("Queued message to Bot {to_bot_id}") }]))
         }
+        "flock_dispatch_send" => {
+            let target_id = args
+                .get("target_id")
+                .or_else(|| args.get("worker_bot_id"))
+                .or_else(|| args.get("dispatch_id"))
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing required argument `target_id`".to_string())?;
+            let prompt = args
+                .get("prompt")
+                .or_else(|| args.get("text"))
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing required argument `prompt`".to_string())?;
+            let from_bot_id = args
+                .get("from_bot_id")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            let dispatch = manager
+                .claim_dispatch_follow_up(target_id, prompt.to_string(), from_bot_id)
+                .await?;
+            Ok(json!([{
+                "type": "text",
+                "text": serde_json::to_string_pretty(&dispatch).unwrap_or_default()
+            }]))
+        }
         "flock_get_bot_diff" => {
             let bot_id = args
                 .get("bot_id")
@@ -719,7 +765,7 @@ mod tests {
         )
         .await;
         let tools = list.pointer("/result/tools").and_then(|v| v.as_array()).unwrap();
-        assert_eq!(tools.len(), 15);
+        assert_eq!(tools.len(), 16);
 
         let spawned = handle_mcp_request(
             &mgr,

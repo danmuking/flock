@@ -239,6 +239,7 @@ async fn main() {
     let scheduler = RoutineScheduler::new(storage, manager.clone());
     scheduler.clone().spawn_background_loop();
     manager.spawn_memory_tidy_scheduler();
+    manager.spawn_idle_hibernation_loop();
     let usage = UsageService::new(manager.clone(), manager.events_sender());
     usage.spawn_background_poller();
     let hub = NodeHub::new(node_name);
@@ -637,6 +638,9 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/bots/{id}/message", post(message_bot_handler))
         .route("/api/bots/{id}/steer", post(steer_bot_handler))
         .route("/api/bots/{id}/compact", post(compact_bot_handler))
+        .route("/api/bots/{id}/hibernate", post(hibernate_bot_handler))
+        .route("/api/bots/{id}/dispatches", get(list_bot_dispatches_handler))
+        .route("/api/dispatches/{id}/send", post(send_dispatch_follow_up_handler))
         .route(
             "/api/bots/{id}/queue",
             axum::routing::delete(clear_queue_handler),
@@ -2412,6 +2416,83 @@ async fn get_usage_handler(State(usage): State<UsageService>) -> impl IntoRespon
 async fn refresh_usage_handler(State(usage): State<UsageService>) -> impl IntoResponse {
     let snap = usage.refresh(true).await;
     (StatusCode::OK, Json(snap))
+}
+
+#[derive(Deserialize)]
+struct ListDispatchesQuery {
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize)]
+struct DispatchFollowUpBody {
+    prompt: String,
+    from_bot_id: Option<String>,
+}
+
+async fn hibernate_bot_handler(
+    State(manager): State<BotManager>,
+    Path(bot_id): Path<String>,
+) -> impl IntoResponse {
+    match manager.hibernate_bot(&bot_id).await {
+        Ok(hibernated) => (
+            StatusCode::OK,
+            Json(serde_json::json!({ "ok": true, "hibernated": hibernated })),
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn list_bot_dispatches_handler(
+    State(manager): State<BotManager>,
+    Path(bot_id): Path<String>,
+    Query(query): Query<ListDispatchesQuery>,
+) -> impl IntoResponse {
+    let limit = query.limit.unwrap_or(50).clamp(1, 200);
+    match manager.list_bot_dispatches(&bot_id, limit).await {
+        Ok(dispatches) => (
+            StatusCode::OK,
+            Json(serde_json::json!({ "dispatches": dispatches })),
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn send_dispatch_follow_up_handler(
+    State(manager): State<BotManager>,
+    Path(target_id): Path<String>,
+    Json(body): Json<DispatchFollowUpBody>,
+) -> impl IntoResponse {
+    match manager
+        .claim_dispatch_follow_up(&target_id, body.prompt, body.from_bot_id)
+        .await
+    {
+        Ok(dispatch) => (StatusCode::OK, Json(dispatch)).into_response(),
+        Err(err) if err.starts_with("CONFLICT:") => (
+            StatusCode::CONFLICT,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+        Err(err) if err.contains("not found") => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
 }
 
 #[cfg(test)]

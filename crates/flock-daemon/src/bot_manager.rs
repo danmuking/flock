@@ -91,6 +91,7 @@ impl BotManager {
         let (events, _) = broadcast::channel(512);
         let mut initial_map = HashMap::new();
 
+        let persisted_sids = storage.load_all_bot_cli_session_ids().unwrap_or_default();
         match storage.load_all_bots() {
             Ok(persisted) => {
                 info!(
@@ -101,6 +102,7 @@ impl BotManager {
                 for bot in persisted {
                     let already_done = bot.status == BotStatus::Done;
                     let had_steps = !bot.steps.is_empty();
+                    let restored_sid = persisted_sids.get(&bot.id).cloned();
                     initial_map.insert(
                         bot.id.clone(),
                         LiveBotEntry {
@@ -109,7 +111,7 @@ impl BotManager {
                             enable_cdp: None,
                             pty: None,
                             acp: None,
-                            cli_session_id: None,
+                            cli_session_id: restored_sid,
                             cdp: None,
                             trace: VecDeque::with_capacity(12),
                             verify_attempts: 0,
@@ -182,6 +184,253 @@ impl BotManager {
                             .run_tidy(&bot_id, &bot_name, &bot_goal, runtime, model.as_deref())
                             .await;
                     });
+                }
+            }
+        });
+    }
+
+    /// Returns true if the runtime supports native session resumption (`--resume <cli_session_id>`).
+    pub fn is_resumable_runtime(runtime: &AgentRuntime) -> bool {
+        matches!(
+            runtime,
+            AgentRuntime::ClaudeCode
+                | AgentRuntime::Codex
+                | AgentRuntime::CodeBuddy
+                | AgentRuntime::CursorCli
+                | AgentRuntime::GeminiCli
+        )
+    }
+
+    /// Atomically claims an idle/settled Worker Bot for a follow-up dispatch turn,
+    /// reusing its existing git worktree, branch, and persisted `cli_session_id` (`--resume`).
+    ///
+    /// `target_id` may be either a `worker_bot_id` OR a previous `dispatch_id`.
+    /// Rejects with `"CONFLICT: ..."` if the worker is currently running an active turn.
+    pub async fn claim_dispatch_follow_up(
+        &self,
+        target_id: &str,
+        prompt: String,
+        from_bot_id: Option<String>,
+    ) -> Result<crate::protocol::BotDispatchSummary, String> {
+        let trimmed = prompt.trim().to_string();
+        if trimmed.is_empty() {
+            return Err("Follow-up dispatch prompt cannot be empty".into());
+        }
+        if let GuardDecision::Block { reason } = evaluate_command(&trimmed) {
+            return Err(reason);
+        }
+
+        // Resolve target_id -> worker_bot_id (supports passing either worker_bot_id or dispatch_id)
+        let worker_bot_id = {
+            let map = self.bots.read().await;
+            if map.contains_key(target_id) {
+                target_id.to_string()
+            } else {
+                drop(map);
+                match self.storage.get_dispatch(target_id)? {
+                    Some(d) => d.worker_bot_id,
+                    None => {
+                        return Err(format!(
+                            "Worker or dispatch '{target_id}' not found"
+                        ))
+                    }
+                }
+            }
+        };
+
+        // Atomic claim under write lock so concurrent follow-ups cannot double-dispatch
+        let (dispatch, worker_prompt) = {
+            let mut map = self.bots.write().await;
+            let Some(entry) = map.get_mut(&worker_bot_id) else {
+                return Err(format!("Worker Bot '{worker_bot_id}' not found"));
+            };
+            if entry.state.status.is_active() {
+                return Err(format!(
+                    "CONFLICT: Worker '{}' is currently busy with active dispatch {}",
+                    entry.state.name, entry.dispatch_id
+                ));
+            }
+
+            let new_dispatch_id = format!("disp-{}", &Uuid::new_v4().to_string()[..8]);
+            let parent_id = from_bot_id
+                .clone()
+                .or_else(|| entry.state.parent_bot_id.clone());
+            let valid_sid = entry
+                .cli_session_id
+                .as_deref()
+                .filter(|s| crate::protocol::is_safe_cli_session_id(s))
+                .map(|s| s.to_string());
+            let reused_session =
+                valid_sid.is_some() && Self::is_resumable_runtime(&entry.state.runtime);
+
+            entry.dispatch_id = new_dispatch_id.clone();
+            entry.notified_parent = false;
+            entry.state.status = BotStatus::Thinking;
+            entry.state.summary = format!("Follow-up: {}", truncate(&trimmed, 72));
+            entry.state.updated_at = Utc::now();
+            let _ = self.storage.upsert_bot(&entry.state);
+            self.emit_bot_updated(&entry.state);
+
+            let record = crate::protocol::BotDispatchSummary {
+                id: new_dispatch_id.clone(),
+                parent_bot_id: parent_id.clone(),
+                worker_bot_id: worker_bot_id.clone(),
+                prompt: trimmed.clone(),
+                status: "active".into(),
+                outcome: None,
+                summary: String::new(),
+                reused_session,
+                cli_session_id: valid_sid.clone(),
+                liveness: "active".into(),
+                resume_available: reused_session,
+                work_links: entry
+                    .state
+                    .branch
+                    .as_ref()
+                    .map(|b| vec![format!("branch:{b}")])
+                    .unwrap_or_default(),
+                created_at: Utc::now().to_rfc3339(),
+                settled_at: None,
+            };
+
+            let _ = self.storage.insert_dispatch(&record);
+            let _ = self.events.send(ServerEvent::DispatchUpdated {
+                dispatch: record.clone(),
+            });
+
+            let follow_up_prompt = format!(
+                "[FOLLOW-UP DISPATCH {new_dispatch_id} — reusing existing workspace & session]\n\
+                 {trimmed}\n\n\
+                 When finished, summarize your changes concisely (Flock will automatically report dispatch {new_dispatch_id} back to your Lead Bot)."
+            );
+
+            (record, follow_up_prompt)
+        };
+
+        // Send message to the existing worker (uses `--resume <cli_session_id>` + same worktree!)
+        if let Err(err) = self
+            .send_message_with_options(&worker_bot_id, worker_prompt, vec![], None)
+            .await
+        {
+            let _ = self.storage.settle_dispatch(
+                &dispatch.id,
+                "failed",
+                Some("error"),
+                &err,
+                dispatch.cli_session_id.as_deref(),
+            );
+            return Err(err);
+        }
+
+        Ok(dispatch)
+    }
+
+    /// Lists durable dispatches for a Bot (as worker or parent) with derived live `liveness`
+    /// and `resume_available` flags.
+    pub async fn list_bot_dispatches(
+        &self,
+        bot_id: &str,
+        limit: usize,
+    ) -> Result<Vec<crate::protocol::BotDispatchSummary>, String> {
+        let mut list = self.storage.list_dispatches_for_bot(bot_id, limit)?;
+        let map = self.bots.read().await;
+        for d in &mut list {
+            if let Some(entry) = map.get(&d.worker_bot_id) {
+                let has_sid = entry
+                    .cli_session_id
+                    .as_deref()
+                    .is_some_and(crate::protocol::is_safe_cli_session_id);
+                let resumable = has_sid && Self::is_resumable_runtime(&entry.state.runtime);
+                d.resume_available = resumable;
+                if entry.cli_session_id.is_some() {
+                    d.cli_session_id = entry.cli_session_id.clone();
+                }
+                d.liveness = if entry.state.status.is_active() && entry.dispatch_id == d.id {
+                    "active".into()
+                } else if entry.acp.is_none() && entry.pty.is_none() && resumable {
+                    "hibernated".into()
+                } else if d.status == "settled" {
+                    "settled".into()
+                } else {
+                    d.status.clone()
+                };
+            } else {
+                d.liveness = "stale".into();
+                d.resume_available = false;
+            }
+        }
+        Ok(list)
+    }
+
+    /// Hibernates an idle, settled Bot by releasing its live ACP/PTY child process while
+    /// preserving its persisted `cli_session_id` and worktree for seamless `--resume`.
+    /// Returns `Ok(true)` if a live process was hibernated, `Ok(false)` if not eligible.
+    pub async fn hibernate_bot(&self, bot_id: &str) -> Result<bool, String> {
+        let mut map = self.bots.write().await;
+        let Some(entry) = map.get_mut(bot_id) else {
+            return Err(format!("Bot '{bot_id}' not found"));
+        };
+        let is_settled = matches!(entry.state.status, BotStatus::Done | BotStatus::Idle);
+        let has_valid_sid = entry
+            .cli_session_id
+            .as_deref()
+            .is_some_and(crate::protocol::is_safe_cli_session_id);
+        if !is_settled
+            || !Self::is_resumable_runtime(&entry.state.runtime)
+            || !has_valid_sid
+            || (entry.acp.is_none() && entry.pty.is_none())
+        {
+            return Ok(false);
+        }
+
+        if let Some(acp) = entry.acp.take() {
+            acp.terminate();
+        }
+        entry.pty = None;
+        info!(
+            "Hibernated idle Bot '{}' ({}) — preserved cli_session_id for --resume",
+            entry.state.name, bot_id
+        );
+        Ok(true)
+    }
+
+    /// Spawns a 60s background scanner when `FLOCK_HIBERNATE_IDLE_MINUTES` is configured (> 0)
+    /// to hibernate settled, idle, resumable Bots and free memory/process handles.
+    pub fn spawn_idle_hibernation_loop(&self) {
+        let Ok(raw) = std::env::var("FLOCK_HIBERNATE_IDLE_MINUTES") else {
+            return;
+        };
+        let Ok(idle_mins) = raw.trim().parse::<i64>() else {
+            return;
+        };
+        if idle_mins <= 0 {
+            return;
+        }
+        let manager = self.clone();
+        info!("Idle Bot hibernation enabled (threshold: {idle_mins}m, scan every 60s)");
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(60));
+            ticker.tick().await;
+            loop {
+                ticker.tick().await;
+                let cutoff = Utc::now() - chrono::Duration::minutes(idle_mins);
+                let candidates: Vec<String> = {
+                    let map = manager.bots.read().await;
+                    map.values()
+                        .filter(|e| {
+                            matches!(e.state.status, BotStatus::Done | BotStatus::Idle)
+                                && e.state.updated_at <= cutoff
+                                && (e.acp.is_some() || e.pty.is_some())
+                                && Self::is_resumable_runtime(&e.state.runtime)
+                                && e.cli_session_id
+                                    .as_deref()
+                                    .is_some_and(crate::protocol::is_safe_cli_session_id)
+                        })
+                        .map(|e| e.state.id.clone())
+                        .collect()
+                };
+                for id in candidates {
+                    let _ = manager.hibernate_bot(&id).await;
                 }
             }
         });
@@ -707,6 +956,30 @@ impl BotManager {
             dispatch_id,
             parent_info,
         ) = info;
+
+        // Record durable Orca dispatch lifecycle row for Worker Bots
+        if let Some((ref parent_id, _)) = parent_info {
+            let record = crate::protocol::BotDispatchSummary {
+                id: dispatch_id.clone(),
+                parent_bot_id: Some(parent_id.clone()),
+                worker_bot_id: bot_id.to_string(),
+                prompt: goal.clone(),
+                status: "active".into(),
+                outcome: None,
+                summary: String::new(),
+                reused_session: false,
+                cli_session_id: None,
+                liveness: "active".into(),
+                resume_available: Self::is_resumable_runtime(&runtime),
+                work_links: vec![],
+                created_at: Utc::now().to_rfc3339(),
+                settled_at: None,
+            };
+            let _ = self.storage.insert_dispatch(&record);
+            let _ = self.events.send(ServerEvent::DispatchUpdated {
+                dispatch: record,
+            });
+        }
 
         // Run optional `.flock.json` worktree setup hooks (e.g. copy `.env`, install deps)
         let rp = repo_path.clone();
@@ -1619,7 +1892,24 @@ impl BotManager {
                     let snapshot = entry.state.clone();
                     let _ = self.storage.upsert_bot(&snapshot);
                     let _ = self.storage.insert_step(fid, &step);
-                    let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
+                    self.emit_bot_updated(&snapshot);
+                    if let Ok(Some(mut settled)) = self.storage.settle_dispatch(
+                        &entry.dispatch_id,
+                        "settled",
+                        outcome.as_deref(),
+                        &subject,
+                        entry.cli_session_id.as_deref(),
+                    ) {
+                        settled.liveness = "settled".into();
+                        settled.resume_available = entry
+                            .cli_session_id
+                            .as_deref()
+                            .is_some_and(crate::protocol::is_safe_cli_session_id)
+                            && Self::is_resumable_runtime(&entry.state.runtime);
+                        let _ = self
+                            .events
+                            .send(ServerEvent::DispatchUpdated { dispatch: settled });
+                    }
                 }
             }
         }
@@ -2563,6 +2853,7 @@ impl BotManager {
                 acp.terminate();
             }
             entry.cli_session_id = None;
+            let _ = self.storage.update_bot_cli_session_id(bot_id, None);
             entry.pty = None;
             let prev_tokens = entry.state.context_tokens;
             entry.state.context_tokens = 0;
@@ -4076,9 +4367,14 @@ impl BotManager {
             let mut last_assistant_text = String::new();
             while let Some(parsed) = line_rx.recv().await {
                 if let Some(sid) = parsed.session_id {
-                    let mut map = manager.bots.write().await;
-                    if let Some(entry) = map.get_mut(&bot_id) {
-                        entry.cli_session_id = Some(sid);
+                    if crate::protocol::is_safe_cli_session_id(&sid) {
+                        let mut map = manager.bots.write().await;
+                        if let Some(entry) = map.get_mut(&bot_id) {
+                            entry.cli_session_id = Some(sid.clone());
+                        }
+                        let _ = manager
+                            .storage
+                            .update_bot_cli_session_id(&bot_id, Some(&sid));
                     }
                 }
 
@@ -4800,7 +5096,8 @@ fn build_coordinator_system_prompt(
              4. Delegate ALL repository investigation, code changes, bug fixes, builds, tests, and reviews to Worker Bots. Direct file-edit tools are intentionally disabled/blocked in Strict Manager mode.\n\
              5. After dispatching Worker Bot(s), summarize the delegation plan in 1-3 sentences and END YOUR TURN IMMEDIATELY. Do NOT poll or wait — Flock automatically wakes you with an Orchestration Mail Card when workers finish or ask a question.\n\
              6. When a worker asks a question, answer via `flock_reply_message(message_id=\"<id>\", from_bot_id=\"{bot_id}\", body=\"...\")`.\n\
-             7. MULTI-DEVICE DISPATCH: Call `flock_list_nodes` to inspect connected devices (e.g. cloud Linux Server Hub and connected MacBook nodes) and pass `node_id=\"<node_id_or_os>\"` to `flock_spawn_bot` whenever a task belongs on a specific device (e.g. `node_id=\"macos\"` for Mac tasks, `node_id=\"hub\"` for Server tasks)."
+             7. MULTI-DEVICE DISPATCH: Call `flock_list_nodes` to inspect connected devices (e.g. cloud Linux Server Hub and connected MacBook nodes) and pass `node_id=\"<node_id_or_os>\"` to `flock_spawn_bot` whenever a task belongs on a specific device (e.g. `node_id=\"macos\"` for Mac tasks, `node_id=\"hub\"` for Server tasks).\n\
+             8. TASK & SESSION REUSE (ORCA PATTERN): For follow-up work on an existing idle/done Worker Bot's branch, worktree, or topic, PREFER reusing that Worker Bot via `flock_dispatch_send(target_id=\"<worker_bot_id_or_dispatch_id>\", prompt=\"<follow-up task>\", from_bot_id=\"{bot_id}\")` instead of spawning a duplicate Worker Bot."
         )),
         CoordinatorMode::CoordinatorFirst => Some(format!(
             "You are `{bot_name}` (id: `{bot_id}`), a Lead Coordinator Bot inside Flock.\n\
@@ -4808,6 +5105,7 @@ fn build_coordinator_system_prompt(
              - Default to delegating any code change, investigation, build, test, or multi-step task to isolated Flock Worker Bots via:\n\
                `flock_spawn_bot(parent_bot_id=\"{bot_id}\", name=\"<short-worker-name>\", goal=\"<clear scoped task>\", node_id=\"<optional>\", runtime=\"<optional>\", model=\"<optional>\")`\n\
                (or HTTP fallback `POST http://127.0.0.1:{daemon_port}/api/bots` with `parent_bot_id: \"{bot_id}\"`).\n\
+             - TASK REUSE: For follow-up work on an existing idle/done Worker Bot's topic or branch, reuse it via `flock_dispatch_send(target_id=\"<worker_bot_id_or_dispatch_id>\", prompt=\"<follow-up>\", from_bot_id=\"{bot_id}\")` instead of spawning a duplicate worker.\n\
              - Call `flock_list_nodes` to see online devices (Server Hub + connected Mac/Linux nodes) and target a specific machine with `node_id` when appropriate.\n\
              - Do NOT use CLI-internal subagent/Task tools; use `flock_spawn_bot` so tasks appear in Flock's task tree.\n\
              - Only handle pure conversational Q&A or tiny read-only lookups directly.\n\
@@ -7122,6 +7420,79 @@ mod tests {
         // Verify SQLite persistence round-trip
         let persisted = store.get_step(&bot_a.id, &reply_step.id).unwrap().unwrap();
         assert_eq!(persisted.reply_to.as_ref(), Some(meta));
+    }
+
+    #[tokio::test]
+    async fn orca_dispatch_reuse_session_persistence_and_busy_conflict() {
+        // 1. cli_session_id whitelist prevents flag/shell injection
+        assert!(crate::protocol::is_safe_cli_session_id("sess_abc-123.v2"));
+        assert!(!crate::protocol::is_safe_cli_session_id("--exec=evil"));
+        assert!(!crate::protocol::is_safe_cli_session_id("id with spaces"));
+        assert!(!crate::protocol::is_safe_cli_session_id("id;rm -rf /"));
+        assert!(!crate::protocol::is_safe_cli_session_id(&"a".repeat(257)));
+
+        // 2. Create Lead + idle Worker, persist cli_session_id, and verify reload
+        let store = Arc::new(Storage::open_in_memory().unwrap());
+        let manager = BotManager::new(store.clone(), 0);
+        let lead = manager
+            .create_bot(CreateBotRequest {
+                name: Some("Lead".into()),
+                goal: String::new(),
+                runtime: Some(AgentRuntime::Simulated),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        let worker = manager
+            .create_bot(CreateBotRequest {
+                name: Some("AuthWorker".into()),
+                goal: String::new(),
+                runtime: Some(AgentRuntime::Simulated),
+                parent_bot_id: Some(lead.id.clone()),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+
+        // Persist a session ID and verify reload into a fresh BotManager instance
+        store
+            .update_bot_cli_session_id(&worker.id, Some("sess-persisted-99"))
+            .unwrap();
+        let reloaded = BotManager::new(store.clone(), 0);
+        {
+            let map = reloaded.bots.read().await;
+            assert_eq!(
+                map.get(&worker.id).unwrap().cli_session_id.as_deref(),
+                Some("sess-persisted-99")
+            );
+        }
+
+        // 3. Claim follow-up dispatch on idle worker -> succeeds & records bot_dispatches
+        let disp1 = manager
+            .claim_dispatch_follow_up(
+                &worker.id,
+                "Add unit test for token refresh".into(),
+                Some(lead.id.clone()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(disp1.worker_bot_id, worker.id);
+        assert_eq!(disp1.status, "active");
+
+        // 4. Concurrent follow-up while worker is still active -> rejected with CONFLICT
+        let conflict = manager
+            .claim_dispatch_follow_up(
+                &disp1.id,
+                "Second competing follow-up".into(),
+                Some(lead.id.clone()),
+            )
+            .await;
+        assert!(conflict.is_err());
+        assert!(conflict.unwrap_err().starts_with("CONFLICT:"));
+
+        // 5. List dispatches returns derived liveness
+        let dispatches = manager.list_bot_dispatches(&worker.id, 50).await.unwrap();
+        assert!(dispatches.iter().any(|d| d.id == disp1.id && d.liveness == "active"));
     }
 }
 

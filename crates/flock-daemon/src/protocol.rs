@@ -477,7 +477,7 @@ pub fn infer_context_window(runtime: &AgentRuntime, model: Option<&str>) -> u64 
 }
 
 /// Request payload from UI, MCP, or CLI to create a new Bot.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CreateBotRequest {
     pub name: Option<String>,
     #[serde(default)]
@@ -742,6 +742,49 @@ pub struct DeviceNode {
     pub last_seen_at: DateTime<Utc>,
 }
 
+/// Safe whitelist validation for persisted CLI session IDs (`--resume <id>`),
+/// preventing argument injection (e.g. leading `--` flags, spaces, or shell chars).
+pub fn is_safe_cli_session_id(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.len() > 256 || trimmed.starts_with('-') {
+        return false;
+    }
+    trimmed
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.')
+}
+
+/// Durable Orca-style dispatch record tracking a worker execution or follow-up reuse turn.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct BotDispatchSummary {
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent_bot_id: Option<String>,
+    pub worker_bot_id: String,
+    pub prompt: String,
+    /// `"active" | "settled" | "cancelled" | "failed"`
+    pub status: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<String>,
+    #[serde(default)]
+    pub summary: String,
+    #[serde(default)]
+    pub reused_session: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cli_session_id: Option<String>,
+    /// Derived runtime liveness (`"active" | "hibernated" | "settled" | "stale"`).
+    #[serde(default)]
+    pub liveness: String,
+    /// Whether this worker can be resumed cleanly via `--resume <cli_session_id>`.
+    #[serde(default)]
+    pub resume_available: bool,
+    #[serde(default)]
+    pub work_links: Vec<String>,
+    pub created_at: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settled_at: Option<String>,
+}
+
 /// Outgoing server events broadcast over WebSocket.
 #[allow(dead_code, clippy::large_enum_variant)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -786,6 +829,9 @@ pub enum ServerEvent {
     },
     UsageUpdated {
         usage: crate::usage::AccountUsageSnapshot,
+    },
+    DispatchUpdated {
+        dispatch: BotDispatchSummary,
     },
     Error {
         message: String,

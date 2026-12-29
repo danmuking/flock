@@ -222,6 +222,7 @@ interface BotStageProps {
     botId: string,
     historyId?: string
   ) => Promise<BotMemorySnapshot>
+  onReuseTask?: (taskId: string, prompt: string) => Promise<void>
 }
 
 const STATUS_BADGE: Record<BotStatus, { label: string; dot: string }> = {
@@ -301,7 +302,8 @@ export const BotStage: React.FC<BotStageProps> = ({
   onDeleteBotMemoryFile,
   onTriggerBotMemoryTidy,
   onFetchBotMemoryHistory,
-  onUndoBotMemory
+  onUndoBotMemory,
+  onReuseTask
 }) => {
   const [queueExpanded, setQueueExpanded] = useState(true)
   const [editingQueueId, setEditingQueueId] = useState<string | null>(null)
@@ -3173,6 +3175,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                 runtimes={runtimes}
                 onOpenFullTask={onSelectBot}
                 onDelegateTask={onDelegateTask}
+                onReuseTask={onReuseTask}
                 onStopTask={onStopBot}
                 onRemoveTask={onRemoveBot}
                 onRespondApproval={onRespondBotApproval}

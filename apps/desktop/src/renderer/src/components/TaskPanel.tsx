@@ -7,6 +7,7 @@ import {
   Circle,
   CircleDashed,
   CircleDot,
+  CornerDownRight,
   Filter,
   ListTodo,
   Loader2,
@@ -222,6 +223,7 @@ interface TasksInspectorPaneProps {
   runtimes: RuntimeInfo[]
   onOpenFullTask: (taskId: string) => void
   onDelegateTask: (req: CreateBotRequest) => void
+  onReuseTask?: (taskId: string, prompt: string) => Promise<void>
   onStopTask: (taskId: string) => void
   onRemoveTask: (taskId: string) => void
   onRespondApproval: (taskId: string, approve: boolean) => void
@@ -243,6 +245,7 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
   runtimes,
   onOpenFullTask,
   onDelegateTask,
+  onReuseTask,
   onStopTask,
   onRemoveTask,
   onRespondApproval
@@ -250,6 +253,9 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
   const [searchQuery, setSearchQuery] = useState('')
   const [activeOnly, setActiveOnly] = useState(false)
   const [reviewedIds, setReviewedIds] = useState<Record<string, boolean>>({})
+  const [reuseTargetId, setReuseTargetId] = useState<string | null>(null)
+  const [reusePrompt, setReusePrompt] = useState('')
+  const [reuseBusy, setReuseBusy] = useState(false)
   const [collapsedSections, setCollapsedSections] = useState<
     Record<StatusBucket, boolean>
   >({
@@ -451,8 +457,8 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
               }
 
               return (
+                <React.Fragment key={task.id}>
                 <div
-                  key={task.id}
                   onClick={() => onOpenFullTask(task.id)}
                   title="Open task in full view (pins to left sidebar tree)"
                   className={`group flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 transition-colors ${
@@ -560,16 +566,75 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
                       </div>
                     )}
 
-                    <button
-                      type="button"
-                      onClick={() => onRemoveTask(task.id)}
-                      className="hidden h-5 w-5 items-center justify-center rounded-md text-neutral-400 hover:bg-black/[0.06] hover:text-rose-500 group-hover:flex dark:hover:bg-white/[0.08]"
-                      title="Delete task"
-                    >
-                      <Trash2 className="h-3 w-3" />
-                    </button>
+                    <div className="hidden items-center gap-0.5 group-hover:flex">
+                      {onReuseTask && isDoneRow && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReuseTargetId((cur) =>
+                              cur === task.id ? null : task.id
+                            )
+                            setReusePrompt('')
+                          }}
+                          className="flex h-5 w-5 items-center justify-center rounded-md text-neutral-400 hover:bg-black/[0.06] hover:text-neutral-950 dark:hover:bg-white/[0.08] dark:hover:text-neutral-100"
+                          title="Reuse this task & resume its session for follow-up work"
+                        >
+                          <CornerDownRight className="h-3 w-3" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onRemoveTask(task.id)}
+                        className="flex h-5 w-5 items-center justify-center rounded-md text-neutral-400 hover:bg-black/[0.06] hover:text-rose-500 dark:hover:bg-white/[0.08]"
+                        title="Delete task"
+                      >
+                        <Trash2 className="h-3 w-3" />
+                      </button>
+                    </div>
                   </div>
                 </div>
+                {reuseTargetId === task.id && onReuseTask && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault()
+                      const text = reusePrompt.trim()
+                      if (!text || reuseBusy) return
+                      setReuseBusy(true)
+                      try {
+                        await onReuseTask(task.id, text)
+                        setReuseTargetId(null)
+                        setReusePrompt('')
+                      } finally {
+                        setReuseBusy(false)
+                      }
+                    }}
+                    className="mx-2 mb-1.5 flex items-center gap-1.5 rounded-lg border border-black/[0.09] bg-[#FAFAFA] px-2 py-1.5 dark:border-white/[0.1] dark:bg-[#111114]"
+                  >
+                    <CornerDownRight className="h-3 w-3 shrink-0 text-neutral-400" />
+                    <input
+                      value={reusePrompt}
+                      onChange={(e) => setReusePrompt(e.target.value)}
+                      placeholder={`Follow up on ${task.name} (reuses session)…`}
+                      autoFocus
+                      className="min-w-0 flex-1 bg-transparent text-[11px] text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:text-neutral-100 dark:placeholder:text-neutral-500"
+                    />
+                    <button
+                      type="submit"
+                      disabled={!reusePrompt.trim() || reuseBusy}
+                      className="rounded bg-neutral-950 px-2 py-0.5 text-[10px] font-medium text-white disabled:opacity-40 dark:bg-neutral-100 dark:text-neutral-950"
+                    >
+                      {reuseBusy ? '…' : 'Send'}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setReuseTargetId(null)}
+                      className="text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  </form>
+                )}
+                </React.Fragment>
               )
             })}
           </div>

@@ -524,6 +524,23 @@ export interface AccountUsageSnapshot {
   updated_at: string
 }
 
+export interface BotDispatchSummary {
+  id: string
+  parent_bot_id?: string | null
+  worker_bot_id: string
+  prompt: string
+  status: 'active' | 'settled' | 'cancelled' | 'failed' | string
+  outcome?: string | null
+  summary: string
+  reused_session: boolean
+  cli_session_id?: string | null
+  liveness: 'active' | 'hibernated' | 'settled' | 'stale' | string
+  resume_available: boolean
+  work_links: string[]
+  created_at: string
+  settled_at?: string | null
+}
+
 export type ServerEvent =
   | { type: 'pong' }
   | { type: 'snapshot'; bots: BotState[]; nodes?: DeviceNode[] }
@@ -547,6 +564,7 @@ export type ServerEvent =
   | { type: 'bot_removed'; bot_id: string }
   | { type: 'memory_updated'; bot_id: string; path: string }
   | { type: 'usage_updated'; usage: AccountUsageSnapshot }
+  | { type: 'dispatch_updated'; dispatch: BotDispatchSummary }
   | { type: 'error'; message: string }
 
 declare global {

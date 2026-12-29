@@ -46,6 +46,7 @@ import type {
   BotDiffSummary,
   BotState,
   BotStatus,
+  BotTimelineStep,
   BrowserAction,
   CoordinatorMode,
   CreateBotRequest,
@@ -130,6 +131,8 @@ interface BotStageProps {
     dataBase64: string
   ) => Promise<UploadAttachmentResponse>
   onRewindCheckpoint: (checkpointId: string) => Promise<void>
+  onLoadOlderSteps?: () => Promise<boolean>
+  onFetchStep?: (stepId: string) => Promise<BotTimelineStep | null>
   onUpdateModel: (model: string | null) => Promise<void>
   onUpdateModelConfig: (patch: {
     context_window?: number
@@ -204,6 +207,8 @@ export const BotStage: React.FC<BotStageProps> = ({
   onSendMessage,
   onUploadAttachment,
   onRewindCheckpoint,
+  onLoadOlderSteps,
+  onFetchStep,
   onUpdateModel,
   onUpdateModelConfig,
   onUpdateSandbox,
@@ -707,6 +712,29 @@ export const BotStage: React.FC<BotStageProps> = ({
       )
     } finally {
       setRewindingId(null)
+    }
+  }
+
+  const [loadingOlderSteps, setLoadingOlderSteps] = useState(false)
+  const handleLoadOlderSteps = async () => {
+    if (!onLoadOlderSteps || loadingOlderSteps || !bot.steps_has_more) return
+    const el = chatScrollRef.current
+    const prevScrollHeight = el?.scrollHeight ?? 0
+    const prevScrollTop = el?.scrollTop ?? 0
+    setLoadingOlderSteps(true)
+    try {
+      const loaded = await onLoadOlderSteps()
+      if (loaded && el) {
+        window.requestAnimationFrame(() => {
+          const delta = el.scrollHeight - prevScrollHeight
+          if (delta > 0) {
+            el.scrollTop = prevScrollTop + delta
+            scrollTopByBotRef.current[bot.id] = el.scrollTop
+          }
+        })
+      }
+    } finally {
+      setLoadingOlderSteps(false)
     }
   }
 
@@ -1224,6 +1252,11 @@ export const BotStage: React.FC<BotStageProps> = ({
                     botStatus={bot.status}
                     botSummary={bot.summary}
                     steps={bot.steps}
+                    stepsTotal={bot.steps_total}
+                    stepsHasMore={Boolean(bot.steps_has_more)}
+                    loadingOlderSteps={loadingOlderSteps}
+                    onLoadOlderSteps={handleLoadOlderSteps}
+                    onFetchStep={onFetchStep}
                     streamingThought={bot.streaming_thought}
                     streamingReply={bot.streaming_reply}
                     checkpoints={bot.checkpoints ?? []}

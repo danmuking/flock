@@ -394,6 +394,12 @@ pub struct BotState {
     #[serde(default)]
     pub reasoning_effort: ReasoningEffort,
     pub steps: Vec<BotTimelineStep>,
+    /// Total number of persisted timeline steps for this Bot (may exceed `steps.len()` when windowed).
+    #[serde(default)]
+    pub steps_total: usize,
+    /// True when older steps exist before `steps[0]` and can be fetched via `GET /api/bots/{id}/steps`.
+    #[serde(default)]
+    pub steps_has_more: bool,
     #[serde(default)]
     pub checkpoints: Vec<BotCheckpoint>,
     pub annotations: Vec<VisualAnnotation>,

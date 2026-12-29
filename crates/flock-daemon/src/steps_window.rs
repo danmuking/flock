@@ -1,0 +1,163 @@
+use crate::protocol::{BotState, BotTimelineStep, StepAttachment};
+
+/// Maximum number of timeline steps sent inline on WS `Snapshot` / `BotUpdated` frames.
+pub const DEFAULT_STEPS_WINDOW_LIMIT: usize = 80;
+
+/// Maximum serialized byte size of an inline attachment `data_url` before it is stripped
+/// from the bounded wire window (keeping `kind`, `text`, and attachment metadata intact so
+/// historical user QA is never replaced by a placeholder — solves Row 42 by design).
+const MAX_INLINE_ATTACHMENT_DATA_URL_BYTES: usize = 64 * 1024;
+
+/// Response payload for `GET /api/bots/{id}/steps?before=<step_id>&limit=<n>`.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct StepsPageResponse {
+    pub steps: Vec<BotTimelineStep>,
+    pub total: usize,
+    pub has_more: bool,
+}
+
+/// Strips oversized base64 `data_url` payloads from a step's attachments for wire transport
+/// while strictly preserving `step.kind`, `step.text`, and attachment metadata (`id`, `filename`,
+/// `mime_type`, `path`). Full attachment data can be fetched on demand via
+/// `GET /api/bots/{id}/steps/{step_id}`.
+pub fn hydrate_step_for_wire(step: &BotTimelineStep) -> BotTimelineStep {
+    if step.attachments.is_empty() {
+        return step.clone();
+    }
+    let attachments: Vec<StepAttachment> = step
+        .attachments
+        .iter()
+        .map(|att| {
+            let mut copy = att.clone();
+            if copy
+                .data_url
+                .as_ref()
+                .is_some_and(|u| u.len() > MAX_INLINE_ATTACHMENT_DATA_URL_BYTES)
+            {
+                copy.data_url = None;
+            }
+            copy
+        })
+        .collect();
+    BotTimelineStep {
+        id: step.id.clone(),
+        kind: step.kind.clone(),
+        text: step.text.clone(),
+        attachments,
+        timestamp: step.timestamp,
+    }
+}
+
+/// Returns a wire-safe bounded copy of `BotState` containing the latest `limit` steps,
+/// with `steps_total` and `steps_has_more` populated and oversized inline attachment
+/// `data_url`s stripped (without ever dropping user QA `kind` or `text`).
+pub fn window_bot_state(bot: &BotState, limit: usize) -> BotState {
+    let total = bot.steps.len();
+    let keep = limit.max(1);
+    let start = total.saturating_sub(keep);
+    let windowed_steps = bot.steps[start..]
+        .iter()
+        .map(hydrate_step_for_wire)
+        .collect();
+    let mut out = bot.clone();
+    out.steps = windowed_steps;
+    out.steps_total = total;
+    out.steps_has_more = start > 0;
+    out
+}
+
+/// Returns an older page of steps strictly preceding `before_step_id` (or the latest `limit`
+/// steps if `before_step_id` is `None`), preserving chronological order.
+pub fn paginate_steps(
+    all_steps: &[BotTimelineStep],
+    before_step_id: Option<&str>,
+    limit: usize,
+) -> StepsPageResponse {
+    let total = all_steps.len();
+    let page_size = limit.clamp(1, 200);
+    let end_idx = match before_step_id.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(before_id) => all_steps
+            .iter()
+            .position(|s| s.id == before_id)
+            .unwrap_or(0),
+        None => total,
+    };
+    let start_idx = end_idx.saturating_sub(page_size);
+    let steps = all_steps[start_idx..end_idx]
+        .iter()
+        .map(hydrate_step_for_wire)
+        .collect();
+    StepsPageResponse {
+        steps,
+        total,
+        has_more: start_idx > 0,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::Utc;
+
+    fn sample_step(id: &str, kind: &str, text: &str, att_size: usize) -> BotTimelineStep {
+        let attachments = if att_size > 0 {
+            vec![StepAttachment {
+                id: format!("att-{id}"),
+                filename: "screenshot.png".into(),
+                mime_type: "image/png".into(),
+                path: "/tmp/screenshot.png".into(),
+                data_url: Some("A".repeat(att_size)),
+            }]
+        } else {
+            vec![]
+        };
+        BotTimelineStep {
+            id: id.into(),
+            kind: kind.into(),
+            text: text.into(),
+            attachments,
+            timestamp: Utc::now(),
+        }
+    }
+
+    #[test]
+    fn oversized_attachment_preserves_user_qa_kind_and_text_without_placeholder() {
+        // 900 KiB PNG data_url must NOT turn the user QA into a system placeholder (Row 42)
+        let step = sample_step("s-big", "user", "产品反馈, task 内容按照时间倒序", 900 * 1024);
+        let wire = hydrate_step_for_wire(&step);
+        assert_eq!(wire.kind, "user");
+        assert_eq!(wire.text, "产品反馈, task 内容按照时间倒序");
+        assert_eq!(wire.attachments.len(), 1);
+        assert_eq!(wire.attachments[0].filename, "screenshot.png");
+        assert!(wire.attachments[0].data_url.is_none());
+    }
+
+    #[test]
+    fn paginate_steps_returns_chronological_slices_and_exact_has_more() {
+        let steps: Vec<BotTimelineStep> = (0..10)
+            .map(|i| sample_step(&format!("s-{i}"), "bot", &format!("msg {i}"), 0))
+            .collect();
+
+        let p1 = paginate_steps(&steps, None, 4);
+        assert_eq!(p1.total, 10);
+        assert!(p1.has_more);
+        assert_eq!(
+            p1.steps.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            vec!["s-6", "s-7", "s-8", "s-9"]
+        );
+
+        let p2 = paginate_steps(&steps, Some("s-6"), 4);
+        assert!(p2.has_more);
+        assert_eq!(
+            p2.steps.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            vec!["s-2", "s-3", "s-4", "s-5"]
+        );
+
+        let p3 = paginate_steps(&steps, Some("s-2"), 4);
+        assert!(!p3.has_more);
+        assert_eq!(
+            p3.steps.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            vec!["s-0", "s-1"]
+        );
+    }
+}

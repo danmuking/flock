@@ -11,6 +11,7 @@ mod protocol;
 mod runtimes;
 mod sandbox;
 mod scheduler;
+mod steps_window;
 mod storage;
 mod vision;
 mod workspace;
@@ -522,6 +523,8 @@ pub fn build_router(state: AppState) -> Router {
     let protected = Router::new()
         .route("/mcp", post(mcp_handler))
         .route("/api/bots", get(list_bots_handler).post(create_bot_handler))
+        .route("/api/bots/{id}/steps", get(list_bot_steps_handler))
+        .route("/api/bots/{id}/steps/{step_id}", get(get_bot_step_handler))
         .route("/api/bots/{id}/model", patch(update_bot_model_handler))
         .route(
             "/api/bots/{id}/model-config",
@@ -722,7 +725,52 @@ async fn mcp_handler(
 }
 
 async fn list_bots_handler(State(manager): State<BotManager>) -> impl IntoResponse {
-    Json(manager.list_bots().await)
+    let bots: Vec<_> = manager
+        .list_bots()
+        .await
+        .iter()
+        .map(|b| steps_window::window_bot_state(b, steps_window::DEFAULT_STEPS_WINDOW_LIMIT))
+        .collect();
+    Json(bots)
+}
+
+#[derive(Deserialize)]
+struct BotStepsQuery {
+    before: Option<String>,
+    limit: Option<usize>,
+}
+
+async fn list_bot_steps_handler(
+    State(manager): State<BotManager>,
+    Path(id): Path<String>,
+    Query(query): Query<BotStepsQuery>,
+) -> impl IntoResponse {
+    let limit = query.limit.unwrap_or(60);
+    match manager
+        .list_bot_steps(&id, query.before.as_deref(), limit)
+        .await
+    {
+        Ok(page) => (StatusCode::OK, Json(serde_json::to_value(page).unwrap())).into_response(),
+        Err(err) => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn get_bot_step_handler(
+    State(manager): State<BotManager>,
+    Path((id, step_id)): Path<(String, String)>,
+) -> impl IntoResponse {
+    match manager.get_bot_step(&id, &step_id).await {
+        Ok(step) => (StatusCode::OK, Json(serde_json::to_value(step).unwrap())).into_response(),
+        Err(err) => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
 }
 
 async fn create_bot_handler(
@@ -730,7 +778,17 @@ async fn create_bot_handler(
     Json(req): Json<CreateBotRequest>,
 ) -> impl IntoResponse {
     match manager.create_bot(req).await {
-        Ok(bot) => (StatusCode::CREATED, Json(serde_json::to_value(bot).unwrap())).into_response(),
+        Ok(bot) => (
+            StatusCode::CREATED,
+            Json(
+                serde_json::to_value(steps_window::window_bot_state(
+                    &bot,
+                    steps_window::DEFAULT_STEPS_WINDOW_LIMIT,
+                ))
+                .unwrap(),
+            ),
+        )
+            .into_response(),
         Err(err) => (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "error": err })),
@@ -1624,7 +1682,12 @@ async fn handle_socket(socket: WebSocket, manager: BotManager) {
     let mut rx = manager.subscribe();
 
     let snapshot = ServerEvent::Snapshot {
-        bots: manager.list_bots().await,
+        bots: manager
+            .list_bots()
+            .await
+            .iter()
+            .map(|b| steps_window::window_bot_state(b, steps_window::DEFAULT_STEPS_WINDOW_LIMIT))
+            .collect(),
     };
     if let Ok(json) = serde_json::to_string(&snapshot) {
         let _ = sender.send(Message::Text(json.into())).await;
@@ -1632,7 +1695,16 @@ async fn handle_socket(socket: WebSocket, manager: BotManager) {
 
     let send_task = tokio::spawn(async move {
         while let Ok(event) = rx.recv().await {
-            if let Ok(json) = serde_json::to_string(&event) {
+            let wire_event = match event {
+                ServerEvent::BotUpdated { bot } => ServerEvent::BotUpdated {
+                    bot: steps_window::window_bot_state(
+                        &bot,
+                        steps_window::DEFAULT_STEPS_WINDOW_LIMIT,
+                    ),
+                },
+                other => other,
+            };
+            if let Ok(json) = serde_json::to_string(&wire_event) {
                 if sender.send(Message::Text(json.into())).await.is_err() {
                     break;
                 }

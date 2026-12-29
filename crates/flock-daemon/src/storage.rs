@@ -530,6 +530,8 @@ impl Storage {
                         &reasoning_effort_str,
                     ),
                     steps: Vec::new(),
+                    steps_total: 0,
+                    steps_has_more: false,
                     checkpoints: Vec::new(),
                     annotations: Vec::new(),
                     bot_highlights: Vec::new(),
@@ -546,6 +548,8 @@ impl Storage {
 
         for bot in &mut bots {
             bot.steps = load_steps(&conn, &bot.id)?;
+            bot.steps_total = bot.steps.len();
+            bot.steps_has_more = false;
             bot.checkpoints = load_checkpoints(&conn, &bot.id)?;
             bot.annotations = load_annotations(&conn, &bot.id)?;
         }
@@ -1214,6 +1218,8 @@ mod tests {
             context_window_override: Some(400_000),
             reasoning_effort: crate::protocol::ReasoningEffort::High,
             steps: vec![],
+            steps_total: 0,
+            steps_has_more: false,
             checkpoints: vec![],
             annotations: vec![],
             bot_highlights: vec![],

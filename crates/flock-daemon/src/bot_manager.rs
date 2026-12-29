@@ -155,6 +155,45 @@ impl BotManager {
         self.bots.read().await.get(bot_id).map(|e| e.state.clone())
     }
 
+    /// Returns a paginated older slice of timeline steps for a Bot (wire-safe, strips >64 KiB
+    /// inline attachment data_urls while preserving `kind`, `text`, and attachment metadata).
+    pub async fn list_bot_steps(
+        &self,
+        bot_id: &str,
+        before_step_id: Option<&str>,
+        limit: usize,
+    ) -> Result<crate::steps_window::StepsPageResponse, String> {
+        let map = self.bots.read().await;
+        let entry = map
+            .get(bot_id)
+            .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+        Ok(crate::steps_window::paginate_steps(
+            &entry.state.steps,
+            before_step_id,
+            limit,
+        ))
+    }
+
+    /// Returns a single full timeline step (including unstripped attachment `data_url`) for
+    /// on-demand Lightbox hydration.
+    pub async fn get_bot_step(
+        &self,
+        bot_id: &str,
+        step_id: &str,
+    ) -> Result<BotTimelineStep, String> {
+        let map = self.bots.read().await;
+        let entry = map
+            .get(bot_id)
+            .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+        entry
+            .state
+            .steps
+            .iter()
+            .find(|s| s.id == step_id)
+            .cloned()
+            .ok_or_else(|| format!("Step not found: {step_id}"))
+    }
+
     pub async fn get_workdir(&self, bot_id: &str) -> Result<PathBuf, String> {
         let map = self.bots.read().await;
         let entry = map
@@ -178,11 +217,12 @@ impl BotManager {
     }
 
     pub async fn create_bot(&self, req: CreateBotRequest) -> Result<BotState, String> {
-        let name = req
+        let raw_name = req
             .name
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .ok_or_else(|| "Bot name is required".to_string())?;
+        let name = normalize_requested_bot_name(&raw_name, &req.goal);
         let bot_id = Uuid::new_v4().to_string();
         let parent_bot_id = req.parent_bot_id.filter(|s| !s.trim().is_empty());
 
@@ -431,6 +471,8 @@ impl BotManager {
             context_window_override,
             reasoning_effort,
             steps: initial_step.iter().cloned().collect(),
+            steps_total: usize::from(initial_step.is_some()),
+            steps_has_more: false,
             checkpoints: initial_checkpoint.iter().cloned().collect(),
             annotations: vec![],
             bot_highlights: vec![],
@@ -4152,6 +4194,8 @@ impl BotManager {
                     context_window_override: None,
                     reasoning_effort: crate::protocol::ReasoningEffort::Auto,
                     steps: vec![init_step.clone()],
+                    steps_total: 1,
+                    steps_has_more: false,
                     checkpoints: vec![],
                     annotations: vec![],
                     bot_highlights: vec![],
@@ -5404,6 +5448,98 @@ fn strip_ansi_basic(input: &str) -> String {
     out
 }
 
+/// Strips trailing follow-up / retry suffixes (`-fresh`, `-retry`, `-followup`, `-follow-up`,
+/// `-<digits>`) and ellipsis (`…`, `...`) from a Bot name stem.
+pub fn strip_follow_up_suffixes(name: &str) -> &str {
+    let mut s = name.trim();
+    loop {
+        let trimmed = s
+            .trim_end_matches('…')
+            .trim_end_matches("...")
+            .trim();
+        if trimmed.len() != s.len() {
+            s = trimmed;
+            continue;
+        }
+        if let Some(idx) = s.rfind('-') {
+            let suffix = &s[idx + 1..];
+            let lower = suffix.to_ascii_lowercase();
+            let is_numeric = !suffix.is_empty() && suffix.chars().all(|c| c.is_ascii_digit());
+            if is_numeric
+                || matches!(lower.as_str(), "fresh" | "retry" | "followup" | "up")
+            {
+                if lower == "up" {
+                    let prefix = &s[..idx];
+                    if prefix.to_ascii_lowercase().ends_with("-follow") {
+                        s = &prefix[..prefix.len() - "-follow".len()];
+                        continue;
+                    }
+                } else {
+                    s = &s[..idx];
+                    continue;
+                }
+            }
+        }
+        break;
+    }
+    s.trim()
+}
+
+/// Returns true when `name` looks like an auto-generated hex / UUID / truncated-hex identifier
+/// (including 6+ hex chars such as 7-char `b3209c1-fresh-2` or `6a27b0e…-fresh`, solving Row 46).
+pub fn is_auto_generated_bot_name(name: &str) -> bool {
+    let mut stem = strip_follow_up_suffixes(name);
+    for prefix in ["bot-", "worker-", "task-"] {
+        if stem.len() > prefix.len() && stem[..prefix.len()].eq_ignore_ascii_case(prefix) {
+            stem = &stem[prefix.len()..];
+            break;
+        }
+    }
+    stem = stem.trim_end_matches('…').trim_end_matches("...").trim();
+    if stem.is_empty() {
+        return true;
+    }
+    let hex_count = stem.chars().filter(|c| c.is_ascii_hexdigit()).count();
+    let all_hex_or_dash = stem.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+    all_hex_or_dash && hex_count >= 6
+}
+
+fn derive_readable_name_from_goal(goal: &str) -> String {
+    let first_line = goal
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("")
+        .trim_start_matches(['#', '-', '*', '>', '`', ' '])
+        .trim();
+    if first_line.is_empty() {
+        return "Follow-up Bot".to_string();
+    }
+    truncate(first_line, 36)
+}
+
+/// Computes a human-readable follow-up Bot name, never inheriting hex/ellipsis auto-IDs.
+#[allow(dead_code)]
+pub fn follow_up_bot_name(previous_name: &str, goal: &str) -> String {
+    if is_auto_generated_bot_name(previous_name) {
+        return derive_readable_name_from_goal(goal);
+    }
+    let base = strip_follow_up_suffixes(previous_name);
+    if base.is_empty() {
+        derive_readable_name_from_goal(goal)
+    } else {
+        format!("{base}-fresh")
+    }
+}
+
+fn normalize_requested_bot_name(raw_name: &str, goal: &str) -> String {
+    if is_auto_generated_bot_name(raw_name) && !goal.trim().is_empty() {
+        derive_readable_name_from_goal(goal)
+    } else {
+        raw_name.trim().to_string()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -6530,4 +6666,42 @@ mod tests {
             .count();
         assert_eq!(done_count, 1, "worker_done must never be duplicated on turn end");
     }
+
+    #[test]
+    fn row46_hex_and_ellipsis_follow_up_names_are_detected_and_replaced() {
+        assert!(is_auto_generated_bot_name("b3209c1"));
+        assert!(is_auto_generated_bot_name("b3209c1-fresh-2"));
+        assert!(is_auto_generated_bot_name("6a27b0e…-fresh"));
+        assert!(is_auto_generated_bot_name("6a27b0e...-retry-3"));
+        assert!(is_auto_generated_bot_name("bot-deadbeef"));
+        assert!(is_auto_generated_bot_name(
+            "deadbeef-1234-5678-90ab-cdef12345678"
+        ));
+
+        assert!(!is_auto_generated_bot_name("Auth Reviewer"));
+        assert!(!is_auto_generated_bot_name("fix-login-fresh"));
+        assert!(!is_auto_generated_bot_name("UI Polish"));
+
+        assert_eq!(
+            follow_up_bot_name("b3209c1-fresh-2", "修复侧边栏排序问题"),
+            "修复侧边栏排序问题"
+        );
+        assert_eq!(
+            follow_up_bot_name("6a27b0e…-fresh", "Add pagination to bot timeline"),
+            "Add pagination to bot timeline"
+        );
+        assert_eq!(
+            follow_up_bot_name("Auth Reviewer-fresh-2", "Re-check token refresh"),
+            "Auth Reviewer-fresh"
+        );
+        assert_eq!(
+            normalize_requested_bot_name("6a27b0e…-fresh", "Investigate WS flicker"),
+            "Investigate WS flicker"
+        );
+        assert_eq!(
+            normalize_requested_bot_name("Auth Reviewer", "Investigate WS flicker"),
+            "Auth Reviewer"
+        );
+    }
 }
+

@@ -46,6 +46,8 @@ export const App: React.FC = () => {
     updateBotCoordinatorMode,
     fetchBotBranches,
     checkoutBotBranch,
+    fetchOlderSteps,
+    fetchBotStep,
     fetchDiff,
     steerBot,
     compactBot,
@@ -523,6 +525,8 @@ export const App: React.FC = () => {
               onRewindCheckpoint={async (checkpointId) => {
                 await rewindCheckpoint(selectedBot.id, checkpointId)
               }}
+              onLoadOlderSteps={() => fetchOlderSteps(selectedBot.id)}
+              onFetchStep={(stepId) => fetchBotStep(selectedBot.id, stepId)}
               onUpdateModel={async (model) => {
                 await updateBotModel(selectedBot.id, model)
               }}

@@ -2,16 +2,51 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   BotDiffSummary,
   BotState,
+  BotTimelineStep,
   BrowserAction,
   CreateBotRequest,
   MergeResult,
   NormalizedRect,
-  ServerEvent
+  ServerEvent,
+  StepsPageResponse
 } from '../types/protocol'
 
 const SERVER_URL_KEY = 'flock:server_url'
 const AUTH_TOKEN_KEY = 'flock:auth_token'
 const LOCAL_DEFAULT_HTTP = 'http://127.0.0.1:17420'
+
+function mergeWindowedBotUpdate(
+  prevBot: BotState,
+  incoming: BotState
+): BotState {
+  if (!prevBot.steps.length || !incoming.steps.length) {
+    return incoming
+  }
+  const incomingIds = new Set(incoming.steps.map((s) => s.id))
+  const firstIncomingIdx = prevBot.steps.findIndex(
+    (s) => s.id === incoming.steps[0].id
+  )
+  // If prevBot already held older steps preceding the incoming bounded window, preserve them
+  // so live tool streaming updates never wipe loaded history or flicker the pagination button.
+  if (firstIncomingIdx > 0) {
+    const olderPrefix = prevBot.steps
+      .slice(0, firstIncomingIdx)
+      .filter((s) => !incomingIds.has(s.id))
+    const mergedSteps = [...olderPrefix, ...incoming.steps]
+    const total = Math.max(incoming.steps_total ?? mergedSteps.length, mergedSteps.length)
+    const hasMore =
+      prevBot.steps_has_more === false
+        ? false
+        : mergedSteps.length < total
+    return {
+      ...incoming,
+      steps: mergedSteps,
+      steps_total: total,
+      steps_has_more: hasMore
+    }
+  }
+  return incoming
+}
 
 function detectDefaultServerUrl(): string {
   if (typeof window === 'undefined') return LOCAL_DEFAULT_HTTP
@@ -54,6 +89,8 @@ export function useDaemon() {
   const [connected, setConnected] = useState(false)
   const [snapshotLoaded, setSnapshotLoaded] = useState(false)
   const [bots, setBots] = useState<BotState[]>([])
+  const botsRef = useRef<BotState[]>([])
+  botsRef.current = bots
   const [terminalLogs, setTerminalLogs] = useState<Record<string, string>>({})
   const [viewportFrames, setViewportFrames] = useState<Record<string, string>>(
     {}
@@ -179,7 +216,9 @@ export function useDaemon() {
             setBots((prev) => {
               const exists = prev.some((b) => b.id === msg.bot.id)
               if (exists) {
-                return prev.map((b) => (b.id === msg.bot.id ? msg.bot : b))
+                return prev.map((b) =>
+                  b.id === msg.bot.id ? mergeWindowedBotUpdate(b, msg.bot) : b
+                )
               }
               return [msg.bot, ...prev]
             })
@@ -991,6 +1030,48 @@ export function useDaemon() {
     [apiFetch]
   )
 
+  const fetchOlderSteps = useCallback(
+    async (botId: string, limit = 60): Promise<boolean> => {
+      const currentBot = botsRef.current.find((b) => b.id === botId)
+      const beforeId = currentBot?.steps[0]?.id
+      if (!currentBot || !beforeId || !currentBot.steps_has_more) {
+        return false
+      }
+      const res = await apiFetch(
+        `/api/bots/${encodeURIComponent(botId)}/steps?before=${encodeURIComponent(beforeId)}&limit=${limit}`
+      )
+      if (!res.ok) return false
+      const page = (await res.json()) as StepsPageResponse
+      setBots((prev) =>
+        prev.map((b) => {
+          if (b.id !== botId) return b
+          const existingIds = new Set(b.steps.map((s) => s.id))
+          const freshOlder = page.steps.filter((s) => !existingIds.has(s.id))
+          const merged = [...freshOlder, ...b.steps]
+          return {
+            ...b,
+            steps: merged,
+            steps_total: Math.max(page.total, merged.length),
+            steps_has_more: page.has_more && freshOlder.length > 0
+          }
+        })
+      )
+      return page.steps.length > 0
+    },
+    [apiFetch]
+  )
+
+  const fetchBotStep = useCallback(
+    async (botId: string, stepId: string): Promise<BotTimelineStep | null> => {
+      const res = await apiFetch(
+        `/api/bots/${encodeURIComponent(botId)}/steps/${encodeURIComponent(stepId)}`
+      )
+      if (!res.ok) return null
+      return (await res.json()) as BotTimelineStep
+    },
+    [apiFetch]
+  )
+
   return {
     connected,
     snapshotLoaded,
@@ -1005,6 +1086,8 @@ export function useDaemon() {
     viewportFrames,
     createBot,
     sendMessage,
+    fetchOlderSteps,
+    fetchBotStep,
     steerBot,
     compactBot,
     clearQueue,

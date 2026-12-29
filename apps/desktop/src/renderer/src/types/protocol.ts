@@ -243,11 +243,19 @@ export interface BotState {
   context_window_override?: number | null
   reasoning_effort?: ReasoningEffort
   steps: BotTimelineStep[]
+  steps_total?: number
+  steps_has_more?: boolean
   checkpoints?: BotCheckpoint[]
   annotations: VisualAnnotation[]
   bot_highlights?: BotOverlayHighlight[]
   created_at: string
   updated_at: string
+}
+
+export interface StepsPageResponse {
+  steps: BotTimelineStep[]
+  total: number
+  has_more: boolean
 }
 
 export interface CreateBotRequest {

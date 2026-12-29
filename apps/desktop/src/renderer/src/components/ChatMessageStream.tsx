@@ -847,6 +847,11 @@ interface ChatMessageStreamProps {
   botStatus: BotStatus
   botSummary: string
   steps: BotTimelineStep[]
+  stepsTotal?: number
+  stepsHasMore?: boolean
+  loadingOlderSteps?: boolean
+  onLoadOlderSteps?: () => Promise<void>
+  onFetchStep?: (stepId: string) => Promise<BotTimelineStep | null>
   streamingThought?: string | null
   streamingReply?: string | null
   checkpoints: BotCheckpoint[]
@@ -861,6 +866,11 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = ({
   botName,
   botStatus,
   steps,
+  stepsTotal,
+  stepsHasMore,
+  loadingOlderSteps,
+  onLoadOlderSteps,
+  onFetchStep,
   streamingThought,
   streamingReply,
   checkpoints,
@@ -872,6 +882,26 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = ({
 }) => {
   const [confirmRewindId, setConfirmRewindId] = useState<string | null>(null)
   const [lightboxAtt, setLightboxAtt] = useState<StepAttachment | null>(null)
+  const [hydratingLightbox, setHydratingLightbox] = useState(false)
+
+  const handleOpenAttachment = (stepId: string, att: StepAttachment) => {
+    setLightboxAtt(att)
+    if (!att.data_url && onFetchStep) {
+      setHydratingLightbox(true)
+      void onFetchStep(stepId)
+        .then((fullStep) => {
+          const fullAtt = fullStep?.attachments?.find((a) => a.id === att.id)
+          if (fullAtt?.data_url) {
+            setLightboxAtt((curr) =>
+              curr && curr.id === att.id ? fullAtt : curr
+            )
+          }
+        })
+        .finally(() => setHydratingLightbox(false))
+    } else {
+      setHydratingLightbox(false)
+    }
+  }
 
   const isActive =
     botStatus === 'thinking' ||
@@ -912,8 +942,36 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = ({
     renderedItems.length > 0 &&
     renderedItems[renderedItems.length - 1].type === 'trace_group'
 
+  const remainingOlderCount =
+    typeof stepsTotal === 'number' && stepsTotal > steps.length
+      ? stepsTotal - steps.length
+      : null
+
   return (
     <>
+      {stepsHasMore && onLoadOlderSteps && (
+        <div className="flex justify-center py-1">
+          <button
+            type="button"
+            disabled={loadingOlderSteps}
+            onClick={() => void onLoadOlderSteps()}
+            className="inline-flex items-center gap-1.5 rounded-full border border-black/[0.08] bg-[#FAFAFA] px-3 py-1 text-[11px] font-medium text-neutral-600 transition-colors hover:bg-black/[0.04] hover:text-neutral-950 disabled:opacity-50 dark:border-white/[0.1] dark:bg-[#141417] dark:text-neutral-300 dark:hover:bg-white/[0.08] dark:hover:text-white"
+          >
+            {loadingOlderSteps ? (
+              <>
+                <Loader2 className="h-3 w-3 animate-spin" />
+                Loading earlier messages…
+              </>
+            ) : (
+              <>
+                Load earlier messages
+                {remainingOlderCount ? ` (${remainingOlderCount} more)` : ''}
+              </>
+            )}
+          </button>
+        </div>
+      )}
+
       {renderedItems.map((item, idx) => {
         const isLastItem = idx === renderedItems.length - 1
 
@@ -944,7 +1002,7 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = ({
                       <button
                         key={att.id}
                         type="button"
-                        onClick={() => setLightboxAtt(att)}
+                        onClick={() => handleOpenAttachment(step.id, att)}
                         className="group/img relative overflow-hidden rounded-lg border border-white/15 bg-white/10 dark:border-black/15 dark:bg-black/10"
                         title={`View ${att.filename}`}
                       >
@@ -1174,6 +1232,11 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = ({
                 alt={lightboxAtt.filename}
                 className="max-h-[78vh] max-w-full object-contain"
               />
+            ) : hydratingLightbox ? (
+              <div className="flex items-center gap-2 p-8 text-xs text-neutral-300">
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Loading full image…
+              </div>
             ) : (
               <div className="p-6 font-mono text-xs text-neutral-400">
                 {lightboxAtt.path}

@@ -102,10 +102,9 @@ export const PinnedTasksBar: React.FC<PinnedTasksBarProps> = ({
   const [expanded, setExpanded] = useState(false)
 
   const doneCount = tasks.filter((t) => t.status === 'done').length
-  const activeCount = tasks.filter((t) => isTaskActive(t.status)).length
-  const waitingCount = tasks.filter((t) => t.status === 'needs_input').length
+  const runningTasks = tasks.filter((t) => isTaskActive(t.status))
 
-  if (tasks.length === 0) return null
+  if (runningTasks.length === 0) return null
 
   return (
     <div className="mb-1.5 overflow-hidden rounded-lg border border-black/[0.06] bg-[#FAFAFA]/80 dark:border-white/[0.07] dark:bg-[#0F0F12]/80">
@@ -120,29 +119,16 @@ export const PinnedTasksBar: React.FC<PinnedTasksBarProps> = ({
           ) : (
             <ChevronRight className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
           )}
-          {activeCount > 0 ? (
-            <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-emerald-500" />
-          ) : doneCount === tasks.length ? (
-            <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-neutral-900 dark:text-neutral-200" />
-          ) : (
-            <ListTodo className="h-3.5 w-3.5 shrink-0 text-neutral-500" />
-          )}
+          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-emerald-500" />
           <span className="font-medium text-neutral-900 dark:text-neutral-100">
             Tasks
           </span>
           <span className="font-mono text-[10px] text-neutral-400 dark:text-neutral-500">
             {doneCount}/{tasks.length}
           </span>
-          {activeCount > 0 && (
-            <span className="rounded bg-emerald-500/12 px-1.5 py-0.25 text-[10px] font-medium text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
-              {activeCount} running
-            </span>
-          )}
-          {waitingCount > 0 && (
-            <span className="rounded bg-amber-500/15 px-1.5 py-0.25 text-[10px] font-medium text-amber-700 dark:text-amber-300">
-              {waitingCount} waiting
-            </span>
-          )}
+          <span className="rounded bg-emerald-500/12 px-1.5 py-0.25 text-[10px] font-medium text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300">
+            {runningTasks.length} running
+          </span>
         </div>
 
         <button
@@ -157,10 +143,10 @@ export const PinnedTasksBar: React.FC<PinnedTasksBarProps> = ({
         </button>
       </div>
 
-      {/* Expandable checklist */}
+      {/* Expandable checklist (running tasks only) */}
       {expanded && (
         <div className="max-h-36 overflow-y-auto border-t border-black/[0.06] px-1.5 py-1 dark:border-white/[0.06]">
-          {tasks.map((task) => (
+          {runningTasks.map((task) => (
             <div
               key={task.id}
               onClick={() => onOpenFullTask(task.id)}
@@ -168,13 +154,7 @@ export const PinnedTasksBar: React.FC<PinnedTasksBarProps> = ({
             >
               <div className="flex min-w-0 items-center gap-1.5">
                 <TaskStatusIcon status={task.status} className="h-3 w-3" />
-                <span
-                  className={`truncate ${
-                    task.status === 'done'
-                      ? 'text-neutral-500 dark:text-neutral-400'
-                      : 'font-medium text-neutral-900 dark:text-neutral-100'
-                  }`}
-                >
+                <span className="truncate font-medium text-neutral-900 dark:text-neutral-100">
                   {task.name}
                 </span>
               </div>

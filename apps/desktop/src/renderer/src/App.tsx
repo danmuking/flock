@@ -1,11 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Bot, Moon, Plus, Settings, Sun } from 'lucide-react'
+import { Moon, Plus, Settings, Sun } from 'lucide-react'
 import { useDaemon } from './hooks/useDaemon'
 import { useSettings } from './hooks/useSettings'
 import { BotSidebar } from './components/BotSidebar'
 import { BotStage, type RightPaneMode } from './components/BotStage'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { RemoteAuthGate } from './components/RemoteAuthGate'
+import flockIconUrl from './assets/flock-icon.svg'
 import type { SettingsTab } from './components/SettingsPage'
 import type { CreateBotRequest, RuntimeInfo, SkillConfig } from './types/protocol'
 
@@ -687,9 +688,12 @@ export const App: React.FC = () => {
           ) : (
             <section className="flex h-full w-full flex-col items-center justify-center bg-white px-6 dark:bg-[#09090B]">
               <div className="flex max-w-sm flex-col items-center text-center">
-                <div className="mb-4 flex h-11 w-11 items-center justify-center rounded-2xl border border-black/[0.08] bg-[#FAFAFA] text-neutral-900 dark:border-white/[0.08] dark:bg-[#141417] dark:text-neutral-100">
-                  <Bot className="h-5 w-5" />
-                </div>
+                <img
+                  src={flockIconUrl}
+                  alt="Flock"
+                  draggable={false}
+                  className="mb-4 h-12 w-12 rounded-[13px] shadow-sm"
+                />
                 <h1 className="text-xl font-semibold tracking-tight text-neutral-950 dark:text-neutral-50">
                   Welcome to Flock
                 </h1>

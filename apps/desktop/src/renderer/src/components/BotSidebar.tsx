@@ -20,6 +20,7 @@ import {
 import type { BotState, BotStatus, DeviceNode } from '../types/protocol'
 import { RuntimeIcon } from './RuntimeIcon'
 import { TaskStatusIcon } from './TaskPanel'
+import flockIconUrl from '../assets/flock-icon.svg'
 
 const MAX_VISIBLE_CHILD_TASKS = 5
 const BOT_ORDER_STORAGE_KEY = 'flock:bot_manual_order'
@@ -685,7 +686,13 @@ export const BotSidebar: React.FC<BotSidebarProps> = React.memo(({
           </button>
         </div>
 
-        <span className="pointer-events-none text-[11px] font-semibold tracking-tight text-neutral-400 dark:text-neutral-500">
+        <span className="pointer-events-none inline-flex items-center gap-1.5 text-[11px] font-semibold tracking-tight text-neutral-500 dark:text-neutral-400">
+          <img
+            src={flockIconUrl}
+            alt="Flock"
+            draggable={false}
+            className="h-4 w-4 rounded-[4px] shadow-2xs"
+          />
           Flock
         </span>
       </div>

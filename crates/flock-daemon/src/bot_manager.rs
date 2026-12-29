@@ -285,6 +285,7 @@ impl BotManager {
                         kind: "system".into(),
                         text: "Cancelled — superseded by re-dispatched task".into(),
                         attachments: vec![],
+                        reply_to: None,
                         timestamp: cancel_now,
                     };
                     old_entry.state.steps.push(cancel_step.clone());
@@ -366,6 +367,7 @@ impl BotManager {
                 kind: "user".to_string(),
                 text: trimmed_goal.clone(),
                 attachments: vec![],
+                reply_to: None,
                 timestamp: now,
             })
         } else {
@@ -574,6 +576,7 @@ impl BotManager {
                     kind: "handoff".into(),
                     text: truncate(ctx, 180),
                     attachments: vec![],
+                    reply_to: None,
                     timestamp: entry.state.updated_at,
                 };
                 entry.state.steps.push(step.clone());
@@ -1523,6 +1526,7 @@ impl BotManager {
                             subject
                         ),
                         attachments: vec![],
+                        reply_to: None,
                         timestamp: entry.state.updated_at,
                     };
                     entry.state.steps.push(step.clone());
@@ -1699,6 +1703,7 @@ impl BotManager {
                     kind: "handoff".into(),
                     text: card.clone(),
                     attachments: vec![],
+                    reply_to: None,
                     timestamp: now,
                 };
                 entry.state.steps.push(step.clone());
@@ -1955,6 +1960,7 @@ impl BotManager {
                 kind: "system".into(),
                 text: format!("Switched Git branch to `{new_branch}`"),
                 attachments: vec![],
+                reply_to: None,
                 timestamp: now,
             };
             entry.state.steps.push(step.clone());
@@ -2034,7 +2040,21 @@ impl BotManager {
         text: String,
         attachments: Vec<StepAttachment>,
     ) -> Result<(), String> {
-        if attachments.is_empty() && text.trim().eq_ignore_ascii_case("/compact") {
+        self.send_message_with_options(bot_id, text, attachments, None)
+            .await
+    }
+
+    pub async fn send_message_with_options(
+        &self,
+        bot_id: &str,
+        text: String,
+        attachments: Vec<StepAttachment>,
+        reply_to_step_id: Option<String>,
+    ) -> Result<(), String> {
+        if attachments.is_empty()
+            && reply_to_step_id.is_none()
+            && text.trim().eq_ignore_ascii_case("/compact")
+        {
             Box::pin(self.compact_bot(bot_id)).await?;
             return Ok(());
         }
@@ -2051,6 +2071,34 @@ impl BotManager {
             return Err(reason);
         }
 
+        let clean_reply_id = reply_to_step_id
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+
+        // Resolve quoted message strictly within this Bot's own timeline (server-authoritative)
+        let reply_meta = if let Some(ref target_id) = clean_reply_id {
+            let (bot_name, in_mem_target) = {
+                let map = self.bots.read().await;
+                let entry = map
+                    .get(bot_id)
+                    .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+                (
+                    entry.state.name.clone(),
+                    entry.state.steps.iter().find(|s| s.id == *target_id).cloned(),
+                )
+            };
+            let target_step = match in_mem_target {
+                Some(s) => s,
+                None => self
+                    .storage
+                    .get_step(bot_id, target_id)?
+                    .ok_or_else(|| format!("Referenced message not found: {target_id}"))?,
+            };
+            Some(crate::reply::build_reply_to(&target_step, &bot_name))
+        } else {
+            None
+        };
+
         let now = Utc::now();
         let step_id = Uuid::new_v4().to_string();
 
@@ -2063,19 +2111,22 @@ impl BotManager {
                 .get_mut(bot_id)
                 .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
             if entry.state.status.is_active() {
-                let queued_text = if !attachments.is_empty() {
+                let mut queued_text = if let Some(ref r) = reply_meta {
+                    format!("{}\n\n{text}", crate::reply::format_reply_context_prompt(r))
+                } else {
+                    text
+                };
+                if !attachments.is_empty() {
                     let att_lines: Vec<String> = attachments
                         .iter()
                         .map(|a| format!("[Attached image ({}): {}]", a.filename, a.path))
                         .collect();
-                    if text.trim().is_empty() {
-                        att_lines.join("\n")
+                    if queued_text.trim().is_empty() {
+                        queued_text = att_lines.join("\n");
                     } else {
-                        format!("{text}\n\n{}", att_lines.join("\n"))
+                        queued_text = format!("{queued_text}\n\n{}", att_lines.join("\n"));
                     }
-                } else {
-                    text
-                };
+                }
                 let now_q = Utc::now();
                 entry.state.queued_prompts.push(QueuedPrompt {
                     id: Uuid::new_v4().to_string(),
@@ -2116,6 +2167,7 @@ impl BotManager {
             kind: "user".to_string(),
             text: text.clone(),
             attachments: attachments.clone(),
+            reply_to: reply_meta.clone(),
             timestamp: now,
         };
 
@@ -2185,6 +2237,15 @@ impl BotManager {
         let mut expanded = self
             .expand_prompt_mentions(bot_id, &repo_path, &workdir, &text)
             .await;
+
+        if let Some(ref r) = reply_meta {
+            let reply_block = crate::reply::format_reply_context_prompt(r);
+            if expanded.trim().is_empty() {
+                expanded = reply_block;
+            } else {
+                expanded = format!("{reply_block}\n\n{expanded}");
+            }
+        }
 
         if !attachments.is_empty() {
             let mut att_lines = Vec::with_capacity(attachments.len());
@@ -2423,6 +2484,7 @@ impl BotManager {
                     prev_tokens
                 ),
                 attachments: vec![],
+                reply_to: None,
                 timestamp: now,
             };
             entry.state.steps.push(step.clone());
@@ -2630,6 +2692,7 @@ impl BotManager {
                 kind: "system".to_string(),
                 text: format!("Rewound workspace to before: {ckpt_label}"),
                 attachments: vec![],
+                reply_to: None,
                 timestamp: now,
             });
             entry.state.status = BotStatus::Idle;
@@ -2972,6 +3035,7 @@ impl BotManager {
                     "Denied pending Bot action".into()
                 },
                 attachments: vec![],
+                reply_to: None,
                 timestamp: Utc::now(),
             };
             entry.state.steps.push(step.clone());
@@ -3099,6 +3163,7 @@ impl BotManager {
             kind: "annotation".to_string(),
             text: step_label,
             attachments: vec![],
+            reply_to: None,
             timestamp: now,
         };
 
@@ -4129,6 +4194,7 @@ impl BotManager {
             kind: "thinking".into(),
             text: trimmed.to_string(),
             attachments: vec![],
+            reply_to: None,
             timestamp: now,
         };
         entry.state.steps.push(step.clone());
@@ -4176,6 +4242,7 @@ impl BotManager {
                         kind: if task.failed { "error" } else { "bot" }.into(),
                         text: summary,
                         attachments: vec![],
+                        reply_to: None,
                         timestamp: now,
                     };
                     existing.state.steps.push(step.clone());
@@ -4209,6 +4276,7 @@ impl BotManager {
                     kind: "system".into(),
                     text: format!("Delegated by {}: {}", parent_state.name, task.goal),
                     attachments: vec![],
+                    reply_to: None,
                     timestamp: now,
                 };
                 let child_state = BotState {
@@ -4336,6 +4404,7 @@ impl BotManager {
                         kind: "bot".into(),
                         text: signal.summary,
                         attachments: vec![],
+                        reply_to: None,
                         timestamp: now,
                     };
                     entry.state.steps.push(step.clone());
@@ -4391,6 +4460,7 @@ impl BotManager {
                     kind: kind.to_string(),
                     text,
                     attachments: vec![],
+                    reply_to: None,
                     timestamp: now,
                 };
                 entry.state.steps.push(step.clone());
@@ -6857,6 +6927,108 @@ mod tests {
             entry.state.context_window = 1000;
         }
         assert!(!manager.maybe_auto_compact(&shell_bot.id).await);
+    }
+
+    #[tokio::test]
+    async fn reply_to_historical_message_persists_truncates_and_blocks_cross_bot() {
+        let store = Arc::new(Storage::open_in_memory().unwrap());
+        let manager = BotManager::new(store.clone(), 17420);
+
+        let bot_a = manager
+            .create_bot(CreateBotRequest {
+                name: Some("Alpha".into()),
+                goal: String::new(),
+                runtime: Some(AgentRuntime::Simulated),
+                model: None,
+                context_window: None,
+                reasoning_effort: None,
+                sandbox_mode: None,
+                coordinator_mode: None,
+                parent_bot_id: None,
+                depends_on: vec![],
+                repo_path: Some(".".into()),
+                preview_url: None,
+                command: None,
+                enable_cdp: Some(false),
+                node_id: None,
+            })
+            .await
+            .unwrap();
+
+        let bot_b = manager
+            .create_bot(CreateBotRequest {
+                name: Some("Beta".into()),
+                goal: String::new(),
+                runtime: Some(AgentRuntime::Simulated),
+                model: None,
+                context_window: None,
+                reasoning_effort: None,
+                sandbox_mode: None,
+                coordinator_mode: None,
+                parent_bot_id: None,
+                depends_on: vec![],
+                repo_path: Some(".".into()),
+                preview_url: None,
+                command: None,
+                enable_cdp: Some(false),
+                node_id: None,
+            })
+            .await
+            .unwrap();
+
+        let long_text = "引用测试".repeat(160); // 640 Unicode chars (> 500)
+        let orig_a = BotTimelineStep {
+            id: "step-orig-a".into(),
+            kind: "bot".into(),
+            text: long_text,
+            attachments: vec![],
+            reply_to: None,
+            timestamp: Utc::now(),
+        };
+        let orig_b = BotTimelineStep {
+            id: "step-orig-b".into(),
+            kind: "bot".into(),
+            text: "Secret from beta".into(),
+            attachments: vec![],
+            reply_to: None,
+            timestamp: Utc::now(),
+        };
+        store.insert_step(&bot_a.id, &orig_a).unwrap();
+        store.insert_step(&bot_b.id, &orig_b).unwrap();
+
+        // Cross-Bot quote MUST be rejected
+        let cross_err = manager
+            .send_message_with_options(&bot_a.id, "Trying cross-bot".into(), vec![], Some("step-orig-b".into()))
+            .await;
+        assert!(cross_err.is_err());
+
+        // Nonexistent step quote MUST be rejected
+        let missing_err = manager
+            .send_message_with_options(&bot_a.id, "Trying missing".into(), vec![], Some("step-does-not-exist".into()))
+            .await;
+        assert!(missing_err.is_err());
+
+        // Valid quote of historical step stored only in SQLite succeeds and truncates to 500 Unicode chars
+        manager
+            .send_message_with_options(&bot_a.id, "Follow up on that".into(), vec![], Some("step-orig-a".into()))
+            .await
+            .unwrap();
+
+        let updated_a = manager.get_bot(&bot_a.id).await.unwrap();
+        let reply_step = updated_a
+            .steps
+            .iter()
+            .find(|s| s.kind == "user" && s.text == "Follow up on that")
+            .unwrap();
+        let meta = reply_step.reply_to.as_ref().unwrap();
+        assert_eq!(meta.step_id, "step-orig-a");
+        assert_eq!(meta.author_label, "Alpha");
+        assert_eq!(meta.excerpt.chars().count(), crate::reply::REPLY_EXCERPT_MAX_CHARS);
+        assert!(meta.excerpt.ends_with('…'));
+
+        // Verify SQLite persistence round-trip
+        let persisted = store.get_step(&bot_a.id, &reply_step.id).unwrap().unwrap();
+        assert_eq!(persisted.reply_to.as_ref(), Some(meta));
     }
 }
 

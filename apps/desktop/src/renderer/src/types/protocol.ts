@@ -93,6 +93,13 @@ export interface QueuedPrompt {
   created_at: string
 }
 
+export interface StepReplyTo {
+  step_id: string
+  author_label: string
+  excerpt: string
+  timestamp?: string | null
+}
+
 export interface BotTimelineStep {
   id: string
   kind:
@@ -106,6 +113,7 @@ export interface BotTimelineStep {
     | string
   text: string
   attachments?: StepAttachment[]
+  reply_to?: StepReplyTo | null
   timestamp: string
 }
 

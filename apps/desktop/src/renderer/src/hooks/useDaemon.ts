@@ -335,13 +335,15 @@ export function useDaemon() {
     (
       botId: string,
       text: string,
-      attachments?: import('../types/protocol').StepAttachment[]
+      attachments?: import('../types/protocol').StepAttachment[],
+      replyToStepId?: string
     ) =>
       send({
         type: 'send_message',
         bot_id: botId,
         text,
-        attachments: attachments ?? []
+        attachments: attachments ?? [],
+        ...(replyToStepId ? { reply_to_step_id: replyToStepId } : {})
       }),
     [send]
   )

@@ -44,6 +44,7 @@ pub fn hydrate_step_for_wire(step: &BotTimelineStep) -> BotTimelineStep {
         kind: step.kind.clone(),
         text: step.text.clone(),
         attachments,
+        reply_to: step.reply_to.clone(),
         timestamp: step.timestamp,
     }
 }
@@ -116,6 +117,7 @@ mod tests {
             kind: kind.into(),
             text: text.into(),
             attachments,
+            reply_to: None,
             timestamp: Utc::now(),
         }
     }

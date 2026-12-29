@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronRight,
   Code2,
+  CornerUpLeft,
   Crosshair,
   ExternalLink,
   Eye,
@@ -61,6 +62,7 @@ import type {
   RuntimeInfo,
   SkillConfig,
   StepAttachment,
+  StepReplyTo,
   UploadAttachmentResponse,
   VisualTraceFrame
 } from '../types/protocol'
@@ -124,7 +126,11 @@ interface BotStageProps {
   onStopBot: (botId: string) => void
   onRemoveBot: (botId: string) => void
   onRespondBotApproval: (botId: string, approve: boolean) => void
-  onSendMessage: (text: string, attachments?: StepAttachment[]) => void
+  onSendMessage: (
+    text: string,
+    attachments?: StepAttachment[],
+    replyToStepId?: string
+  ) => void
   onUploadAttachment: (
     filename: string,
     mimeType: string,
@@ -596,13 +602,74 @@ export const BotStage: React.FC<BotStageProps> = ({
   const [pendingAttachments, setPendingAttachments] = useState<
     StepAttachment[]
   >([])
+  const [replyTarget, setReplyTarget] = useState<StepReplyTo | null>(null)
+  const [highlightedStepId, setHighlightedStepId] = useState<string | null>(null)
+  const highlightTimerRef = useRef<number | null>(null)
+  const replyTargetByBotRef = useRef<Record<string, StepReplyTo | null>>({})
+  const replyTargetLatestRef = useRef<StepReplyTo | null>(replyTarget)
+  replyTargetLatestRef.current = replyTarget
   const [uploadingImage, setUploadingImage] = useState(false)
   const [dragOverComposer, setDragOverComposer] = useState(false)
   const [composerMenuOpen, setComposerMenuOpen] = useState(false)
   const [checkpointsOpen, setCheckpointsOpen] = useState(false)
   const [rewindingId, setRewindingId] = useState<string | null>(null)
 
-  // Row 17: Per-Bot isolated composer drafts (text + attachments) so switching Bots never leaks drafts
+  const handleReplyToStep = (step: BotTimelineStep) => {
+    const authorLabel =
+      step.kind === 'user'
+        ? 'You'
+        : step.kind === 'bot'
+          ? bot.name
+          : step.kind === 'annotation'
+            ? 'Visual / Diff Feedback'
+            : step.kind === 'handoff'
+              ? 'Task Handoff'
+              : step.kind === 'error'
+                ? 'Error'
+                : 'System'
+    const rawText = step.text.trim() || (step.attachments?.length ? '[Attachment]' : '')
+    const excerpt =
+      rawText.length > 160 ? `${rawText.slice(0, 159)}…` : rawText
+    setReplyTarget({
+      step_id: step.id,
+      author_label: authorLabel,
+      excerpt,
+      timestamp: step.timestamp
+    })
+    window.requestAnimationFrame(() => chatInputRef.current?.focus())
+  }
+
+  const handleJumpToStep = (stepId: string) => {
+    const container = chatScrollRef.current
+    if (!container) return
+    const escaped =
+      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(stepId)
+        : stepId.replace(/"/g, '\\"')
+    const target = container.querySelector(`[data-step-id="${escaped}"]`) as HTMLElement | null
+    if (!target) {
+      flashToast('Quoted message is not loaded yet — scroll up to load earlier history')
+      return
+    }
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    setHighlightedStepId(stepId)
+    if (highlightTimerRef.current !== null) {
+      window.clearTimeout(highlightTimerRef.current)
+    }
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedStepId((curr) => (curr === stepId ? null : curr))
+    }, 2000)
+  }
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current !== null) {
+        window.clearTimeout(highlightTimerRef.current)
+      }
+    }
+  }, [])
+
+  // Row 17: Per-Bot isolated composer drafts (text + attachments + reply target) so switching Bots never leaks drafts
   const draftsByBotRef = useRef<
     Record<string, { text: string; attachments: StepAttachment[] }>
   >({})
@@ -619,6 +686,7 @@ export const BotStage: React.FC<BotStageProps> = ({
         text: chatInputLatestRef.current,
         attachments: pendingAttachmentsLatestRef.current
       }
+      replyTargetByBotRef.current[prevId] = replyTargetLatestRef.current
       activeDraftBotIdRef.current = bot.id
       const restored = draftsByBotRef.current[bot.id] ?? {
         text: '',
@@ -626,6 +694,7 @@ export const BotStage: React.FC<BotStageProps> = ({
       }
       setChatInput(restored.text)
       setPendingAttachments(restored.attachments)
+      setReplyTarget(replyTargetByBotRef.current[bot.id] ?? null)
       setMentionTrigger(null)
       setContextPopoverOpen(false)
       lastSubmitRef.current = { text: '', at: 0 }
@@ -922,9 +991,12 @@ export const BotStage: React.FC<BotStageProps> = ({
     }
     lastSubmitRef.current = { text: msg, at: now }
     const sentAttachments = pendingAttachments
+    const sentReplyToStepId = replyTarget?.step_id
     draftsByBotRef.current[bot.id] = { text: '', attachments: [] }
+    replyTargetByBotRef.current[bot.id] = null
     setChatInput('')
     setPendingAttachments([])
+    setReplyTarget(null)
     for (const att of sentAttachments) {
       revokePreviewUrl(att.id)
     }
@@ -935,6 +1007,7 @@ export const BotStage: React.FC<BotStageProps> = ({
     }
     if (
       sentAttachments.length === 0 &&
+      !sentReplyToStepId &&
       msg.toLowerCase() === '/compact' &&
       bot.runtime !== 'shell'
     ) {
@@ -945,7 +1018,7 @@ export const BotStage: React.FC<BotStageProps> = ({
         )
       return
     }
-    onSendMessage(msg, sentAttachments)
+    onSendMessage(msg, sentAttachments, sentReplyToStepId)
   }
 
   const handleUrlSubmit = (e: React.FormEvent) => {
@@ -1449,6 +1522,9 @@ export const BotStage: React.FC<BotStageProps> = ({
                     rewindingId={rewindingId}
                     onRewindCheckpoint={handleRewind}
                     onReplyOrchestration={onReplyOrchestration}
+                    onReplyToStep={handleReplyToStep}
+                    onJumpToStep={handleJumpToStep}
+                    highlightedStepId={highlightedStepId}
                     onInspectBotDiff={(targetBotId) => {
                       onSelectBot(targetBotId)
                       setRightPane('review')
@@ -2371,6 +2447,35 @@ export const BotStage: React.FC<BotStageProps> = ({
                       }}
                     />
 
+                    {/* Quoted reply target preview bar (Orca-style) */}
+                    {replyTarget && (
+                      <div className="mx-3 mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-black/[0.07] border-l-2 border-l-neutral-500 bg-white/80 px-2.5 py-1.5 text-[11px] dark:border-white/[0.08] dark:border-l-neutral-400 dark:bg-[#16161A]">
+                        <button
+                          type="button"
+                          onClick={() => handleJumpToStep(replyTarget.step_id)}
+                          className="flex min-w-0 flex-1 items-center gap-2 text-left hover:opacity-80"
+                          title="Jump to quoted message"
+                        >
+                          <CornerUpLeft className="h-3 w-3 shrink-0 text-neutral-500 dark:text-neutral-400" />
+                          <span className="shrink-0 font-medium text-neutral-800 dark:text-neutral-200">
+                            Replying to {replyTarget.author_label}
+                          </span>
+                          <span className="min-w-0 flex-1 truncate text-neutral-500 dark:text-neutral-400">
+                            {replyTarget.excerpt}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setReplyTarget(null)}
+                          className="shrink-0 rounded p-0.5 text-neutral-400 transition-colors hover:bg-black/[0.06] hover:text-neutral-900 dark:hover:bg-white/[0.08] dark:hover:text-white"
+                          title="Cancel reply (Esc)"
+                          aria-label="Cancel reply"
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </div>
+                    )}
+
                     {/* Pending attached image thumbnails */}
                     {pendingAttachments.length > 0 && (
                       <div className="flex flex-wrap items-center gap-2 px-4 pt-2.5">
@@ -2634,6 +2739,15 @@ export const BotStage: React.FC<BotStageProps> = ({
                           ) {
                             e.preventDefault()
                             setChatInput('/compact')
+                            return
+                          }
+                          if (
+                            e.key === 'Escape' &&
+                            mentionTrigger === null &&
+                            replyTarget
+                          ) {
+                            e.preventDefault()
+                            setReplyTarget(null)
                             return
                           }
                           if (e.key === 'Enter' && !e.shiftKey) {

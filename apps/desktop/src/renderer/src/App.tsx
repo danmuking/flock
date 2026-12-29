@@ -566,8 +566,8 @@ export const App: React.FC = () => {
               onRespondBotApproval={(id, approve) =>
                 respondApproval(id, approve)
               }
-              onSendMessage={(text, attachments) =>
-                sendMessage(selectedBot.id, text, attachments)
+              onSendMessage={(text, attachments, replyToStepId) =>
+                sendMessage(selectedBot.id, text, attachments, replyToStepId)
               }
               onUploadAttachment={(filename, mimeType, dataBase64) =>
                 uploadAttachment(selectedBot.id, filename, mimeType, dataBase64)

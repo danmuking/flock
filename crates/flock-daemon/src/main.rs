@@ -10,6 +10,7 @@ mod mcp;
 mod node_client;
 mod node_hub;
 mod protocol;
+mod reply;
 mod runtimes;
 mod sandbox;
 mod scheduler;
@@ -1090,6 +1091,8 @@ async fn checkout_bot_branch_handler(
 struct MessageBotBody {
     from_bot_id: Option<String>,
     text: String,
+    #[serde(default)]
+    reply_to_step_id: Option<String>,
 }
 
 async fn message_bot_handler(
@@ -1103,7 +1106,11 @@ async fn message_bot_handler(
             .rpc(
                 &node_id,
                 "send_message",
-                serde_json::json!({ "bot_id": bot_id, "text": body.text }),
+                serde_json::json!({
+                    "bot_id": bot_id,
+                    "text": body.text,
+                    "reply_to_step_id": body.reply_to_step_id,
+                }),
             )
             .await
         {
@@ -1115,10 +1122,16 @@ async fn message_bot_handler(
                 .into_response(),
         };
     }
-    match manager
-        .message_bot(body.from_bot_id.as_deref(), &bot_id, body.text)
-        .await
-    {
+    let result = if body.from_bot_id.is_none() && body.reply_to_step_id.is_some() {
+        manager
+            .send_message_with_options(&bot_id, body.text, vec![], body.reply_to_step_id)
+            .await
+    } else {
+        manager
+            .message_bot(body.from_bot_id.as_deref(), &bot_id, body.text)
+            .await
+    };
+    match result {
         Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response(),
         Err(err) => (
             StatusCode::BAD_REQUEST,
@@ -2033,6 +2046,7 @@ async fn dispatch_command(
             bot_id,
             text,
             attachments,
+            reply_to_step_id,
         } => {
             if let Some(node_id) = hub.find_bot_node(&bot_id).await {
                 hub.rpc(
@@ -2042,13 +2056,14 @@ async fn dispatch_command(
                         "bot_id": bot_id,
                         "text": text,
                         "attachments": attachments,
+                        "reply_to_step_id": reply_to_step_id,
                     }),
                 )
                 .await?;
                 return Ok(());
             }
             manager
-                .send_message_with_attachments(&bot_id, text, attachments)
+                .send_message_with_options(&bot_id, text, attachments, reply_to_step_id)
                 .await
         }
         ClientCommand::SendTerminalInput { bot_id, data } => {

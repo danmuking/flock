@@ -203,6 +203,16 @@ pub struct QueuedPrompt {
     pub created_at: DateTime<Utc>,
 }
 
+/// Snapshot of a quoted historical message attached to a user reply (Orca-aligned).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct StepReplyTo {
+    pub step_id: String,
+    pub author_label: String,
+    pub excerpt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timestamp: Option<DateTime<Utc>>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BotTimelineStep {
     pub id: String,
@@ -210,6 +220,8 @@ pub struct BotTimelineStep {
     pub text: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub attachments: Vec<StepAttachment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reply_to: Option<StepReplyTo>,
     pub timestamp: DateTime<Utc>,
 }
 
@@ -662,6 +674,8 @@ pub enum ClientCommand {
         text: String,
         #[serde(default)]
         attachments: Vec<StepAttachment>,
+        #[serde(default)]
+        reply_to_step_id: Option<String>,
     },
     SendTerminalInput {
         bot_id: String,

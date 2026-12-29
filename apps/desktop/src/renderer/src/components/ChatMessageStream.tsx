@@ -10,6 +10,7 @@ import {
   ChevronDown,
   ChevronRight,
   Copy,
+  CornerUpLeft,
   Crosshair,
   FilePenLine,
   FileText,
@@ -884,6 +885,9 @@ interface ChatMessageStreamProps {
   rewindingId: string | null
   onRewindCheckpoint: (checkpointId: string) => Promise<void>
   onReplyOrchestration?: (replyToId: string, body: string) => Promise<void>
+  onReplyToStep?: (step: BotTimelineStep) => void
+  onJumpToStep?: (stepId: string) => void
+  highlightedStepId?: string | null
   onInspectBotDiff?: (botId: string) => void
   onOpenArtifact?: (target: string) => void
 }
@@ -904,6 +908,9 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = ({
   rewindingId,
   onRewindCheckpoint,
   onReplyOrchestration,
+  onReplyToStep,
+  onJumpToStep,
+  highlightedStepId,
   onInspectBotDiff,
   onOpenArtifact
 }) => {
@@ -1020,16 +1027,42 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = ({
           const isConfirming = ckpt && confirmRewindId === ckpt.id
           const isRewinding = ckpt && rewindingId === ckpt.id
 
+          const isHighlighted = highlightedStepId === step.id
+
           return (
             <div
               key={step.id}
+              data-step-id={step.id}
               style={
                 !isLastItem
                   ? { contentVisibility: 'auto', containIntrinsicSize: '0 72px' }
                   : undefined
               }
-              className="group flex min-w-0 flex-col items-end gap-1"
+              className={`group flex min-w-0 flex-col items-end gap-1 rounded-2xl transition-all duration-300 ${
+                isHighlighted
+                  ? 'ring-2 ring-neutral-900/25 ring-offset-2 ring-offset-white dark:ring-white/30 dark:ring-offset-[#09090B]'
+                  : ''
+              }`}
             >
+              {step.reply_to && (
+                <button
+                  type="button"
+                  onClick={() => onJumpToStep?.(step.reply_to!.step_id)}
+                  title="Jump to quoted message"
+                  className="flex max-w-[78%] min-w-0 items-start gap-1.5 rounded-lg border border-black/[0.06] border-l-2 border-l-neutral-400 bg-[#FAFAFA] px-2.5 py-1 text-left text-[11px] text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-800 dark:border-white/[0.08] dark:border-l-neutral-500 dark:bg-[#141417] dark:text-neutral-400 dark:hover:bg-[#1C1C20] dark:hover:text-neutral-200"
+                >
+                  <CornerUpLeft className="mt-0.5 h-3 w-3 shrink-0 opacity-70" />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate font-medium text-neutral-700 dark:text-neutral-300">
+                      {step.reply_to.author_label}
+                    </div>
+                    <div className="line-clamp-2 break-words [overflow-wrap:anywhere]">
+                      {step.reply_to.excerpt}
+                    </div>
+                  </div>
+                </button>
+              )}
+
               <div className="flex max-w-[84%] min-w-0 flex-col gap-2 overflow-hidden rounded-2xl rounded-tr-sm bg-neutral-950 px-4 py-2.5 text-sm text-white shadow-xs selection:bg-white/30 selection:text-white dark:bg-neutral-100 dark:text-neutral-950 dark:selection:bg-neutral-900/25 dark:selection:text-neutral-950">
                 {step.attachments && step.attachments.length > 0 && (
                   <div className="flex flex-wrap gap-1.5">
@@ -1068,42 +1101,55 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = ({
                 </div>
               </div>
 
-              {/* Per-turn Checkpoint Rewind trigger */}
-              {ckpt && (
+              {/* Per-turn Reply & Checkpoint Rewind triggers */}
+              {(ckpt || onReplyToStep) && (
                 <div className="flex items-center gap-1.5 px-1">
-                  {isConfirming ? (
-                    <div className="flex items-center gap-1.5 rounded-lg border border-amber-300/80 bg-amber-50 px-2 py-0.5 text-[10px] text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-200">
-                      <span>Restore workspace &amp; chat to before this turn?</span>
-                      <button
-                        type="button"
-                        disabled={!!isRewinding}
-                        onClick={() => {
-                          void onRewindCheckpoint(ckpt.id).finally(() =>
-                            setConfirmRewindId(null)
-                          )
-                        }}
-                        className="rounded bg-neutral-950 px-1.5 py-0.5 font-medium text-white hover:bg-neutral-800 disabled:opacity-50 dark:bg-neutral-100 dark:text-neutral-950"
-                      >
-                        {isRewinding ? 'Rewinding…' : 'Rewind'}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmRewindId(null)}
-                        className="rounded px-1 py-0.5 text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-100"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  ) : (
+                  {onReplyToStep && (
                     <button
                       type="button"
-                      onClick={() => setConfirmRewindId(ckpt.id)}
+                      onClick={() => onReplyToStep(step)}
                       className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium text-neutral-400 opacity-0 transition-all hover:bg-black/[0.05] hover:text-neutral-800 group-hover:opacity-100 dark:text-neutral-500 dark:hover:bg-white/[0.07] dark:hover:text-neutral-200"
-                      title={`Checkpoint ${ckpt.commit_sha.slice(0, 7)} — Rewind workspace to before this turn`}
+                      title="Quote & reply to this message"
                     >
-                      <RotateCcw className="h-2.5 w-2.5" />
-                      Rewind
+                      <CornerUpLeft className="h-2.5 w-2.5" />
+                      Reply
                     </button>
+                  )}
+                  {ckpt && (
+                    isConfirming ? (
+                      <div className="flex items-center gap-1.5 rounded-lg border border-amber-300/80 bg-amber-50 px-2 py-0.5 text-[10px] text-amber-900 dark:border-amber-500/30 dark:bg-amber-500/15 dark:text-amber-200">
+                        <span>Restore workspace &amp; chat to before this turn?</span>
+                        <button
+                          type="button"
+                          disabled={!!isRewinding}
+                          onClick={() => {
+                            void onRewindCheckpoint(ckpt.id).finally(() =>
+                              setConfirmRewindId(null)
+                            )
+                          }}
+                          className="rounded bg-neutral-950 px-1.5 py-0.5 font-medium text-white hover:bg-neutral-800 disabled:opacity-50 dark:bg-neutral-100 dark:text-neutral-950"
+                        >
+                          {isRewinding ? 'Rewinding…' : 'Rewind'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmRewindId(null)}
+                          className="rounded px-1 py-0.5 text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-100"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmRewindId(ckpt.id)}
+                        className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium text-neutral-400 opacity-0 transition-all hover:bg-black/[0.05] hover:text-neutral-800 group-hover:opacity-100 dark:text-neutral-500 dark:hover:bg-white/[0.07] dark:hover:text-neutral-200"
+                        title={`Checkpoint ${ckpt.commit_sha.slice(0, 7)} — Rewind workspace to before this turn`}
+                      >
+                        <RotateCcw className="h-2.5 w-2.5" />
+                        Rewind
+                      </button>
+                    )
                   )}
                 </div>
               )}
@@ -1136,15 +1182,22 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = ({
         const isOutboundCard = isHandoff || isDispatch
         const isError = step.kind === 'error'
 
+        const isHighlighted = highlightedStepId === step.id
+
         return (
           <div
             key={step.id}
+            data-step-id={step.id}
             style={
               !isLastItem
                 ? { contentVisibility: 'auto', containIntrinsicSize: '0 96px' }
                 : undefined
             }
-            className="flex min-w-0 items-start gap-3"
+            className={`group flex min-w-0 items-start gap-3 rounded-2xl transition-all duration-300 ${
+              isHighlighted
+                ? 'ring-2 ring-neutral-900/25 ring-offset-2 ring-offset-white dark:ring-white/30 dark:ring-offset-[#09090B]'
+                : ''
+            }`}
           >
             <div
               className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border ${
@@ -1194,13 +1247,26 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = ({
                           ? 'Task Handoff →'
                           : botName}
                 </span>
-                <span className="font-mono font-normal">
-                  {new Date(step.timestamp).toLocaleTimeString([], {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    second: '2-digit'
-                  })}
-                </span>
+                <div className="flex items-center gap-2">
+                  {onReplyToStep && (
+                    <button
+                      type="button"
+                      onClick={() => onReplyToStep(step)}
+                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-sans text-[10px] font-medium normal-case tracking-normal text-neutral-400 opacity-0 transition-all hover:bg-black/[0.05] hover:text-neutral-800 group-hover:opacity-100 dark:text-neutral-500 dark:hover:bg-white/[0.07] dark:hover:text-neutral-200"
+                      title="Quote & reply to this message"
+                    >
+                      <CornerUpLeft className="h-2.5 w-2.5" />
+                      Reply
+                    </button>
+                  )}
+                  <span className="font-mono font-normal">
+                    {new Date(step.timestamp).toLocaleTimeString([], {
+                      hour: '2-digit',
+                      minute: '2-digit',
+                      second: '2-digit'
+                    })}
+                  </span>
+                </div>
               </div>
 
               <MarkdownContent

@@ -216,6 +216,10 @@ impl Storage {
             "ALTER TABLE bot_steps ADD COLUMN attachments_json TEXT NOT NULL DEFAULT '[]'",
             [],
         );
+        let _ = conn.execute(
+            "ALTER TABLE bot_steps ADD COLUMN reply_to_json TEXT",
+            [],
+        );
         conn.execute_batch(
             "
             CREATE TABLE IF NOT EXISTS bot_checkpoints (
@@ -340,12 +344,45 @@ impl Storage {
     pub fn insert_step(&self, bot_id: &str, step: &BotTimelineStep) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let att_json = serde_json::to_string(&step.attachments).unwrap_or_else(|_| "[]".into());
+        let reply_json = step
+            .reply_to
+            .as_ref()
+            .and_then(|r| serde_json::to_string(r).ok());
         conn.execute(
-            "INSERT OR REPLACE INTO bot_steps (id, bot_id, kind, text, attachments_json, timestamp) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![step.id, bot_id, step.kind, step.text, att_json, step.timestamp.to_rfc3339()],
+            "INSERT OR REPLACE INTO bot_steps (id, bot_id, kind, text, attachments_json, reply_to_json, timestamp) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![step.id, bot_id, step.kind, step.text, att_json, reply_json, step.timestamp.to_rfc3339()],
         )
         .map_err(|e| format!("Failed to insert step: {e}"))?;
         Ok(())
+    }
+
+    pub fn get_step(&self, bot_id: &str, step_id: &str) -> Result<Option<BotTimelineStep>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, kind, text, COALESCE(attachments_json, '[]'), reply_to_json, timestamp FROM bot_steps WHERE bot_id = ?1 AND id = ?2 LIMIT 1",
+            )
+            .map_err(|e| e.to_string())?;
+        let mut rows = stmt
+            .query_map(params![bot_id, step_id], |row| {
+                let att_json: String = row.get(3)?;
+                let reply_json: Option<String> = row.get(4)?;
+                let ts: String = row.get(5)?;
+                Ok(BotTimelineStep {
+                    id: row.get(0)?,
+                    kind: row.get(1)?,
+                    text: row.get(2)?,
+                    attachments: serde_json::from_str(&att_json).unwrap_or_default(),
+                    reply_to: reply_json.and_then(|s| serde_json::from_str(&s).ok()),
+                    timestamp: parse_dt(&ts),
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        match rows.next() {
+            Some(Ok(step)) => Ok(Some(step)),
+            Some(Err(e)) => Err(e.to_string()),
+            None => Ok(None),
+        }
     }
 
     pub fn insert_checkpoint(
@@ -381,9 +418,13 @@ impl Storage {
         for step in steps {
             let att_json =
                 serde_json::to_string(&step.attachments).unwrap_or_else(|_| "[]".into());
+            let reply_json = step
+                .reply_to
+                .as_ref()
+                .and_then(|r| serde_json::to_string(r).ok());
             conn.execute(
-                "INSERT INTO bot_steps (id, bot_id, kind, text, attachments_json, timestamp) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![step.id, bot_id, step.kind, step.text, att_json, step.timestamp.to_rfc3339()],
+                "INSERT INTO bot_steps (id, bot_id, kind, text, attachments_json, reply_to_json, timestamp) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![step.id, bot_id, step.kind, step.text, att_json, reply_json, step.timestamp.to_rfc3339()],
             )
             .map_err(|e| format!("Failed to re-insert step: {e}"))?;
         }
@@ -1075,19 +1116,21 @@ fn map_orchestration_message_row(
 fn load_steps(conn: &Connection, bot_id: &str) -> Result<Vec<BotTimelineStep>, String> {
     let mut stmt = conn
         .prepare(
-            "SELECT id, kind, text, COALESCE(attachments_json, '[]'), timestamp FROM bot_steps WHERE bot_id = ?1 ORDER BY timestamp ASC",
+            "SELECT id, kind, text, COALESCE(attachments_json, '[]'), reply_to_json, timestamp FROM bot_steps WHERE bot_id = ?1 ORDER BY timestamp ASC",
         )
         .map_err(|e| e.to_string())?;
 
     let rows = stmt
         .query_map(params![bot_id], |row| {
             let att_json: String = row.get(3)?;
-            let ts: String = row.get(4)?;
+            let reply_json: Option<String> = row.get(4)?;
+            let ts: String = row.get(5)?;
             Ok(BotTimelineStep {
                 id: row.get(0)?,
                 kind: row.get(1)?,
                 text: row.get(2)?,
                 attachments: serde_json::from_str(&att_json).unwrap_or_default(),
+                reply_to: reply_json.and_then(|s| serde_json::from_str(&s).ok()),
                 timestamp: parse_dt(&ts),
             })
         })
@@ -1238,6 +1281,7 @@ mod tests {
                     kind: "user".into(),
                     text: "Fix header alignment".into(),
                     attachments: vec![],
+                    reply_to: None,
                     timestamp: now,
                 },
             )

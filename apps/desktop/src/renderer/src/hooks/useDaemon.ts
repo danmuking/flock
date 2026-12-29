@@ -1485,8 +1485,12 @@ export function useDaemon() {
   const dispatchJob = useCallback(
     async (
       job: JobItem,
-      opts?: { parent_bot_id?: string | null; repo_path?: string | null }
-    ): Promise<{ botId?: string }> => {
+      opts?: {
+        parent_bot_id?: string | null
+        target_bot_id?: string | null
+        repo_path?: string | null
+      }
+    ): Promise<{ botId?: string; reused?: boolean }> => {
       const res = await apiFetch(
         `/api/jobs/${encodeURIComponent(job.id)}/dispatch`,
         {
@@ -1496,13 +1500,19 @@ export function useDaemon() {
             title: job.title,
             description: job.description,
             parent_bot_id: opts?.parent_bot_id ?? null,
+            target_bot_id: opts?.target_bot_id ?? null,
             repo_path: opts?.repo_path ?? null
           })
         }
       )
       const data = await readJsonSafe(res, 'Failed to dispatch job')
       const bot = data?.bot as { id?: string } | undefined
-      return { botId: bot?.id }
+      const reusedBotId =
+        typeof data?.reused_bot_id === 'string' ? data.reused_bot_id : undefined
+      return {
+        botId: reusedBotId ?? bot?.id,
+        reused: Boolean(reusedBotId)
+      }
     },
     [apiFetch, readJsonSafe]
   )

@@ -433,23 +433,24 @@ async fn execute_tool(
             }
             let mut bots = manager.list_bots().await;
             bots.extend(hub.list_remote_bots().await);
-            let compact: Vec<Value> = bots
-                .into_iter()
-                .map(|b| {
-                    let reusable = !b.status.is_active();
-                    json!({
-                        "id": b.id,
-                        "node_id": b.node_id.unwrap_or_else(|| "hub".into()),
-                        "name": b.name,
-                        "status": b.status,
-                        "reusable": reusable,
-                        "summary": b.summary,
-                        "parent_bot_id": b.parent_bot_id,
-                        "depends_on": b.depends_on,
-                        "branch": b.branch,
-                    })
-                })
-                .collect();
+            let mut compact = Vec::with_capacity(bots.len());
+            for b in bots {
+                let node_id = b.node_id.unwrap_or_else(|| "hub".into());
+                let node_online = hub.is_node_online(&node_id).await;
+                let reusable = node_online && !b.status.is_active();
+                compact.push(json!({
+                    "id": b.id,
+                    "node_id": node_id,
+                    "node_online": node_online,
+                    "name": b.name,
+                    "status": b.status,
+                    "reusable": reusable,
+                    "summary": b.summary,
+                    "parent_bot_id": b.parent_bot_id,
+                    "depends_on": b.depends_on,
+                    "branch": b.branch,
+                }));
+            }
             Ok(json!([{ "type": "text", "text": serde_json::to_string_pretty(&compact).unwrap_or_default() }]))
         }
         "flock_spawn_bot" => {

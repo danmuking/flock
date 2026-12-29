@@ -158,6 +158,20 @@ pub async fn run_node_session_once(
         }
     });
 
+    struct AbortGuard(Vec<tokio::task::AbortHandle>);
+    impl Drop for AbortGuard {
+        fn drop(&mut self) {
+            for handle in &self.0 {
+                handle.abort();
+            }
+        }
+    }
+    let _guard = AbortGuard(vec![
+        write_task.abort_handle(),
+        mirror_task.abort_handle(),
+        heartbeat_task.abort_handle(),
+    ]);
+
     // Reader loop: handles incoming HubToNodeMessage RPCs
     while let Some(frame_res) = ws_rx.next().await {
         let frame = match frame_res {

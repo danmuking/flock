@@ -882,6 +882,7 @@ export const App: React.FC = () => {
               open={jobsOpen}
               activeBotId={selectedBot?.id ?? null}
               activeRepoPath={activeRepoPath}
+              availableBots={bots}
               onFetchJobs={fetchJobs}
               onCreateJob={createJob}
               onUpdateJob={updateJob}

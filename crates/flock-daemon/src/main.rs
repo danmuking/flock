@@ -14,6 +14,8 @@ mod node_client;
 mod node_hub;
 mod protocol;
 mod reply;
+mod routes;
+use routes::*;
 mod runtimes;
 mod sandbox;
 mod scheduler;
@@ -1281,140 +1283,6 @@ async fn list_routine_runs_handler(
     }
 }
 
-async fn list_mcp_servers_handler(State(manager): State<BotManager>) -> impl IntoResponse {
-    Json(manager.list_mcp_servers())
-}
-
-async fn create_mcp_server_handler(
-    State(manager): State<BotManager>,
-    Json(req): Json<extensions::CreateMcpServerRequest>,
-) -> impl IntoResponse {
-    match manager.create_mcp_server(req) {
-        Ok(srv) => (StatusCode::CREATED, Json(srv)).into_response(),
-        Err(err) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": err })),
-        )
-            .into_response(),
-    }
-}
-
-async fn update_mcp_server_handler(
-    State(manager): State<BotManager>,
-    Path(id): Path<String>,
-    Json(body): Json<extensions::UpdateMcpServerRequest>,
-) -> impl IntoResponse {
-    match manager.update_mcp_server(&id, body) {
-        Ok(srv) => (StatusCode::OK, Json(srv)).into_response(),
-        Err(err) => (
-            StatusCode::NOT_FOUND,
-            Json(serde_json::json!({ "error": err })),
-        )
-            .into_response(),
-    }
-}
-
-async fn get_mcp_json_handler(State(manager): State<BotManager>) -> impl IntoResponse {
-    Json(manager.export_mcp_json())
-}
-
-async fn put_mcp_json_handler(
-    State(manager): State<BotManager>,
-    Json(doc): Json<serde_json::Value>,
-) -> impl IntoResponse {
-    match manager.replace_mcp_servers_from_json(doc) {
-        Ok(list) => (StatusCode::OK, Json(list)).into_response(),
-        Err(err) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": err })),
-        )
-            .into_response(),
-    }
-}
-
-async fn probe_mcp_server_handler(
-    State(manager): State<BotManager>,
-    Path(id): Path<String>,
-) -> impl IntoResponse {
-    match manager.probe_mcp_server(&id).await {
-        Ok(res) => (StatusCode::OK, Json(res)).into_response(),
-        Err(err) => (
-            StatusCode::NOT_FOUND,
-            Json(serde_json::json!({ "error": err })),
-        )
-            .into_response(),
-    }
-}
-
-async fn delete_mcp_server_handler(
-    State(manager): State<BotManager>,
-    Path(id): Path<String>,
-) -> impl IntoResponse {
-    match manager.delete_mcp_server(&id) {
-        Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response(),
-        Err(err) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": err })),
-        )
-            .into_response(),
-    }
-}
-
-#[derive(Deserialize)]
-struct SkillsQuery {
-    repo_path: Option<String>,
-}
-
-async fn list_skills_handler(
-    State(manager): State<BotManager>,
-    Query(q): Query<SkillsQuery>,
-) -> impl IntoResponse {
-    let rp = q.repo_path.filter(|s| !s.trim().is_empty()).map(std::path::PathBuf::from);
-    Json(manager.list_skills(rp.as_ref()))
-}
-
-async fn create_skill_handler(
-    State(manager): State<BotManager>,
-    Json(req): Json<extensions::CreateSkillRequest>,
-) -> impl IntoResponse {
-    match manager.create_skill(req) {
-        Ok(sk) => (StatusCode::CREATED, Json(sk)).into_response(),
-        Err(err) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": err })),
-        )
-            .into_response(),
-    }
-}
-
-async fn update_skill_handler(
-    State(manager): State<BotManager>,
-    Path(id): Path<String>,
-    Json(req): Json<extensions::UpdateSkillRequest>,
-) -> impl IntoResponse {
-    match manager.update_skill(&id, req) {
-        Ok(sk) => (StatusCode::OK, Json(sk)).into_response(),
-        Err(err) => (
-            StatusCode::NOT_FOUND,
-            Json(serde_json::json!({ "error": err })),
-        )
-            .into_response(),
-    }
-}
-
-async fn delete_skill_handler(
-    State(manager): State<BotManager>,
-    Path(id): Path<String>,
-) -> impl IntoResponse {
-    match manager.delete_skill(&id) {
-        Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response(),
-        Err(err) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": err })),
-        )
-            .into_response(),
-    }
-}
 
 async fn merge_bot_handler(
     State(manager): State<BotManager>,
@@ -1456,355 +1324,6 @@ async fn verify_bot_handler(
         Ok(res) => (StatusCode::OK, Json(res)).into_response(),
         Err(err) => (
             StatusCode::NOT_FOUND,
-            Json(serde_json::json!({ "error": err })),
-        )
-            .into_response(),
-    }
-}
-
-async fn list_files_handler(
-    State(manager): State<BotManager>,
-    State(hub): State<NodeHub>,
-    Path(bot_id): Path<String>,
-) -> impl IntoResponse {
-    if let Some(node_id) = hub.find_bot_node(&bot_id).await {
-        return match hub
-            .rpc(
-                &node_id,
-                "list_files",
-                serde_json::json!({ "bot_id": bot_id }),
-            )
-            .await
-        {
-            Ok(val) => (StatusCode::OK, Json(val)).into_response(),
-            Err(err) => (
-                StatusCode::BAD_GATEWAY,
-                Json(serde_json::json!({ "error": err })),
-            )
-                .into_response(),
-        };
-    }
-    let workdir = match manager.get_workdir(&bot_id).await {
-        Ok(w) => w,
-        Err(err) => {
-            return (
-                StatusCode::NOT_FOUND,
-                Json(serde_json::json!({ "error": err })),
-            )
-                .into_response()
-        }
-    };
-
-    let tree_res = tokio::task::spawn_blocking(move || files::list_file_tree(&workdir))
-        .await
-        .unwrap_or_else(|e| Err(format!("File tree task failed: {e}")));
-    match tree_res {
-        Ok(tree) => (StatusCode::OK, Json(tree)).into_response(),
-        Err(err) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": err })),
-        )
-            .into_response(),
-    }
-}
-
-#[derive(Deserialize)]
-struct FilePathQuery {
-    path: String,
-}
-
-async fn read_file_handler(
-    State(manager): State<BotManager>,
-    State(hub): State<NodeHub>,
-    Path(bot_id): Path<String>,
-    Query(query): Query<FilePathQuery>,
-) -> impl IntoResponse {
-    if let Some(node_id) = hub.find_bot_node(&bot_id).await {
-        return match hub
-            .rpc(
-                &node_id,
-                "read_file",
-                serde_json::json!({ "bot_id": bot_id, "path": query.path }),
-            )
-            .await
-        {
-            Ok(val) => (StatusCode::OK, Json(val)).into_response(),
-            Err(err) => (
-                StatusCode::BAD_GATEWAY,
-                Json(serde_json::json!({ "error": err })),
-            )
-                .into_response(),
-        };
-    }
-    let (workdir, repo_path) = match manager.get_workdir_and_repo(&bot_id).await {
-        Ok(pair) => pair,
-        Err(err) => {
-            return (
-                StatusCode::NOT_FOUND,
-                Json(serde_json::json!({ "error": err })),
-            )
-                .into_response()
-        }
-    };
-
-    let rel_path = query.path;
-    let read_res = tokio::task::spawn_blocking(move || {
-        files::read_workspace_file_with_fallback(&workdir, repo_path.as_deref(), &rel_path)
-    })
-    .await
-    .unwrap_or_else(|e| Err(format!("File read task failed: {e}")));
-    match read_res {
-        Ok(res) => (StatusCode::OK, Json(res)).into_response(),
-        Err(err) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": err })),
-        )
-            .into_response(),
-    }
-}
-
-#[derive(Deserialize)]
-struct WriteFileBody {
-    path: String,
-    content: String,
-}
-
-async fn write_file_handler(
-    State(manager): State<BotManager>,
-    Path(bot_id): Path<String>,
-    Json(body): Json<WriteFileBody>,
-) -> impl IntoResponse {
-    let workdir = match manager.get_workdir(&bot_id).await {
-        Ok(w) => w,
-        Err(err) => {
-            return (
-                StatusCode::NOT_FOUND,
-                Json(serde_json::json!({ "error": err })),
-            )
-                .into_response()
-        }
-    };
-
-    match files::write_workspace_file(&workdir, &body.path, &body.content) {
-        Ok(bytes) => (
-            StatusCode::OK,
-            Json(serde_json::json!({ "ok": true, "bytes_written": bytes })),
-        )
-            .into_response(),
-        Err(err) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": err })),
-        )
-            .into_response(),
-    }
-}
-
-async fn delete_file_handler(
-    State(manager): State<BotManager>,
-    Path(bot_id): Path<String>,
-    Query(query): Query<FilePathQuery>,
-) -> impl IntoResponse {
-    let workdir = match manager.get_workdir(&bot_id).await {
-        Ok(w) => w,
-        Err(err) => {
-            return (
-                StatusCode::NOT_FOUND,
-                Json(serde_json::json!({ "error": err })),
-            )
-                .into_response()
-        }
-    };
-
-    match files::delete_workspace_file(&workdir, &query.path) {
-        Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response(),
-        Err(err) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": err })),
-        )
-            .into_response(),
-    }
-}
-
-#[derive(Deserialize)]
-struct WriteMemoryFileBody {
-    path: String,
-    content: String,
-}
-
-#[derive(Deserialize)]
-struct OptionalMemoryPathQuery {
-    path: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct DeleteMemoryFileBody {
-    path: String,
-}
-
-#[derive(Deserialize)]
-struct MemoryHistoryQuery {
-    limit: Option<usize>,
-}
-
-#[derive(Deserialize, Default)]
-struct UndoMemoryBody {
-    history_id: Option<String>,
-}
-
-async fn get_bot_memory_handler(
-    State(manager): State<BotManager>,
-    Path(bot_id): Path<String>,
-) -> impl IntoResponse {
-    let Some(bot) = manager.get_bot(&bot_id).await else {
-        return (
-            StatusCode::NOT_FOUND,
-            Json(serde_json::json!({ "error": format!("Bot '{bot_id}' not found") })),
-        )
-            .into_response();
-    };
-    match manager
-        .memory()
-        .get_snapshot(&bot.id, &bot.name, &bot.goal)
-        .await
-    {
-        Ok(snapshot) => (StatusCode::OK, Json(snapshot)).into_response(),
-        Err(err) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": err })),
-        )
-            .into_response(),
-    }
-}
-
-async fn write_bot_memory_file_handler(
-    State(manager): State<BotManager>,
-    Path(bot_id): Path<String>,
-    Json(body): Json<WriteMemoryFileBody>,
-) -> impl IntoResponse {
-    let Some(bot) = manager.get_bot(&bot_id).await else {
-        return (
-            StatusCode::NOT_FOUND,
-            Json(serde_json::json!({ "error": format!("Bot '{bot_id}' not found") })),
-        )
-            .into_response();
-    };
-    match manager
-        .memory()
-        .write_file(&bot.id, &bot.name, &bot.goal, &body.path, &body.content)
-        .await
-    {
-        Ok(snapshot) => (StatusCode::OK, Json(snapshot)).into_response(),
-        Err(err) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": err })),
-        )
-            .into_response(),
-    }
-}
-
-async fn delete_bot_memory_file_handler(
-    State(manager): State<BotManager>,
-    Path(bot_id): Path<String>,
-    Query(query): Query<OptionalMemoryPathQuery>,
-    body: Option<Json<DeleteMemoryFileBody>>,
-) -> impl IntoResponse {
-    let Some(bot) = manager.get_bot(&bot_id).await else {
-        return (
-            StatusCode::NOT_FOUND,
-            Json(serde_json::json!({ "error": format!("Bot '{bot_id}' not found") })),
-        )
-            .into_response();
-    };
-    let path = query
-        .path
-        .or_else(|| body.map(|Json(b)| b.path))
-        .unwrap_or_default();
-    if path.trim().is_empty() {
-        return (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": "Missing memory file path" })),
-        )
-            .into_response();
-    }
-    match manager
-        .memory()
-        .delete_file(&bot.id, &bot.name, &bot.goal, &path)
-        .await
-    {
-        Ok(snapshot) => (StatusCode::OK, Json(snapshot)).into_response(),
-        Err(err) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": err })),
-        )
-            .into_response(),
-    }
-}
-
-async fn tidy_bot_memory_handler(
-    State(manager): State<BotManager>,
-    Path(bot_id): Path<String>,
-) -> impl IntoResponse {
-    let Some(bot) = manager.get_bot(&bot_id).await else {
-        return (
-            StatusCode::NOT_FOUND,
-            Json(serde_json::json!({ "error": format!("Bot '{bot_id}' not found") })),
-        )
-            .into_response();
-    };
-    let res = manager
-        .memory()
-        .run_tidy(
-            &bot.id,
-            &bot.name,
-            &bot.goal,
-            bot.runtime,
-            bot.model.as_deref(),
-        )
-        .await;
-    (StatusCode::OK, Json(res)).into_response()
-}
-
-async fn list_bot_memory_history_handler(
-    State(manager): State<BotManager>,
-    Path(bot_id): Path<String>,
-    Query(query): Query<MemoryHistoryQuery>,
-) -> impl IntoResponse {
-    let limit = query.limit.unwrap_or(50).clamp(1, 200);
-    match manager.memory().list_history(&bot_id, limit) {
-        Ok(history) => (
-            StatusCode::OK,
-            Json(serde_json::json!({ "history": history })),
-        )
-            .into_response(),
-        Err(err) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": err })),
-        )
-            .into_response(),
-    }
-}
-
-async fn undo_bot_memory_handler(
-    State(manager): State<BotManager>,
-    Path(bot_id): Path<String>,
-    body: Option<Json<UndoMemoryBody>>,
-) -> impl IntoResponse {
-    let Some(bot) = manager.get_bot(&bot_id).await else {
-        return (
-            StatusCode::NOT_FOUND,
-            Json(serde_json::json!({ "error": format!("Bot '{bot_id}' not found") })),
-        )
-            .into_response();
-    };
-    let history_id = body.and_then(|Json(b)| b.history_id);
-    match manager
-        .memory()
-        .undo(&bot.id, &bot.name, &bot.goal, history_id.as_deref())
-        .await
-    {
-        Ok(snapshot) => (StatusCode::OK, Json(snapshot)).into_response(),
-        Err(err) => (
-            StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "error": err })),
         )
             .into_response(),
@@ -2287,216 +1806,6 @@ async fn send_dispatch_follow_up_handler(
     }
 }
 
-async fn list_jobs_handler(State(jobs): State<JobService>) -> impl IntoResponse {
-    match jobs.list_all().await {
-        Ok(resp) => (StatusCode::OK, Json(serde_json::json!(resp))).into_response(),
-        Err(err) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({ "error": err })),
-        )
-            .into_response(),
-    }
-}
-
-async fn create_job_handler(
-    State(jobs): State<JobService>,
-    Json(req): Json<crate::jobs::CreateJobRequest>,
-) -> impl IntoResponse {
-    match jobs.create_local_job(req) {
-        Ok(job) => (StatusCode::CREATED, Json(serde_json::json!(job))).into_response(),
-        Err(err) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": err })),
-        )
-            .into_response(),
-    }
-}
-
-async fn update_job_handler(
-    State(jobs): State<JobService>,
-    Path(id): Path<String>,
-    Json(req): Json<crate::jobs::UpdateJobRequest>,
-) -> impl IntoResponse {
-    match jobs.update_local_job(&id, req) {
-        Ok(job) => (StatusCode::OK, Json(serde_json::json!(job))).into_response(),
-        Err(err) if err.contains("not found") => (
-            StatusCode::NOT_FOUND,
-            Json(serde_json::json!({ "error": err })),
-        )
-            .into_response(),
-        Err(err) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": err })),
-        )
-            .into_response(),
-    }
-}
-
-async fn delete_job_handler(
-    State(jobs): State<JobService>,
-    Path(id): Path<String>,
-) -> impl IntoResponse {
-    match jobs.delete_local_job(&id) {
-        Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "deleted": id }))).into_response(),
-        Err(err) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": err })),
-        )
-            .into_response(),
-    }
-}
-
-#[derive(Debug, Default, Deserialize)]
-struct DispatchJobRequest {
-    #[serde(default)]
-    title: Option<String>,
-    #[serde(default)]
-    description: Option<String>,
-    #[serde(default)]
-    parent_bot_id: Option<String>,
-    #[serde(default)]
-    repo_path: Option<String>,
-    #[serde(default)]
-    runtime: Option<crate::protocol::AgentRuntime>,
-    #[serde(default)]
-    model: Option<String>,
-}
-
-async fn dispatch_job_handler(
-    State(state): State<AppState>,
-    Path(id): Path<String>,
-    body: Option<Json<DispatchJobRequest>>,
-) -> impl IntoResponse {
-    let req = body.map(|Json(b)| b).unwrap_or_default();
-    let local_job = state.jobs.get_local_job(&id).ok().flatten();
-    let title = local_job
-        .as_ref()
-        .map(|j| j.title.clone())
-        .or(req.title)
-        .unwrap_or_else(|| format!("Job {id}"));
-    let description = local_job
-        .as_ref()
-        .map(|j| j.description.clone())
-        .or(req.description)
-        .unwrap_or_default();
-    let goal = if description.trim().is_empty() {
-        title.clone()
-    } else {
-        format!("{title}\n\n{description}")
-    };
-
-    match state
-        .manager
-        .create_bot(CreateBotRequest {
-            name: Some(title.chars().take(48).collect()),
-            goal,
-            runtime: req.runtime,
-            model: req.model,
-            parent_bot_id: req.parent_bot_id,
-            repo_path: req.repo_path,
-            ..Default::default()
-        })
-        .await
-    {
-        Ok(bot) => {
-            let updated_job = if local_job.is_some() {
-                state
-                    .jobs
-                    .update_local_job(
-                        &id,
-                        crate::jobs::UpdateJobRequest {
-                            title: None,
-                            description: None,
-                            status: Some("in_progress".into()),
-                            priority: None,
-                            labels: None,
-                            linked_bot_id: Some(bot.id.clone()),
-                        },
-                    )
-                    .ok()
-            } else {
-                None
-            };
-            (
-                StatusCode::CREATED,
-                Json(serde_json::json!({ "bot": bot, "job": updated_job })),
-            )
-                .into_response()
-        }
-        Err(err) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": err })),
-        )
-            .into_response(),
-    }
-}
-
-async fn list_job_sources_handler(State(jobs): State<JobService>) -> impl IntoResponse {
-    match jobs.list_sources() {
-        Ok(sources) => (
-            StatusCode::OK,
-            Json(serde_json::json!({
-                "sources": sources,
-                "providers": crate::jobs::provider_catalog(),
-            })),
-        )
-            .into_response(),
-        Err(err) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(serde_json::json!({ "error": err })),
-        )
-            .into_response(),
-    }
-}
-
-async fn create_job_source_handler(
-    State(jobs): State<JobService>,
-    Json(req): Json<crate::jobs::CreateJobSourceRequest>,
-) -> impl IntoResponse {
-    match jobs.create_source(req) {
-        Ok(src) => (StatusCode::CREATED, Json(serde_json::json!(src))).into_response(),
-        Err(err) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": err })),
-        )
-            .into_response(),
-    }
-}
-
-async fn update_job_source_handler(
-    State(jobs): State<JobService>,
-    Path(id): Path<String>,
-    Json(req): Json<crate::jobs::UpdateJobSourceRequest>,
-) -> impl IntoResponse {
-    match jobs.update_source(&id, req) {
-        Ok(src) => (StatusCode::OK, Json(serde_json::json!(src))).into_response(),
-        Err(err) if err.contains("not found") => (
-            StatusCode::NOT_FOUND,
-            Json(serde_json::json!({ "error": err })),
-        )
-            .into_response(),
-        Err(err) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": err })),
-        )
-            .into_response(),
-    }
-}
-
-async fn delete_job_source_handler(
-    State(jobs): State<JobService>,
-    Path(id): Path<String>,
-) -> impl IntoResponse {
-    match jobs.delete_source(&id) {
-        Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "deleted": id }))).into_response(),
-        Err(err) => (
-            StatusCode::BAD_REQUEST,
-            Json(serde_json::json!({ "error": err })),
-        )
-            .into_response(),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2812,6 +2121,168 @@ mod tests {
                 "Direct edit/patch/internal subagent must be blocked in Strict mode: {blocked}"
             );
         }
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn cross_node_dispatch_send_conflict_and_offline_degrade() {
+        let hub_storage = Arc::new(Storage::open_in_memory().unwrap());
+        let hub_manager = BotManager::new(hub_storage.clone(), 0);
+        let hub_scheduler = RoutineScheduler::new(hub_storage.clone(), hub_manager.clone());
+        let hub_usage = UsageService::new(hub_manager.clone(), hub_manager.events_sender());
+        let hub_jobs = JobService::new(hub_storage.clone());
+        let hub = NodeHub::new(Some("Hub".into()));
+        let app = build_router(AppState {
+            manager: hub_manager.clone(),
+            scheduler: hub_scheduler,
+            hub: hub.clone(),
+            usage: hub_usage,
+            jobs: hub_jobs.clone(),
+            auth_token: Some("hub-secret".into()),
+            web_dir: None,
+        });
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let mac_storage = Arc::new(Storage::open_in_memory().unwrap());
+        let mac_manager = BotManager::new(mac_storage, 0);
+        let ws_url = node_client::build_node_ws_url(&format!("http://{addr}"), Some("hub-secret"));
+        let mac_cfg = node_client::NodeClientConfig {
+            hub_url: format!("http://{addr}"),
+            auth_token: Some("hub-secret".into()),
+            node_id: "mac-worker-node".into(),
+            name: "Mac Worker".into(),
+            default_workdir: Some("/tmp".into()),
+        };
+        let mac_mgr_clone = mac_manager.clone();
+        let node_task = tokio::spawn(async move {
+            let _ = node_client::run_node_session_once(&ws_url, &mac_cfg, mac_mgr_clone).await;
+        });
+
+        let client = reqwest::Client::new();
+        let base = format!("http://{addr}");
+        let mut online = false;
+        for _ in 0..40 {
+            let nodes: Vec<crate::protocol::DeviceNode> = client
+                .get(format!("{base}/api/nodes"))
+                .header(header::AUTHORIZATION, "Bearer hub-secret")
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if nodes.iter().any(|n| n.id == "mac-worker-node" && n.online) {
+                online = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        assert!(online, "remote node must register online");
+
+        // 1. Create an idle Simulated worker on the remote node
+        let remote_worker: serde_json::Value = client
+            .post(format!("{base}/api/bots"))
+            .header(header::AUTHORIZATION, "Bearer hub-secret")
+            .json(&serde_json::json!({
+                "name": "RemoteWorker",
+                "goal": "",
+                "runtime": "simulated",
+                "node_id": "mac-worker-node",
+                "repo_path": "/tmp",
+                "enable_cdp": false
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let worker_id = remote_worker["id"].as_str().unwrap().to_string();
+
+        // Wait for Hub bot cache to reflect remote worker
+        let mut found_on_hub = false;
+        for _ in 0..40 {
+            if hub.find_bot_node(&worker_id).await.as_deref() == Some("mac-worker-node") {
+                found_on_hub = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        assert!(found_on_hub, "hub must route remote worker id to mac-worker-node");
+
+        // 2. Forward follow-up dispatch over Hub -> Node RPC
+        let disp_res = client
+            .post(format!("{base}/api/dispatches/{worker_id}/send"))
+            .header(header::AUTHORIZATION, "Bearer hub-secret")
+            .json(&serde_json::json!({ "prompt": "Run cross-node follow-up" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(disp_res.status(), StatusCode::OK);
+
+        // 3. Competing follow-up while remote worker is active must return 409 CONFLICT
+        let conflict_res = client
+            .post(format!("{base}/api/dispatches/{worker_id}/send"))
+            .header(header::AUTHORIZATION, "Bearer hub-secret")
+            .json(&serde_json::json!({ "prompt": "Competing follow-up" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(conflict_res.status(), StatusCode::CONFLICT);
+
+        // Wait for remote Simulated worker to finish cleanly
+        let mut settled = false;
+        for _ in 0..80 {
+            if let Some(b) = mac_manager.get_bot(&worker_id).await {
+                if !b.status.is_active() {
+                    settled = true;
+                    break;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(settled, "remote worker must complete cross-node follow-up without hanging");
+
+        // 4. Create a local Job and dispatch it to reuse the settled remote worker
+        let job = hub_jobs
+            .create_local_job(crate::jobs::CreateJobRequest {
+                source_id: Some("local".into()),
+                title: "Fix remote issue".into(),
+                description: "Reuse RemoteWorker".into(),
+                priority: Some("high".into()),
+                labels: vec![],
+            })
+            .unwrap();
+        let job_disp = client
+            .post(format!("{base}/api/jobs/{}/dispatch", job.id))
+            .header(header::AUTHORIZATION, "Bearer hub-secret")
+            .json(&serde_json::json!({ "target_bot_id": worker_id }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(job_disp.status(), StatusCode::OK);
+        let job_body: serde_json::Value = job_disp.json().await.unwrap();
+        assert_eq!(job_body["reused_bot_id"].as_str(), Some(worker_id.as_str()));
+        assert_eq!(job_body["job"]["status"].as_str(), Some("in_progress"));
+        assert_eq!(job_body["job"]["linked_bot_id"].as_str(), Some(worker_id.as_str()));
+
+        // 5. Drop remote node connection and verify Hub stops routing to the offline worker
+        node_task.abort();
+        let mut detached = false;
+        for _ in 0..40 {
+            if hub.find_bot_node(&worker_id).await.is_none() {
+                detached = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+        }
+        assert!(detached, "offline node worker must no longer resolve as routable on Hub");
 
         server.abort();
     }

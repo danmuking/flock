@@ -226,13 +226,27 @@ impl NodeHub {
         bots
     }
 
-    /// Returns the owning remote `node_id` if `bot_id` lives on a connected remote node.
+    /// Returns true if the given node ID is local Hub or an online remote node.
+    pub async fn is_node_online(&self, node_id: &str) -> bool {
+        if node_id == LOCAL_HUB_NODE_ID || node_id == "hub" {
+            return true;
+        }
+        let guard = self.inner.read().await;
+        guard.nodes.get(node_id).is_some_and(|n| n.info.online)
+    }
+
+    /// Returns the owning remote `node_id` if `bot_id` lives on an online connected remote node.
     pub async fn find_bot_node(&self, bot_id: &str) -> Option<String> {
         let guard = self.inner.read().await;
-        guard
+        let node_id = guard
             .remote_bots
             .get(bot_id)
-            .and_then(|b| b.node_id.clone())
+            .and_then(|b| b.node_id.clone())?;
+        if guard.nodes.get(&node_id).is_some_and(|n| n.info.online) {
+            Some(node_id)
+        } else {
+            None
+        }
     }
 
     /// Resolves a user/MCP-supplied `node_id` (ID, display name, or OS hint such as `"macos"`/`"mac"`)

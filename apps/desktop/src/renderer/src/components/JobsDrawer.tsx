@@ -23,10 +23,18 @@ import type {
   JobStatus
 } from '../types/protocol'
 
+interface DispatchTargetBotOption {
+  id: string
+  name: string
+  status: string
+  node_id?: string | null
+}
+
 interface JobsDrawerProps {
   open: boolean
   activeBotId?: string | null
   activeRepoPath?: string | null
+  availableBots?: DispatchTargetBotOption[]
   onFetchJobs: () => Promise<JobsListResponse>
   onCreateJob: (req: {
     title: string
@@ -40,8 +48,12 @@ interface JobsDrawerProps {
   onDeleteJob: (id: string) => Promise<void>
   onDispatchJob: (
     job: JobItem,
-    opts?: { parent_bot_id?: string | null; repo_path?: string | null }
-  ) => Promise<{ botId?: string }>
+    opts?: {
+      parent_bot_id?: string | null
+      target_bot_id?: string | null
+      repo_path?: string | null
+    }
+  ) => Promise<{ botId?: string; reused?: boolean }>
   onCreateJobSource: (req: {
     kind: string
     name: string
@@ -67,6 +79,7 @@ export const JobsDrawer: React.FC<JobsDrawerProps> = ({
   open,
   activeBotId,
   activeRepoPath,
+  availableBots = [],
   onFetchJobs,
   onCreateJob,
   onUpdateJob,
@@ -86,10 +99,19 @@ export const JobsDrawer: React.FC<JobsDrawerProps> = ({
   const [errors, setErrors] = useState<JobSourceError[]>([])
   const [statusFilter, setStatusFilter] = useState<'all' | JobStatus>('all')
   const [sourceFilter, setSourceFilter] = useState<string>('all')
+  const [dispatchTargetBotId, setDispatchTargetBotId] = useState<string>('')
   const [newTitle, setNewTitle] = useState('')
   const [newPriority, setNewPriority] = useState<JobPriority>('normal')
   const [busyId, setBusyId] = useState<string | null>(null)
   const [bannerError, setBannerError] = useState<string | null>(null)
+
+  const idleBots = useMemo(
+    () =>
+      availableBots.filter(
+        (b) => b.status !== 'thinking' && b.status !== 'coding' && b.status !== 'inspecting_ui'
+      ),
+    [availableBots]
+  )
 
   // New pluggable source form state
   const [sourceKind, setSourceKind] = useState<'github' | 'webhook'>('github')
@@ -184,6 +206,7 @@ export const JobsDrawer: React.FC<JobsDrawerProps> = ({
     try {
       const res = await onDispatchJob(job, {
         parent_bot_id: activeBotId ?? null,
+        target_bot_id: dispatchTargetBotId || null,
         repo_path: activeRepoPath ?? null
       })
       if (job.writable) {
@@ -330,6 +353,27 @@ export const JobsDrawer: React.FC<JobsDrawerProps> = ({
 
         {view === 'jobs' ? (
           <>
+            {idleBots.length > 0 && (
+              <div className="flex items-center justify-between gap-2 border-b border-black/[0.06] bg-[#FAFAFA] px-4 py-1.5 text-[11px] dark:border-white/[0.06] dark:bg-[#0F0F12]">
+                <span className="text-neutral-500 dark:text-neutral-400">
+                  Dispatch target
+                </span>
+                <select
+                  value={dispatchTargetBotId}
+                  onChange={(e) => setDispatchTargetBotId(e.target.value)}
+                  className="max-w-[220px] truncate rounded-md border border-black/[0.08] bg-white px-2 py-0.5 text-[11px] text-neutral-800 outline-none dark:border-white/[0.1] dark:bg-[#17171A] dark:text-neutral-200"
+                  aria-label="Dispatch target"
+                >
+                  <option value="">New Worker Bot</option>
+                  {idleBots.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      Reuse: {b.name}
+                      {b.node_id && b.node_id !== 'hub' ? ` (${b.node_id})` : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
             {/* Quick-add Todo */}
             <form
               onSubmit={(e) => void handleAddJob(e)}

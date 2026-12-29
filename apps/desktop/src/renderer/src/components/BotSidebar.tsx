@@ -423,16 +423,20 @@ export const BotSidebar: React.FC<BotSidebarProps> = React.memo(({
                   )}
                 </button>
               )}
-              {isActive ||
-              bot.status === 'needs_input' ||
-              bot.status === 'error' ? (
-                <TaskStatusIcon status={bot.status} className="h-3 w-3" />
-              ) : (
-                <span
-                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${status.dot}`}
-                  title={status.label}
-                />
-              )}
+              <span
+                className="flex h-3.5 w-3.5 shrink-0 items-center justify-center"
+                title={status.label}
+              >
+                {isActive ||
+                bot.status === 'needs_input' ||
+                bot.status === 'error' ? (
+                  <TaskStatusIcon status={bot.status} className="h-3 w-3" />
+                ) : (
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${status.dot}`}
+                  />
+                )}
+              </span>
               <RuntimeIcon runtime={bot.runtime} className="h-3 w-3 shrink-0" />
               <span
                 className={`truncate text-[11.5px] ${

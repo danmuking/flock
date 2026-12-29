@@ -55,10 +55,10 @@ pub(super) fn build_lead_turn_reminder(
     match mode {
         CoordinatorMode::Direct => user_prompt.to_string(),
         CoordinatorMode::Strict => format!(
-            "[FLOCK STRICT MANAGER — bot_id={bot_id}: NEVER edit files, run builds/tests, or use internal Task tools directly. Delegate ALL repo work via flock_spawn_bot(parent_bot_id=\"{bot_id}\", ...) or POST http://127.0.0.1:{daemon_port}/api/bots, then end your turn immediately.]\n\n{user_prompt}"
+            "[FLOCK STRICT MANAGER — bot_id={bot_id}: NEVER edit files, run builds/tests, or use internal Task tools directly. For follow-up work on an existing idle/done Worker listed below, REUSE it via flock_dispatch_send(target_id=\"<worker_id>\", prompt=\"...\", from_bot_id=\"{bot_id}\") instead of spawning a duplicate. For brand-new tasks, use flock_spawn_bot(parent_bot_id=\"{bot_id}\", ...) or POST http://127.0.0.1:{daemon_port}/api/bots, then end your turn immediately.]\n\n{user_prompt}"
         ),
         CoordinatorMode::CoordinatorFirst => format!(
-            "[FLOCK COORDINATOR — bot_id={bot_id}: Prefer delegating code changes, investigations, and tests via flock_spawn_bot(parent_bot_id=\"{bot_id}\", ...) instead of doing hands-on coding yourself.]\n\n{user_prompt}"
+            "[FLOCK COORDINATOR — bot_id={bot_id}: For follow-up work on an existing idle/done Worker, prefer reusing it via flock_dispatch_send(target_id=\"<worker_id>\", prompt=\"...\", from_bot_id=\"{bot_id}\"); for new tasks, delegate via flock_spawn_bot(parent_bot_id=\"{bot_id}\", ...) instead of coding yourself.]\n\n{user_prompt}"
         ),
     }
 }
@@ -181,6 +181,12 @@ pub(super) fn format_single_orchestration_mail(
             "Reply to wake this worker: flock_reply_message(reply_to_id=\"{}\", body=\"...\")",
             msg.id
         ));
+    } else if msg.kind == "worker_done" {
+        if let Some(worker_id) = msg.from_bot_id.as_deref().filter(|s| !s.trim().is_empty()) {
+            lines.push(format!(
+                "Reuse this worker for follow-ups (keeps worktree & session): flock_dispatch_send(target_id=\"{worker_id}\", prompt=\"...\")"
+            ));
+        }
     }
     lines.join("\n")
 }

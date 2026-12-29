@@ -293,6 +293,18 @@ async fn dispatch_node_rpc(
             let summary = manager.get_diff(&bot_id).await?;
             serde_json::to_value(summary).map_err(|e| e.to_string())
         }
+        "dispatch_send" => {
+            let target_id = req_str(&payload, "target_id")?;
+            let prompt = req_str(&payload, "prompt")?;
+            let from_bot_id = payload
+                .get("from_bot_id")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            let dispatch = manager
+                .claim_dispatch_follow_up(&target_id, prompt, from_bot_id)
+                .await?;
+            serde_json::to_value(dispatch).map_err(|e| e.to_string())
+        }
         "list_bot_steps" => {
             let bot_id = req_str(&payload, "bot_id")?;
             let before = payload.get("before").and_then(|v| v.as_str());

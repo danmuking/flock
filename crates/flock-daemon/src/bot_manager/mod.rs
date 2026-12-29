@@ -316,11 +316,23 @@ impl BotManager {
             (record, follow_up_prompt)
         };
 
-        // Send message to the existing worker (uses `--resume <cli_session_id>` + same worktree!)
+        // Send message to the existing worker (uses `--resume <cli_session_id>` + same worktree!).
+        // Pass `skip_active_queue = true` because we just atomically claimed this idle worker
+        // and transitioned it to `Thinking` above to fence concurrent follow-ups.
         if let Err(err) = self
-            .send_message_with_options(&worker_bot_id, worker_prompt, vec![], None)
+            .send_message_internal(&worker_bot_id, worker_prompt, vec![], None, true)
             .await
         {
+            {
+                let mut map = self.bots.write().await;
+                if let Some(entry) = map.get_mut(&worker_bot_id) {
+                    entry.state.status = BotStatus::Error;
+                    entry.state.summary = format!("Follow-up failed: {}", truncate(&err, 80));
+                    entry.state.updated_at = Utc::now();
+                    let _ = self.storage.upsert_bot(&entry.state);
+                    self.emit_bot_updated(&entry.state);
+                }
+            }
             let _ = self.storage.settle_dispatch(
                 &dispatch.id,
                 "failed",
@@ -332,6 +344,44 @@ impl BotManager {
         }
 
         Ok(dispatch)
+    }
+
+    /// Builds a compact roster of idle/done child workers owned by `lead_bot_id` so the Lead Bot
+    /// naturally reuses existing workers via `flock_dispatch_send` instead of spawning duplicates.
+    pub(super) async fn build_reusable_workers_context(&self, lead_bot_id: &str) -> Option<String> {
+        let map = self.bots.read().await;
+        let mut candidates: Vec<_> = map
+            .values()
+            .filter(|entry| {
+                entry.state.parent_bot_id.as_deref() == Some(lead_bot_id)
+                    && !entry.state.status.is_active()
+            })
+            .collect();
+        if candidates.is_empty() {
+            return None;
+        }
+        candidates.sort_by_key(|a| std::cmp::Reverse(a.state.updated_at));
+        candidates.truncate(8);
+
+        let mut lines = vec![
+            "[REUSABLE WORKER BOTS — prefer `flock_dispatch_send(target_id, prompt)` for follow-up work on these workers instead of `flock_spawn_bot`]:".to_string(),
+        ];
+        for entry in candidates {
+            let b = &entry.state;
+            let branch = b.branch.as_deref().unwrap_or("-");
+            let resumable = entry.cli_session_id.is_some();
+            let summary = truncate(&b.summary, 96);
+            lines.push(format!(
+                "- {} (id={}, status={}, branch={}, resumable={}): {}",
+                b.name,
+                b.id,
+                b.status.as_str(),
+                branch,
+                resumable,
+                summary
+            ));
+        }
+        Some(lines.join("\n"))
     }
 
     /// Lists durable dispatches for a Bot (as worker or parent) with derived live `liveness`
@@ -2436,6 +2486,18 @@ impl BotManager {
         attachments: Vec<StepAttachment>,
         reply_to_step_id: Option<String>,
     ) -> Result<(), String> {
+        self.send_message_internal(bot_id, text, attachments, reply_to_step_id, false)
+            .await
+    }
+
+    async fn send_message_internal(
+        &self,
+        bot_id: &str,
+        text: String,
+        attachments: Vec<StepAttachment>,
+        reply_to_step_id: Option<String>,
+        skip_active_queue: bool,
+    ) -> Result<(), String> {
         if attachments.is_empty()
             && reply_to_step_id.is_none()
             && text.trim().eq_ignore_ascii_case("/compact")
@@ -2490,7 +2552,7 @@ impl BotManager {
         // Capture a non-destructive Git checkpoint of the worktree BEFORE this user turn runs
         // Serial Turn Queue (Orca-aligned): if this Bot is actively running a turn,
         // queue the prompt FIFO instead of spawning a competing turn.
-        {
+        if !skip_active_queue {
             let mut map = self.bots.write().await;
             let entry = map
                 .get_mut(bot_id)
@@ -2648,6 +2710,15 @@ impl BotManager {
                 .await
             {
                 expanded = format!("{mem_block}\n\n{expanded}");
+            }
+        }
+
+        if is_top_level_lead
+            && runtime != AgentRuntime::Simulated
+            && coordinator_mode != CoordinatorMode::Direct
+        {
+            if let Some(reusable_block) = self.build_reusable_workers_context(bot_id).await {
+                expanded = format!("{reusable_block}\n\n{expanded}");
             }
         }
 

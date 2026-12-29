@@ -2228,9 +2228,42 @@ async fn list_bot_dispatches_handler(
 
 async fn send_dispatch_follow_up_handler(
     State(manager): State<BotManager>,
+    State(hub): State<NodeHub>,
     Path(target_id): Path<String>,
     Json(body): Json<DispatchFollowUpBody>,
 ) -> impl IntoResponse {
+    if let Some(node_id) = hub.find_bot_node(&target_id).await {
+        return match hub
+            .rpc(
+                &node_id,
+                "dispatch_send",
+                serde_json::json!({
+                    "target_id": target_id,
+                    "prompt": body.prompt,
+                    "from_bot_id": body.from_bot_id,
+                }),
+            )
+            .await
+        {
+            Ok(val) => (StatusCode::OK, Json(val)).into_response(),
+            Err(err) if err.starts_with("CONFLICT:") => (
+                StatusCode::CONFLICT,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response(),
+            Err(err) if err.contains("not found") => (
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response(),
+            Err(err) => (
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response(),
+        };
+    }
+
     match manager
         .claim_dispatch_follow_up(&target_id, body.prompt, body.from_bot_id)
         .await

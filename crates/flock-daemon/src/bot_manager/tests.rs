@@ -1410,7 +1410,16 @@ async fn orca_dispatch_reuse_session_persistence_and_busy_conflict() {
         );
     }
 
-    // 3. Claim follow-up dispatch on idle worker -> succeeds & records bot_dispatches
+    // 3. Reusable workers context includes the idle child worker
+    let ctx = manager
+        .build_reusable_workers_context(&lead.id)
+        .await
+        .expect("idle child worker should be surfaced in reusable workers context");
+    assert!(ctx.contains(&worker.id));
+    assert!(ctx.contains("AuthWorker"));
+    assert!(ctx.contains("flock_dispatch_send"));
+
+    // 4. Claim follow-up dispatch on idle worker -> succeeds, does NOT deadlock in queued_prompts, and records bot_dispatches
     let disp1 = manager
         .claim_dispatch_follow_up(
             &worker.id,
@@ -1422,7 +1431,16 @@ async fn orca_dispatch_reuse_session_persistence_and_busy_conflict() {
     assert_eq!(disp1.worker_bot_id, worker.id);
     assert_eq!(disp1.status, "active");
 
-    // 4. Concurrent follow-up while worker is still active -> rejected with CONFLICT
+    {
+        let map = manager.bots.read().await;
+        let entry = map.get(&worker.id).unwrap();
+        assert!(
+            entry.state.queued_prompts.is_empty(),
+            "claimed follow-up must execute immediately instead of deadlocking in queued_prompts"
+        );
+    }
+
+    // 5. Concurrent follow-up while worker is still active -> rejected with CONFLICT
     let conflict = manager
         .claim_dispatch_follow_up(
             &disp1.id,
@@ -1433,7 +1451,43 @@ async fn orca_dispatch_reuse_session_persistence_and_busy_conflict() {
     assert!(conflict.is_err());
     assert!(conflict.unwrap_err().starts_with("CONFLICT:"));
 
-    // 5. List dispatches returns derived liveness
+    // 6. List dispatches returns derived liveness
     let dispatches = manager.list_bot_dispatches(&worker.id, 50).await.unwrap();
     assert!(dispatches.iter().any(|d| d.id == disp1.id && d.liveness == "active"));
+
+    // 7. Wait for Simulated worker to actually finish the follow-up turn (proving no hang)
+    let mut finished = false;
+    for _ in 0..60 {
+        if let Some(b) = manager.get_bot(&worker.id).await {
+            if !b.status.is_active() {
+                finished = true;
+                break;
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    assert!(finished, "reused worker must complete its follow-up turn instead of hanging in Thinking");
+
+    // 8. WORKER_DONE mail card includes flock_dispatch_send reuse hint
+    let mail = OrchestrationMessage {
+        id: "msg-1".into(),
+        from_bot_id: Some(worker.id.clone()),
+        to_bot_id: lead.id.clone(),
+        kind: "worker_done".into(),
+        subject: "AuthWorker finished".into(),
+        body: "Added unit tests".into(),
+        outcome: Some("succeeded".into()),
+        dispatch_id: Some(disp1.id.clone()),
+        files_modified: vec!["src/auth.rs".into()],
+        report_path: None,
+        reply_to_id: None,
+        status: "pending".into(),
+        created_at: Utc::now(),
+        delivered_at: None,
+    };
+    let mut names = HashMap::new();
+    names.insert(worker.id.clone(), "AuthWorker".into());
+    let formatted = format_single_orchestration_mail(&mail, &names);
+    assert!(formatted.contains("flock_dispatch_send"));
+    assert!(formatted.contains(&worker.id));
 }

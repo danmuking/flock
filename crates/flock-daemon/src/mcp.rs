@@ -413,11 +413,14 @@ async fn execute_tool(
                     let compact: Vec<Value> = bots
                         .into_iter()
                         .map(|b| {
+                            let status_str = b.get("status").and_then(|v| v.as_str()).unwrap_or("");
+                            let reusable = !matches!(status_str, "thinking" | "working");
                             json!({
                                 "id": b.get("id"),
                                 "node_id": b.get("node_id").and_then(|v| v.as_str()).unwrap_or("hub"),
                                 "name": b.get("name"),
                                 "status": b.get("status"),
+                                "reusable": reusable,
                                 "summary": b.get("summary"),
                                 "parent_bot_id": b.get("parent_bot_id"),
                                 "depends_on": b.get("depends_on"),
@@ -433,11 +436,13 @@ async fn execute_tool(
             let compact: Vec<Value> = bots
                 .into_iter()
                 .map(|b| {
+                    let reusable = !b.status.is_active();
                     json!({
                         "id": b.id,
                         "node_id": b.node_id.unwrap_or_else(|| "hub".into()),
                         "name": b.name,
                         "status": b.status,
+                        "reusable": reusable,
                         "summary": b.summary,
                         "parent_bot_id": b.parent_bot_id,
                         "depends_on": b.depends_on,
@@ -609,6 +614,42 @@ async fn execute_tool(
                 .get("from_bot_id")
                 .and_then(|v| v.as_str())
                 .map(|s| s.to_string());
+
+            if let Some(node_id) = hub.find_bot_node(target_id).await {
+                let val = hub
+                    .rpc(
+                        &node_id,
+                        "dispatch_send",
+                        json!({
+                            "target_id": target_id,
+                            "prompt": prompt,
+                            "from_bot_id": from_bot_id,
+                        }),
+                    )
+                    .await?;
+                return Ok(json!([{
+                    "type": "text",
+                    "text": serde_json::to_string_pretty(&val).unwrap_or_default()
+                }]));
+            }
+            if let Some(upstream) = hub.upstream() {
+                if manager.get_bot(target_id).await.is_none() {
+                    let val = upstream
+                        .post_json(
+                            &format!("/api/dispatches/{target_id}/send"),
+                            &json!({
+                                "prompt": prompt,
+                                "from_bot_id": from_bot_id,
+                            }),
+                        )
+                        .await?;
+                    return Ok(json!([{
+                        "type": "text",
+                        "text": serde_json::to_string_pretty(&val).unwrap_or_default()
+                    }]));
+                }
+            }
+
             let dispatch = manager
                 .claim_dispatch_follow_up(target_id, prompt.to_string(), from_bot_id)
                 .await?;

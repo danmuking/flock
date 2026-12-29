@@ -380,6 +380,7 @@ export interface McpServerConfig {
   args: string[]
   url?: string | null
   env: Record<string, string>
+  headers?: Record<string, string>
   enabled: boolean
   builtin?: boolean
   created_at: string
@@ -392,6 +393,7 @@ export interface CreateMcpServerRequest {
   args?: string[]
   url?: string
   env?: Record<string, string>
+  headers?: Record<string, string>
 }
 
 export interface UpdateMcpServerRequest {
@@ -401,6 +403,7 @@ export interface UpdateMcpServerRequest {
   args?: string[]
   url?: string
   env?: Record<string, string>
+  headers?: Record<string, string>
   enabled?: boolean
 }
 

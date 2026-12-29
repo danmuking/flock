@@ -180,6 +180,7 @@ impl Storage {
                 args_json TEXT NOT NULL DEFAULT '[]',
                 url TEXT,
                 env_json TEXT NOT NULL DEFAULT '{}',
+                headers_json TEXT NOT NULL DEFAULT '{}',
                 enabled INTEGER NOT NULL DEFAULT 1,
                 created_at TEXT NOT NULL
             );
@@ -223,6 +224,10 @@ impl Storage {
         );
         let _ = conn.execute(
             "ALTER TABLE bot_steps ADD COLUMN reply_to_json TEXT",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE mcp_servers ADD COLUMN headers_json TEXT NOT NULL DEFAULT '{}'",
             [],
         );
         conn.execute_batch(
@@ -897,11 +902,12 @@ impl Storage {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let args_json = serde_json::to_string(&srv.args).unwrap_or_else(|_| "[]".into());
         let env_json = serde_json::to_string(&srv.env).unwrap_or_else(|_| "{}".into());
+        let headers_json = serde_json::to_string(&srv.headers).unwrap_or_else(|_| "{}".into());
         conn.execute(
             "
             INSERT INTO mcp_servers (
-                id, name, transport, command, args_json, url, env_json, enabled, created_at
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+                id, name, transport, command, args_json, url, env_json, headers_json, enabled, created_at
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
             ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name,
                 transport = excluded.transport,
@@ -909,6 +915,7 @@ impl Storage {
                 args_json = excluded.args_json,
                 url = excluded.url,
                 env_json = excluded.env_json,
+                headers_json = excluded.headers_json,
                 enabled = excluded.enabled
             ",
             params![
@@ -919,6 +926,7 @@ impl Storage {
                 args_json,
                 srv.url,
                 env_json,
+                headers_json,
                 if srv.enabled { 1 } else { 0 },
                 srv.created_at.to_rfc3339(),
             ],
@@ -938,7 +946,7 @@ impl Storage {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
             .prepare(
-                "SELECT id, name, transport, command, args_json, url, env_json, enabled, created_at
+                "SELECT id, name, transport, command, args_json, url, env_json, headers_json, enabled, created_at
                  FROM mcp_servers ORDER BY created_at ASC",
             )
             .map_err(|e| e.to_string())?;
@@ -946,8 +954,9 @@ impl Storage {
             .query_map([], |row| {
                 let args_json: String = row.get(4)?;
                 let env_json: String = row.get(6)?;
-                let enabled: i64 = row.get(7)?;
-                let created: String = row.get(8)?;
+                let headers_json: String = row.get(7)?;
+                let enabled: i64 = row.get(8)?;
+                let created: String = row.get(9)?;
                 Ok(crate::extensions::McpServerConfig {
                     id: row.get(0)?,
                     name: row.get(1)?,
@@ -956,6 +965,7 @@ impl Storage {
                     args: serde_json::from_str(&args_json).unwrap_or_default(),
                     url: row.get(5)?,
                     env: serde_json::from_str(&env_json).unwrap_or_default(),
+                    headers: serde_json::from_str(&headers_json).unwrap_or_default(),
                     enabled: enabled != 0,
                     builtin: false,
                     created_at: parse_dt(&created),

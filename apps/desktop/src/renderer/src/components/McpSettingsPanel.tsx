@@ -127,6 +127,7 @@ export const McpSettingsPanel: React.FC<McpSettingsPanelProps> = ({
   const [argsText, setArgsText] = useState('')
   const [url, setUrl] = useState('')
   const [envRows, setEnvRows] = useState<EnvRow[]>([])
+  const [headerRows, setHeaderRows] = useState<EnvRow[]>([])
   const [formError, setFormError] = useState<string | null>(null)
 
   // Raw mcp.json state
@@ -176,6 +177,7 @@ export const McpSettingsPanel: React.FC<McpSettingsPanelProps> = ({
     setEnvRows(
       (preset?.envKeys ?? []).map((key) => ({ key, value: '' }))
     )
+    setHeaderRows([])
     setEditing('new')
   }
 
@@ -189,6 +191,9 @@ export const McpSettingsPanel: React.FC<McpSettingsPanelProps> = ({
     setUrl(srv.url ?? '')
     setEnvRows(
       Object.entries(srv.env ?? {}).map(([key, value]) => ({ key, value }))
+    )
+    setHeaderRows(
+      Object.entries(srv.headers ?? {}).map(([key, value]) => ({ key, value }))
     )
     setEditing(srv)
   }
@@ -215,6 +220,13 @@ export const McpSettingsPanel: React.FC<McpSettingsPanelProps> = ({
       }
     }
 
+    const headers: Record<string, string> = {}
+    for (const row of headerRows) {
+      if (row.key.trim()) {
+        headers[row.key.trim()] = row.value
+      }
+    }
+
     setBusy(true)
     setFormError(null)
     try {
@@ -233,7 +245,8 @@ export const McpSettingsPanel: React.FC<McpSettingsPanelProps> = ({
           command: transport === 'stdio' ? command.trim() : undefined,
           args,
           url: transport === 'http' ? url.trim() : undefined,
-          env
+          env,
+          headers: transport === 'http' ? headers : {}
         })
       } else if (editing) {
         await onUpdateMcpServer(editing.id, {
@@ -242,7 +255,8 @@ export const McpSettingsPanel: React.FC<McpSettingsPanelProps> = ({
           command: transport === 'stdio' ? command.trim() : '',
           args,
           url: transport === 'http' ? url.trim() : '',
-          env
+          env,
+          headers: transport === 'http' ? headers : {}
         })
       }
       setEditing(null)
@@ -553,6 +567,75 @@ export const McpSettingsPanel: React.FC<McpSettingsPanelProps> = ({
                         }
                         className="rounded p-1 text-neutral-400 hover:text-rose-500"
                         title="Remove variable"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {/* HTTP Auth Headers Editor */}
+              {transport === 'http' && (
+                <div className="flex flex-col gap-1.5 pt-1">
+                  <div className="flex items-center justify-between">
+                    <span className="flex items-center gap-1 text-[11px] font-medium text-neutral-600 dark:text-neutral-400">
+                      <KeyRound className="h-3 w-3" />
+                      HTTP Headers
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setHeaderRows((rows) => [
+                          ...rows,
+                          {
+                            key: rows.length === 0 ? 'Authorization' : '',
+                            value: ''
+                          }
+                        ])
+                      }
+                      className="rounded px-1.5 py-0.5 text-[10px] font-medium text-neutral-500 hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+                    >
+                      + Add Header
+                    </button>
+                  </div>
+
+                  {headerRows.map((row, idx) => (
+                    <div key={idx} className="flex items-center gap-1.5">
+                      <input
+                        value={row.key}
+                        onChange={(e) =>
+                          setHeaderRows((prev) =>
+                            prev.map((r, i) =>
+                              i === idx ? { ...r, key: e.target.value } : r
+                            )
+                          )
+                        }
+                        placeholder="Header (e.g. Authorization)"
+                        className="w-44 rounded-lg border border-black/[0.09] bg-white px-2.5 py-1 font-mono text-[11px] text-neutral-950 focus:outline-none dark:border-white/[0.09] dark:bg-[#0B0B0E] dark:text-neutral-100"
+                      />
+                      <input
+                        type="password"
+                        value={row.value}
+                        onChange={(e) =>
+                          setHeaderRows((prev) =>
+                            prev.map((r, i) =>
+                              i === idx ? { ...r, value: e.target.value } : r
+                            )
+                          )
+                        }
+                        placeholder="Bearer <token>"
+                        className="flex-1 rounded-lg border border-black/[0.09] bg-white px-2.5 py-1 font-mono text-[11px] text-neutral-950 focus:outline-none dark:border-white/[0.09] dark:bg-[#0B0B0E] dark:text-neutral-100"
+                      />
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setHeaderRows((prev) =>
+                            prev.filter((_, i) => i !== idx)
+                          )
+                        }
+                        className="rounded p-1 text-neutral-400 hover:text-rose-500"
+                        title="Remove header"
                       >
                         <X className="h-3 w-3" />
                       </button>

@@ -24,6 +24,9 @@ pub struct McpServerConfig {
     /// Optional environment variables passed to stdio server
     #[serde(default)]
     pub env: HashMap<String, String>,
+    /// Optional HTTP headers sent with HTTP/SSE MCP requests (e.g. Authorization: Bearer ...)
+    #[serde(default)]
+    pub headers: HashMap<String, String>,
     pub enabled: bool,
     #[serde(default)]
     pub builtin: bool,
@@ -40,6 +43,8 @@ pub struct CreateMcpServerRequest {
     pub url: Option<String>,
     #[serde(default)]
     pub env: HashMap<String, String>,
+    #[serde(default)]
+    pub headers: HashMap<String, String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -50,6 +55,7 @@ pub struct UpdateMcpServerRequest {
     pub args: Option<Vec<String>>,
     pub url: Option<String>,
     pub env: Option<HashMap<String, String>>,
+    pub headers: Option<HashMap<String, String>>,
     pub enabled: Option<bool>,
 }
 
@@ -110,6 +116,7 @@ pub fn builtin_flock_mcp(port: u16) -> McpServerConfig {
         args: vec![],
         url: Some(format!("http://127.0.0.1:{port}/mcp")),
         env: HashMap::new(),
+        headers: HashMap::new(),
         enabled: true,
         builtin: true,
         created_at: Utc::now(),
@@ -595,11 +602,16 @@ pub fn build_acp_mcp_servers(servers: &[McpServerConfig]) -> Vec<serde_json::Val
     for srv in servers.iter().filter(|s| s.enabled) {
         if srv.transport == "http" {
             if let Some(url) = &srv.url {
+                let headers_arr: Vec<serde_json::Value> = srv
+                    .headers
+                    .iter()
+                    .map(|(k, v)| serde_json::json!({ "name": k, "value": v }))
+                    .collect();
                 out.push(serde_json::json!({
                     "type": "http",
                     "name": srv.name,
                     "url": url,
-                    "headers": [],
+                    "headers": headers_arr,
                 }));
             }
         } else if let Some(cmd) = &srv.command {
@@ -746,6 +758,7 @@ pub fn make_mcp_server(req: CreateMcpServerRequest) -> McpServerConfig {
         args: req.args,
         url: req.url.filter(|s| !s.trim().is_empty()),
         env: req.env,
+        headers: req.headers,
         enabled: true,
         builtin: false,
         created_at: Utc::now(),
@@ -779,6 +792,9 @@ pub fn export_mcp_json(servers: &[McpServerConfig]) -> serde_json::Value {
             if let Some(url) = &srv.url {
                 entry.insert("url".into(), serde_json::json!(url));
             }
+            if !srv.headers.is_empty() {
+                entry.insert("headers".into(), serde_json::json!(srv.headers));
+            }
         } else {
             if let Some(cmd) = &srv.command {
                 entry.insert("command".into(), serde_json::json!(cmd));
@@ -806,6 +822,7 @@ pub struct ParsedMcpJsonEntry {
     pub args: Vec<String>,
     pub url: Option<String>,
     pub env: HashMap<String, String>,
+    pub headers: HashMap<String, String>,
     pub enabled: bool,
 }
 
@@ -868,6 +885,21 @@ pub fn parse_mcp_json(doc: &serde_json::Value) -> Result<Vec<ParsedMcpJsonEntry>
             }
         }
 
+        let mut headers = HashMap::new();
+        if let Some(hdr_obj) = obj.get("headers").and_then(|v| v.as_object()) {
+            for (k, v) in hdr_obj {
+                let hk = k.trim();
+                if hk.is_empty() {
+                    continue;
+                }
+                let hv = v
+                    .as_str()
+                    .map(|s| s.to_string())
+                    .unwrap_or_else(|| v.to_string());
+                headers.insert(hk.to_string(), hv);
+            }
+        }
+
         let disabled = obj
             .get("disabled")
             .and_then(|v| v.as_bool())
@@ -890,6 +922,7 @@ pub fn parse_mcp_json(doc: &serde_json::Value) -> Result<Vec<ParsedMcpJsonEntry>
             args,
             url,
             env,
+            headers,
             enabled: !disabled,
         });
     }
@@ -940,7 +973,16 @@ async fn probe_http_mcp(srv: &McpServerConfig) -> McpProbeResult {
         "params": {}
     });
 
-    match client.post(url).json(&req_body).send().await {
+    let mut req = client.post(url).json(&req_body);
+    for (k, v) in &srv.headers {
+        let hk = k.trim();
+        if hk.is_empty() {
+            continue;
+        }
+        req = req.header(hk, v.as_str());
+    }
+
+    match req.send().await {
         Ok(resp) => {
             if !resp.status().is_success() {
                 return McpProbeResult {
@@ -1214,6 +1256,7 @@ mod tests {
                 args: e.args,
                 url: e.url,
                 env: e.env,
+                headers: e.headers,
                 enabled: e.enabled,
                 builtin: false,
                 created_at: Utc::now(),
@@ -1259,6 +1302,7 @@ mod tests {
                 args: vec!["-y".into(), "gh".into()],
                 url: None,
                 env: HashMap::new(),
+                headers: HashMap::new(),
                 enabled: true,
                 builtin: false,
                 created_at: Utc::now(),
@@ -1271,6 +1315,7 @@ mod tests {
                 args: vec![],
                 url: Some("https://mcp.linear.app/mcp".into()),
                 env: HashMap::new(),
+                headers: HashMap::new(),
                 enabled: true,
                 builtin: false,
                 created_at: Utc::now(),
@@ -1298,6 +1343,54 @@ mod tests {
         assert_ne!(compute_mcp_digest(&host_servers), compute_mcp_digest(&filtered));
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn http_mcp_headers_roundtrip_json_and_acp() {
+        let doc = serde_json::json!({
+            "mcpServers": {
+                "iwiki": {
+                    "url": "https://iwiki.example.com/mcp",
+                    "headers": {
+                        "Authorization": "Bearer secret-test-token",
+                        "X-Tenant": "acme"
+                    }
+                }
+            }
+        });
+        let parsed = parse_mcp_json(&doc).unwrap();
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(
+            parsed[0].headers.get("Authorization").map(String::as_str),
+            Some("Bearer secret-test-token")
+        );
+
+        let srv = McpServerConfig {
+            id: "srv-iwiki".into(),
+            name: parsed[0].name.clone(),
+            transport: parsed[0].transport.clone(),
+            command: None,
+            args: vec![],
+            url: parsed[0].url.clone(),
+            env: HashMap::new(),
+            headers: parsed[0].headers.clone(),
+            enabled: true,
+            builtin: false,
+            created_at: Utc::now(),
+        };
+
+        let exported = export_mcp_json(std::slice::from_ref(&srv));
+        assert_eq!(
+            exported["mcpServers"]["iwiki"]["headers"]["Authorization"],
+            "Bearer secret-test-token"
+        );
+
+        let acp = build_acp_mcp_servers(std::slice::from_ref(&srv));
+        assert_eq!(acp.len(), 1);
+        let hdrs = acp[0]["headers"].as_array().unwrap();
+        assert_eq!(hdrs.len(), 2);
+        assert!(hdrs.iter().any(|h| h["name"] == "Authorization" && h["value"] == "Bearer secret-test-token"));
+        assert!(hdrs.iter().any(|h| h["name"] == "X-Tenant" && h["value"] == "acme"));
     }
 
     #[test]

@@ -3172,6 +3172,9 @@ impl BotManager {
         if let Some(env) = req.env {
             srv.env = env;
         }
+        if let Some(headers) = req.headers {
+            srv.headers = headers;
+        }
         if let Some(enabled) = req.enabled {
             srv.enabled = enabled;
         }
@@ -3214,6 +3217,7 @@ impl BotManager {
                 args: entry.args,
                 url: entry.url,
                 env: entry.env,
+                headers: entry.headers,
                 enabled: entry.enabled,
                 builtin: false,
                 created_at: prev.map(|p| p.created_at).unwrap_or_else(Utc::now),

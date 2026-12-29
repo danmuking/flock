@@ -73,10 +73,8 @@ import {
 } from '../types/protocol'
 import { useVoiceInput } from '../hooks/useVoiceInput'
 import { getModelsForRuntime } from '../utils/models'
-import { AnnotationCanvas } from './AnnotationCanvas'
 import { ChatMessageStream } from './ChatMessageStream'
-import { CodeWorkspace } from './CodeWorkspace'
-import { DiffViewer } from './DiffViewer'
+import { ErrorBoundary } from './ErrorBoundary'
 import { UiSelect, type UiSelectOption } from './UiSelect'
 import {
   buildMentionOptions,
@@ -84,7 +82,25 @@ import {
   MentionPopover
 } from './MentionPopover'
 import { PinnedTasksBar, TasksInspectorPane } from './TaskPanel'
-import { TerminalPane } from './TerminalPane'
+
+const AnnotationCanvas = React.lazy(() =>
+  import('./AnnotationCanvas').then((m) => ({ default: m.AnnotationCanvas }))
+)
+const CodeWorkspace = React.lazy(() =>
+  import('./CodeWorkspace').then((m) => ({ default: m.CodeWorkspace }))
+)
+const DiffViewer = React.lazy(() =>
+  import('./DiffViewer').then((m) => ({ default: m.DiffViewer }))
+)
+const TerminalPane = React.lazy(() =>
+  import('./TerminalPane').then((m) => ({ default: m.TerminalPane }))
+)
+
+const PaneLoadingFallback: React.FC<{ label?: string }> = ({ label }) => (
+  <div className="flex h-full w-full items-center justify-center bg-white text-xs text-neutral-400 dark:bg-[#09090B] dark:text-neutral-500">
+    {label ? `Loading ${label}…` : 'Loading…'}
+  </div>
+)
 
 export type RightPaneMode = 'hidden' | 'tasks' | 'review' | 'preview' | 'code'
 
@@ -1478,12 +1494,16 @@ export const BotStage: React.FC<BotStageProps> = ({
           {centerTab === 'terminal' ? (
             <div className="flex-1 overflow-hidden p-3">
               <div className="h-full overflow-hidden rounded-xl border border-slate-200 dark:border-white/10">
-                <TerminalPane
-                  log={terminalLog}
-                  theme={theme}
-                  onInput={onSendTerminalInput}
-                  onResize={onResizeTerminal}
-                />
+                <ErrorBoundary label="Terminal" resetKey={bot.id}>
+                  <React.Suspense fallback={<PaneLoadingFallback label="Terminal" />}>
+                    <TerminalPane
+                      log={terminalLog}
+                      theme={theme}
+                      onInput={onSendTerminalInput}
+                      onResize={onResizeTerminal}
+                    />
+                  </React.Suspense>
+                </ErrorBoundary>
               </div>
             </div>
           ) : (
@@ -3063,6 +3083,8 @@ export const BotStage: React.FC<BotStageProps> = ({
             </div>
 
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <ErrorBoundary label="Inspector" resetKey={`${bot.id}:${rightPane}`}>
+            <React.Suspense fallback={<PaneLoadingFallback label={rightPane} />}>
             {rightPane === 'tasks' ? (
               <TasksInspectorPane
                 parentBot={rootBot}
@@ -3442,6 +3464,8 @@ export const BotStage: React.FC<BotStageProps> = ({
                 />
               </div>
             )}
+            </React.Suspense>
+            </ErrorBoundary>
             </div>
           </aside>
         )}

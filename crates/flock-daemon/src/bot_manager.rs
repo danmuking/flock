@@ -151,9 +151,29 @@ impl BotManager {
         let _ = self.events.send(event);
     }
 
+    /// Broadcasts a wire-safe windowed `BotUpdated` event without cloning full step history.
+    pub(crate) fn emit_bot_updated(&self, state: &BotState) {
+        let windowed = crate::steps_window::window_bot_state(
+            state,
+            crate::steps_window::DEFAULT_STEPS_WINDOW_LIMIT,
+        );
+        let _ = self.events.send(ServerEvent::BotUpdated { bot: windowed });
+    }
+
     pub async fn list_bots(&self) -> Vec<BotState> {
         let map = self.bots.read().await;
         let mut list: Vec<BotState> = map.values().map(|e| e.state.clone()).collect();
+        list.sort_by_key(|a| std::cmp::Reverse(a.created_at));
+        list
+    }
+
+    /// Returns all Bots already windowed for wire transmission, avoiding full-history cloning.
+    pub async fn list_bots_windowed(&self, limit: usize) -> Vec<BotState> {
+        let map = self.bots.read().await;
+        let mut list: Vec<BotState> = map
+            .values()
+            .map(|e| crate::steps_window::window_bot_state(&e.state, limit))
+            .collect();
         list.sort_by_key(|a| std::cmp::Reverse(a.created_at));
         list
     }
@@ -2134,8 +2154,7 @@ impl BotManager {
                     created_at: now_q,
                 });
                 entry.state.updated_at = now_q;
-                let snapshot = entry.state.clone();
-                let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
+                self.emit_bot_updated(&entry.state);
                 return Ok(());
             }
         }
@@ -2216,10 +2235,9 @@ impl BotManager {
             if inject_lead_preamble {
                 entry.lead_preamble_injected = true;
             }
-            let snapshot = entry.state.clone();
-            let _ = self.storage.upsert_bot(&snapshot);
+            let _ = self.storage.upsert_bot(&entry.state);
             let _ = self.storage.insert_step(bot_id, &step);
-            let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
+            self.emit_bot_updated(&entry.state);
             (
                 entry.state.name.clone(),
                 PathBuf::from(&entry.state.repo_path),
@@ -4474,10 +4492,9 @@ impl BotManager {
                     entry.state.summary = sum;
                 }
                 entry.state.updated_at = now;
-                let snapshot = entry.state.clone();
-                let _ = self.storage.upsert_bot(&snapshot);
+                let _ = self.storage.upsert_bot(&entry.state);
                 let _ = self.storage.insert_step(bot_id, &step);
-                let _ = self.events.send(ServerEvent::BotUpdated { bot: snapshot });
+                self.emit_bot_updated(&entry.state);
             }
         }
         if reached_done || reached_error {

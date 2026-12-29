@@ -51,7 +51,7 @@ pub fn hydrate_step_for_wire(step: &BotTimelineStep) -> BotTimelineStep {
 
 /// Returns a wire-safe bounded copy of `BotState` containing the latest `limit` steps,
 /// with `steps_total` and `steps_has_more` populated and oversized inline attachment
-/// `data_url`s stripped (without ever dropping user QA `kind` or `text`).
+/// `data_url`s stripped (without ever cloning steps outside the window).
 pub fn window_bot_state(bot: &BotState, limit: usize) -> BotState {
     let total = bot.steps.len();
     let keep = limit.max(1);
@@ -60,11 +60,47 @@ pub fn window_bot_state(bot: &BotState, limit: usize) -> BotState {
         .iter()
         .map(hydrate_step_for_wire)
         .collect();
-    let mut out = bot.clone();
-    out.steps = windowed_steps;
-    out.steps_total = total;
-    out.steps_has_more = start > 0;
-    out
+    BotState {
+        id: bot.id.clone(),
+        node_id: bot.node_id.clone(),
+        name: bot.name.clone(),
+        goal: bot.goal.clone(),
+        runtime: bot.runtime.clone(),
+        model: bot.model.clone(),
+        sandbox_mode: bot.sandbox_mode,
+        coordinator_mode: bot.coordinator_mode,
+        status: bot.status,
+        summary: bot.summary.clone(),
+        parent_bot_id: bot.parent_bot_id.clone(),
+        depends_on: bot.depends_on.clone(),
+        repo_path: bot.repo_path.clone(),
+        workdir: bot.workdir.clone(),
+        branch: bot.branch.clone(),
+        is_worktree: bot.is_worktree,
+        preview_url: bot.preview_url.clone(),
+        cdp_connected: bot.cdp_connected,
+        cdp_port: bot.cdp_port,
+        pending_approval: bot.pending_approval.clone(),
+        rate_limited: bot.rate_limited,
+        diff_files: bot.diff_files,
+        diff_additions: bot.diff_additions,
+        diff_deletions: bot.diff_deletions,
+        queued_prompts: bot.queued_prompts.clone(),
+        streaming_thought: bot.streaming_thought.clone(),
+        streaming_reply: bot.streaming_reply.clone(),
+        context_tokens: bot.context_tokens,
+        context_window: bot.context_window,
+        context_window_override: bot.context_window_override,
+        reasoning_effort: bot.reasoning_effort,
+        steps: windowed_steps,
+        steps_total: total.max(bot.steps_total),
+        steps_has_more: start > 0 || bot.steps_has_more,
+        checkpoints: bot.checkpoints.clone(),
+        annotations: bot.annotations.clone(),
+        bot_highlights: bot.bot_highlights.clone(),
+        created_at: bot.created_at,
+        updated_at: bot.updated_at,
+    }
 }
 
 /// Returns an older page of steps strictly preceding `before_step_id` (or the latest `limit`

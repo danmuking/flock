@@ -14,7 +14,34 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   build: {
     outDir: resolve(__dirname, 'dist-web'),
-    emptyOutDir: true
+    emptyOutDir: true,
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes('node_modules')) return undefined
+          if (
+            id.includes('@codemirror') ||
+            id.includes('@uiw/react-codemirror') ||
+            id.includes('@lezer')
+          ) {
+            return 'vendor-codemirror'
+          }
+          if (id.includes('@xterm')) {
+            return 'vendor-xterm'
+          }
+          if (id.includes('lucide-react')) {
+            return 'vendor-icons'
+          }
+          if (id.includes('marked')) {
+            return 'vendor-markdown'
+          }
+          if (id.includes('react-dom') || id.includes('/react/')) {
+            return 'vendor-react'
+          }
+          return undefined
+        }
+      }
+    }
   },
   server: {
     port: 5173

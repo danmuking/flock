@@ -1,16 +1,33 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Bot, Moon, Plus, Settings, Sun } from 'lucide-react'
 import { useDaemon } from './hooks/useDaemon'
 import { useSettings } from './hooks/useSettings'
 import { BotSidebar } from './components/BotSidebar'
 import { BotStage, type RightPaneMode } from './components/BotStage'
-import { NewBotModal } from './components/NewBotModal'
-import { SettingsPage, type SettingsTab } from './components/SettingsPage'
+import { ErrorBoundary } from './components/ErrorBoundary'
 import { RemoteAuthGate } from './components/RemoteAuthGate'
-import { CommandPalette } from './components/CommandPalette'
-import { HudPill } from './components/HudPill'
-import { RoutinesDrawer } from './components/RoutinesDrawer'
+import type { SettingsTab } from './components/SettingsPage'
 import type { CreateBotRequest, RuntimeInfo, SkillConfig } from './types/protocol'
+
+const NewBotModal = React.lazy(() =>
+  import('./components/NewBotModal').then((m) => ({ default: m.NewBotModal }))
+)
+const SettingsPage = React.lazy(() =>
+  import('./components/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+)
+const RoutinesDrawer = React.lazy(() =>
+  import('./components/RoutinesDrawer').then((m) => ({
+    default: m.RoutinesDrawer
+  }))
+)
+const CommandPalette = React.lazy(() =>
+  import('./components/CommandPalette').then((m) => ({
+    default: m.CommandPalette
+  }))
+)
+const HudPill = React.lazy(() =>
+  import('./components/HudPill').then((m) => ({ default: m.HudPill }))
+)
 
 const THEME_STORAGE_KEY = 'flock:theme'
 
@@ -362,7 +379,7 @@ export const App: React.FC = () => {
     }
   }
 
-  const toggleHud = async (enabled: boolean, focusId?: string) => {
+  const toggleHud = useCallback(async (enabled: boolean, focusId?: string) => {
     setHudMode(enabled)
     if (!enabled && focusId) {
       setSelectedBotId(focusId)
@@ -370,7 +387,51 @@ export const App: React.FC = () => {
     if (window.flockNative?.setHudMode) {
       await window.flockNative.setHudMode(enabled)
     }
-  }
+  }, [])
+
+  const handleToggleLeftSidebar = useCallback(
+    () => setLeftSidebarOpen((v) => !v),
+    []
+  )
+  const handleToggleTheme = useCallback(
+    () => setTheme((t) => (t === 'light' ? 'dark' : 'light')),
+    []
+  )
+  const handleOpenPalette = useCallback(() => {
+    if (isMobile) setLeftSidebarOpen(false)
+    setPaletteOpen(true)
+  }, [isMobile])
+  const handleOpenSettings = useCallback(() => {
+    if (isMobile) setLeftSidebarOpen(false)
+    setNewBotModalOpen(false)
+    setRoutinesOpen(false)
+    setSettingsTab('general')
+    setSettingsOpen((v) => !v)
+  }, [isMobile])
+  const handleOpenNewBot = useCallback(() => {
+    if (isMobile) setLeftSidebarOpen(false)
+    setSettingsOpen(false)
+    setRoutinesOpen(false)
+    setNewBotModalOpen(true)
+  }, [isMobile])
+  const handleOpenRoutines = useCallback(() => {
+    if (isMobile) setLeftSidebarOpen(false)
+    setSettingsOpen(false)
+    setNewBotModalOpen(false)
+    setRoutinesOpen(true)
+  }, [isMobile])
+  const handleEnterHud = useCallback(() => {
+    void toggleHud(true)
+  }, [toggleHud])
+  const handleSidebarSelectBot = useCallback(
+    (id: string) => {
+      setSettingsOpen(false)
+      setNewBotModalOpen(false)
+      selectSession(id)
+      if (isMobile) setLeftSidebarOpen(false)
+    },
+    [isMobile, selectSession]
+  )
 
   if (authRequired && !connected) {
     return (
@@ -386,12 +447,14 @@ export const App: React.FC = () => {
 
   if (hudMode) {
     return (
-      <HudPill
-        bots={bots}
-        onExpand={(botId) => {
-          void toggleHud(false, botId)
-        }}
-      />
+      <React.Suspense fallback={null}>
+        <HudPill
+          bots={bots}
+          onExpand={(botId) => {
+            void toggleHud(false, botId)
+          }}
+        />
+      </React.Suspense>
     )
   }
 
@@ -491,45 +554,17 @@ export const App: React.FC = () => {
                 isMacDesktop={isMacDesktop}
                 theme={theme}
                 settingsOpen={settingsOpen}
-                onToggleLeftSidebar={() => setLeftSidebarOpen((v) => !v)}
-                onOpenPalette={() => {
-                  if (isMobile) setLeftSidebarOpen(false)
-                  setPaletteOpen(true)
-                }}
-                onToggleTheme={() =>
-                  setTheme((t) => (t === 'light' ? 'dark' : 'light'))
-                }
-                onOpenSettings={() => {
-                  if (isMobile) setLeftSidebarOpen(false)
-                  setNewBotModalOpen(false)
-                  setRoutinesOpen(false)
-                  setSettingsTab('general')
-                  setSettingsOpen((v) => !v)
-                }}
-                onToggleHud={() => void toggleHud(true)}
-                onSelectBot={(id) => {
-                  setSettingsOpen(false)
-                  setNewBotModalOpen(false)
-                  selectSession(id)
-                  if (isMobile) setLeftSidebarOpen(false)
-                }}
+                onToggleLeftSidebar={handleToggleLeftSidebar}
+                onOpenPalette={handleOpenPalette}
+                onToggleTheme={handleToggleTheme}
+                onOpenSettings={handleOpenSettings}
+                onToggleHud={handleEnterHud}
+                onSelectBot={handleSidebarSelectBot}
                 onHideTaskFromSidebar={handleHideTaskFromSidebar}
-                onNewBot={() => {
-                  if (isMobile) setLeftSidebarOpen(false)
-                  setSettingsOpen(false)
-                  setRoutinesOpen(false)
-                  setNewBotModalOpen(true)
-                }}
+                onNewBot={handleOpenNewBot}
                 onRemoveBot={handleRemoveBot}
-                onRespondApproval={(id, approve) =>
-                  respondApproval(id, approve)
-                }
-                onOpenRoutines={() => {
-                  if (isMobile) setLeftSidebarOpen(false)
-                  setSettingsOpen(false)
-                  setNewBotModalOpen(false)
-                  setRoutinesOpen(true)
-                }}
+                onRespondApproval={respondApproval}
+                onOpenRoutines={handleOpenRoutines}
               />
             </div>
           </div>
@@ -538,6 +573,7 @@ export const App: React.FC = () => {
         {/* CENTER STAGE + RIGHT SIDEBAR (Both full-height columns aligned at y=0) */}
         <main className="relative flex min-w-0 flex-1 overflow-hidden">
           {selectedBot && !isOnboarding ? (
+            <ErrorBoundary label="Bot Stage" resetKey={selectedBot.id}>
             <BotStage
               bot={selectedBot}
               bots={bots}
@@ -647,6 +683,7 @@ export const App: React.FC = () => {
                 )
               }
             />
+            </ErrorBoundary>
           ) : (
             <section className="flex h-full w-full flex-col items-center justify-center bg-white px-6 dark:bg-[#09090B]">
               <div className="flex max-w-sm flex-col items-center text-center">
@@ -684,116 +721,138 @@ export const App: React.FC = () => {
         </main>
       </div>
 
-      <NewBotModal
-        open={newBotModalOpen}
-        isFirstBot={isOnboarding}
-        disabled={!connected}
-        bots={bots}
-        nodes={nodes}
-        defaultNodeId={selectedNodeFilter}
-        runtimes={runtimes}
-        settings={settings}
-        onRefreshRuntimes={refreshRuntimes}
-        onFetchWorkspaceInfo={fetchWorkspaceInfo}
-        onOpenSettings={() => {
-          setNewBotModalOpen(false)
-          setSettingsOpen(true)
-        }}
-        onClose={() => setNewBotModalOpen(false)}
-        onCreate={handleDispatch}
-      />
+      {newBotModalOpen && (
+        <ErrorBoundary label="New Bot Modal">
+          <React.Suspense fallback={null}>
+            <NewBotModal
+              open={newBotModalOpen}
+              isFirstBot={isOnboarding}
+              disabled={!connected}
+              bots={bots}
+              nodes={nodes}
+              defaultNodeId={selectedNodeFilter}
+              runtimes={runtimes}
+              settings={settings}
+              onRefreshRuntimes={refreshRuntimes}
+              onFetchWorkspaceInfo={fetchWorkspaceInfo}
+              onOpenSettings={() => {
+                setNewBotModalOpen(false)
+                setSettingsOpen(true)
+              }}
+              onClose={() => setNewBotModalOpen(false)}
+              onCreate={handleDispatch}
+            />
+          </React.Suspense>
+        </ErrorBoundary>
+      )}
 
-      <SettingsPage
-        open={settingsOpen}
-        initialTab={settingsTab}
-        theme={theme}
-        connected={connected}
-        serverUrl={serverUrl}
-        customServerUrl={customServerUrl}
-        authToken={authToken}
-        runtimes={runtimes}
-        settings={settings}
-        onChangeTheme={setTheme}
-        onUpdateSettings={updateSettings}
-        onResetSettings={resetSettings}
-        onSaveConnection={setConnectionConfig}
-        onRefreshRuntimes={refreshRuntimes}
-        onFetchDaemonSettings={fetchDaemonSettings}
-        onUpdateDaemonSettings={updateDaemonSettings}
-        onFetchMcpServers={fetchMcpServers}
-        onCreateMcpServer={createMcpServer}
-        onUpdateMcpServer={updateMcpServer}
-        onDeleteMcpServer={deleteMcpServer}
-        onFetchMcpJson={fetchMcpJson}
-        onSaveMcpJson={saveMcpJson}
-        onProbeMcpServer={probeMcpServer}
-        onFetchSkills={() => fetchSkills(activeRepoPath)}
-        onCreateSkill={createSkill}
-        onToggleSkill={toggleSkill}
-        onDeleteSkill={deleteSkill}
-        onSkillsChanged={setSkills}
-        onOpenRoutines={() => {
-          setSettingsOpen(false)
-          setRoutinesOpen(true)
-        }}
-        onClose={() => setSettingsOpen(false)}
-      />
+      {settingsOpen && (
+        <ErrorBoundary label="Settings">
+          <React.Suspense fallback={null}>
+            <SettingsPage
+              open={settingsOpen}
+              initialTab={settingsTab}
+              theme={theme}
+              connected={connected}
+              serverUrl={serverUrl}
+              customServerUrl={customServerUrl}
+              authToken={authToken}
+              runtimes={runtimes}
+              settings={settings}
+              onChangeTheme={setTheme}
+              onUpdateSettings={updateSettings}
+              onResetSettings={resetSettings}
+              onSaveConnection={setConnectionConfig}
+              onRefreshRuntimes={refreshRuntimes}
+              onFetchDaemonSettings={fetchDaemonSettings}
+              onUpdateDaemonSettings={updateDaemonSettings}
+              onFetchMcpServers={fetchMcpServers}
+              onCreateMcpServer={createMcpServer}
+              onUpdateMcpServer={updateMcpServer}
+              onDeleteMcpServer={deleteMcpServer}
+              onFetchMcpJson={fetchMcpJson}
+              onSaveMcpJson={saveMcpJson}
+              onProbeMcpServer={probeMcpServer}
+              onFetchSkills={() => fetchSkills(activeRepoPath)}
+              onCreateSkill={createSkill}
+              onToggleSkill={toggleSkill}
+              onDeleteSkill={deleteSkill}
+              onSkillsChanged={setSkills}
+              onOpenRoutines={() => {
+                setSettingsOpen(false)
+                setRoutinesOpen(true)
+              }}
+              onClose={() => setSettingsOpen(false)}
+            />
+          </React.Suspense>
+        </ErrorBoundary>
+      )}
 
-      <RoutinesDrawer
-        open={routinesOpen}
-        runtimes={runtimes}
-        settings={settings}
-        onClose={() => setRoutinesOpen(false)}
-        onSelectBot={(id) => {
-          setSettingsOpen(false)
-          setNewBotModalOpen(false)
-          setSelectedBotId(id)
-        }}
-        onFetchRoutines={fetchRoutines}
-        onCreateRoutine={createRoutine}
-        onUpdateRoutine={updateRoutine}
-        onToggleRoutine={toggleRoutine}
-        onRunRoutineNow={runRoutineNow}
-        onFetchRoutineRuns={fetchRoutineRuns}
-        onDeleteRoutine={deleteRoutine}
-      />
+      {routinesOpen && (
+        <ErrorBoundary label="Automations">
+          <React.Suspense fallback={null}>
+            <RoutinesDrawer
+              open={routinesOpen}
+              runtimes={runtimes}
+              settings={settings}
+              onClose={() => setRoutinesOpen(false)}
+              onSelectBot={(id) => {
+                setSettingsOpen(false)
+                setNewBotModalOpen(false)
+                setSelectedBotId(id)
+              }}
+              onFetchRoutines={fetchRoutines}
+              onCreateRoutine={createRoutine}
+              onUpdateRoutine={updateRoutine}
+              onToggleRoutine={toggleRoutine}
+              onRunRoutineNow={runRoutineNow}
+              onFetchRoutineRuns={fetchRoutineRuns}
+              onDeleteRoutine={deleteRoutine}
+            />
+          </React.Suspense>
+        </ErrorBoundary>
+      )}
 
-      <CommandPalette
-        open={paletteOpen}
-        onClose={() => setPaletteOpen(false)}
-        bots={bots}
-        focusedBot={selectedBot}
-        theme={theme}
-        onSelectBot={(id) => {
-          setSettingsOpen(false)
-          setNewBotModalOpen(false)
-          setSelectedBotId(id)
-        }}
-        onFocusNewBot={() => {
-          setSettingsOpen(false)
-          setRoutinesOpen(false)
-          setNewBotModalOpen(true)
-        }}
-        onOpenExtensions={() => {
-          setNewBotModalOpen(false)
-          setSettingsTab('mcp')
-          setSettingsOpen(true)
-        }}
-        onOpenRoutines={() => setRoutinesOpen(true)}
-        onOpenSettings={() => {
-          setNewBotModalOpen(false)
-          setSettingsTab('general')
-          setSettingsOpen(true)
-        }}
-        onToggleTheme={() =>
-          setTheme((t) => (t === 'light' ? 'dark' : 'light'))
-        }
-        onEnterHud={() => void toggleHud(true)}
-        onRespondApproval={(id, approve) => respondApproval(id, approve)}
-        onVerifyBot={(id) => void verifyBot(id, true)}
-        onCreatePr={(id) => void createPr(id)}
-        onStopBot={(id) => stopBot(id)}
-      />
+      {paletteOpen && (
+        <ErrorBoundary label="Command Palette">
+          <React.Suspense fallback={null}>
+            <CommandPalette
+              open={paletteOpen}
+              onClose={() => setPaletteOpen(false)}
+              bots={bots}
+              focusedBot={selectedBot}
+              theme={theme}
+              onSelectBot={(id) => {
+                setSettingsOpen(false)
+                setNewBotModalOpen(false)
+                setSelectedBotId(id)
+              }}
+              onFocusNewBot={() => {
+                setSettingsOpen(false)
+                setRoutinesOpen(false)
+                setNewBotModalOpen(true)
+              }}
+              onOpenExtensions={() => {
+                setNewBotModalOpen(false)
+                setSettingsTab('mcp')
+                setSettingsOpen(true)
+              }}
+              onOpenRoutines={() => setRoutinesOpen(true)}
+              onOpenSettings={() => {
+                setNewBotModalOpen(false)
+                setSettingsTab('general')
+                setSettingsOpen(true)
+              }}
+              onToggleTheme={handleToggleTheme}
+              onEnterHud={handleEnterHud}
+              onRespondApproval={respondApproval}
+              onVerifyBot={(id) => void verifyBot(id, true)}
+              onCreatePr={(id) => void createPr(id)}
+              onStopBot={stopBot}
+            />
+          </React.Suspense>
+        </ErrorBoundary>
+      )}
     </div>
   )
 }

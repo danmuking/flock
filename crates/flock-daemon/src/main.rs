@@ -822,12 +822,9 @@ async fn list_bots_handler(
     State(manager): State<BotManager>,
     State(hub): State<NodeHub>,
 ) -> impl IntoResponse {
-    let mut bots: Vec<_> = manager
-        .list_bots()
-        .await
-        .iter()
-        .map(|b| steps_window::window_bot_state(b, steps_window::DEFAULT_STEPS_WINDOW_LIMIT))
-        .collect();
+    let mut bots = manager
+        .list_bots_windowed(steps_window::DEFAULT_STEPS_WINDOW_LIMIT)
+        .await;
     bots.extend(hub.list_remote_bots().await);
     bots.sort_by_key(|b| std::cmp::Reverse(b.created_at));
     Json(bots)
@@ -1979,12 +1976,10 @@ async fn handle_socket(socket: WebSocket, manager: BotManager, hub: NodeHub) {
     let (mut sender, mut receiver) = socket.split();
     let mut rx = manager.subscribe();
 
-    let local_bots = manager.list_bots().await;
-    let local_count = local_bots.len();
-    let mut all_bots: Vec<_> = local_bots
-        .iter()
-        .map(|b| steps_window::window_bot_state(b, steps_window::DEFAULT_STEPS_WINDOW_LIMIT))
-        .collect();
+    let mut all_bots = manager
+        .list_bots_windowed(steps_window::DEFAULT_STEPS_WINDOW_LIMIT)
+        .await;
+    let local_count = all_bots.len();
     all_bots.extend(hub.list_remote_bots().await);
     all_bots.sort_by_key(|b| std::cmp::Reverse(b.created_at));
 
@@ -1997,14 +1992,28 @@ async fn handle_socket(socket: WebSocket, manager: BotManager, hub: NodeHub) {
     }
 
     let send_task = tokio::spawn(async move {
-        while let Ok(event) = rx.recv().await {
+        loop {
+            let event = match rx.recv().await {
+                Ok(ev) => ev,
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                    warn!("WebSocket client lagged by {skipped} broadcast events; continuing");
+                    continue;
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+            };
             let wire_event = match event {
-                ServerEvent::BotUpdated { bot } => ServerEvent::BotUpdated {
-                    bot: steps_window::window_bot_state(
-                        &bot,
-                        steps_window::DEFAULT_STEPS_WINDOW_LIMIT,
-                    ),
-                },
+                ServerEvent::BotUpdated { bot } => {
+                    if bot.steps.len() > steps_window::DEFAULT_STEPS_WINDOW_LIMIT {
+                        ServerEvent::BotUpdated {
+                            bot: steps_window::window_bot_state(
+                                &bot,
+                                steps_window::DEFAULT_STEPS_WINDOW_LIMIT,
+                            ),
+                        }
+                    } else {
+                        ServerEvent::BotUpdated { bot }
+                    }
+                }
                 other => other,
             };
             if let Ok(json) = serde_json::to_string(&wire_event) {

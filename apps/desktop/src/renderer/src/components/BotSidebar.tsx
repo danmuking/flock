@@ -155,7 +155,7 @@ const STATUS_DOT: Record<
   }
 }
 
-export const BotSidebar: React.FC<BotSidebarProps> = ({
+export const BotSidebar: React.FC<BotSidebarProps> = React.memo(({
   bots,
   nodes = [],
   selectedNodeFilter = 'all',
@@ -848,4 +848,5 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
       </div>
     </aside>
   )
-}
+})
+BotSidebar.displayName = 'BotSidebar'

@@ -59,6 +59,10 @@ impl Storage {
         conn.execute_batch(
             "
             PRAGMA journal_mode = WAL;
+            PRAGMA synchronous = NORMAL;
+            PRAGMA busy_timeout = 5000;
+            PRAGMA temp_store = MEMORY;
+            PRAGMA cache_size = -16000;
             PRAGMA foreign_keys = ON;
 
             CREATE TABLE IF NOT EXISTS bots (
@@ -251,6 +255,24 @@ impl Storage {
 
             CREATE INDEX IF NOT EXISTS idx_orch_msg_to_status
                 ON orchestration_messages (to_bot_id, status, created_at);
+
+            CREATE INDEX IF NOT EXISTS idx_bot_steps_bot_ts
+                ON bot_steps (bot_id, timestamp);
+
+            CREATE INDEX IF NOT EXISTS idx_bot_steps_bot_id
+                ON bot_steps (bot_id, id);
+
+            CREATE INDEX IF NOT EXISTS idx_bot_checkpoints_bot_created
+                ON bot_checkpoints (bot_id, created_at);
+
+            CREATE INDEX IF NOT EXISTS idx_bot_annotations_bot_created
+                ON bot_annotations (bot_id, created_at);
+
+            CREATE INDEX IF NOT EXISTS idx_routine_runs_routine_started
+                ON routine_runs (routine_id, started_at);
+
+            CREATE INDEX IF NOT EXISTS idx_bots_parent_id
+                ON bots (parent_bot_id);
             ",
         )
         .map_err(|e| format!("Failed to create bot_checkpoints/orchestration_messages tables: {e}"))?;

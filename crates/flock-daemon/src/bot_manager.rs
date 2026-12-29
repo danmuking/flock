@@ -201,6 +201,10 @@ impl BotManager {
         self.events.subscribe()
     }
 
+    pub fn events_sender(&self) -> broadcast::Sender<ServerEvent> {
+        self.events.clone()
+    }
+
     pub fn broadcast_event(&self, event: ServerEvent) {
         let _ = self.events.send(event);
     }

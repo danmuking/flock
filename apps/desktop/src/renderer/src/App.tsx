@@ -83,6 +83,8 @@ export const App: React.FC = () => {
     writeFile,
     deleteFile,
     memoryRevisions,
+    accountUsage,
+    refreshAccountUsage,
     fetchBotMemory,
     saveBotMemoryFile,
     deleteBotMemoryFile,
@@ -573,6 +575,12 @@ export const App: React.FC = () => {
                 onRemoveBot={handleRemoveBot}
                 onRespondApproval={respondApproval}
                 onOpenRoutines={handleOpenRoutines}
+                accountUsage={accountUsage}
+                onRefreshAccountUsage={refreshAccountUsage}
+                onOpenUsageSettings={() => {
+                  setSettingsTab('usage')
+                  setSettingsOpen(true)
+                }}
               />
             </div>
           </div>
@@ -796,6 +804,8 @@ export const App: React.FC = () => {
               onToggleSkill={toggleSkill}
               onDeleteSkill={deleteSkill}
               onSkillsChanged={setSkills}
+              accountUsage={accountUsage}
+              onRefreshAccountUsage={refreshAccountUsage}
               onOpenRoutines={() => {
                 setSettingsOpen(false)
                 setRoutinesOpen(true)

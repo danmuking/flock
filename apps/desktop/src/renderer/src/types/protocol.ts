@@ -495,6 +495,35 @@ export interface TidyResponse {
   summary: string
 }
 
+export interface UsageWindow {
+  label: string
+  used_percent: number
+  resets_at?: string | null
+  window_minutes?: number | null
+  detail?: string | null
+}
+
+export interface ProviderUsageSnapshot {
+  provider: AgentRuntime | string
+  label: string
+  status: 'ok' | 'not_configured' | 'auth_expired' | 'rate_limited' | 'error' | string
+  plan_type?: string | null
+  session?: UsageWindow | null
+  weekly?: UsageWindow | null
+  monthly?: UsageWindow | null
+  buckets: UsageWindow[]
+  local_tokens: number
+  local_bots: number
+  any_rate_limited: boolean
+  error?: string | null
+  updated_at: string
+}
+
+export interface AccountUsageSnapshot {
+  providers: ProviderUsageSnapshot[]
+  updated_at: string
+}
+
 export type ServerEvent =
   | { type: 'pong' }
   | { type: 'snapshot'; bots: BotState[]; nodes?: DeviceNode[] }
@@ -517,6 +546,7 @@ export type ServerEvent =
     }
   | { type: 'bot_removed'; bot_id: string }
   | { type: 'memory_updated'; bot_id: string; path: string }
+  | { type: 'usage_updated'; usage: AccountUsageSnapshot }
   | { type: 'error'; message: string }
 
 declare global {

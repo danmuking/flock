@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
+  AccountUsageSnapshot,
   BotDiffSummary,
   BotMemoryHistoryEntry,
   BotMemorySnapshot,
@@ -146,6 +147,9 @@ export function useDaemon() {
   const [memoryRevisions, setMemoryRevisions] = useState<
     Record<string, { version: number; lastPath: string }>
   >({})
+  const [accountUsage, setAccountUsage] = useState<AccountUsageSnapshot | null>(
+    null
+  )
 
   const httpBase = useMemo(
     () => normalizeServerUrl(customServerUrl),
@@ -373,6 +377,9 @@ export function useDaemon() {
                 }
               }
             })
+            break
+          case 'usage_updated':
+            setAccountUsage(msg.usage)
             break
           case 'bot_terminal_chunk':
             setTerminalLogs((prev) =>
@@ -1326,6 +1333,29 @@ export function useDaemon() {
     [apiFetch]
   )
 
+  const fetchAccountUsage = useCallback(async (): Promise<AccountUsageSnapshot> => {
+    const res = await apiFetch('/api/usage')
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.error || 'Failed to load CLI account usage')
+    const snap = data as AccountUsageSnapshot
+    setAccountUsage(snap)
+    return snap
+  }, [apiFetch])
+
+  const refreshAccountUsage = useCallback(async (): Promise<AccountUsageSnapshot> => {
+    const res = await apiFetch('/api/usage/refresh', { method: 'POST' })
+    const data = await res.json()
+    if (!res.ok) throw new Error(data.error || 'Failed to refresh CLI account usage')
+    const snap = data as AccountUsageSnapshot
+    setAccountUsage(snap)
+    return snap
+  }, [apiFetch])
+
+  useEffect(() => {
+    if (!connected) return
+    void fetchAccountUsage().catch(() => {})
+  }, [connected, fetchAccountUsage])
+
   return {
     connected,
     snapshotLoaded,
@@ -1341,6 +1371,9 @@ export function useDaemon() {
     terminalLogs,
     viewportFrames,
     memoryRevisions,
+    accountUsage,
+    fetchAccountUsage,
+    refreshAccountUsage,
     fetchBotMemory,
     saveBotMemoryFile,
     deleteBotMemoryFile,

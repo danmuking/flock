@@ -17,6 +17,7 @@ mod sandbox;
 mod scheduler;
 mod steps_window;
 mod storage;
+mod usage;
 mod vision;
 mod workspace;
 
@@ -53,12 +54,14 @@ use crate::protocol::{
 };
 use crate::scheduler::RoutineScheduler;
 use crate::storage::Storage;
+use crate::usage::UsageService;
 
 #[derive(Clone)]
 pub struct AppState {
     pub manager: BotManager,
     pub scheduler: RoutineScheduler,
     pub hub: NodeHub,
+    pub usage: UsageService,
     pub auth_token: Option<String>,
     pub web_dir: Option<PathBuf>,
 }
@@ -78,6 +81,12 @@ impl FromRef<AppState> for RoutineScheduler {
 impl FromRef<AppState> for NodeHub {
     fn from_ref(state: &AppState) -> Self {
         state.hub.clone()
+    }
+}
+
+impl FromRef<AppState> for UsageService {
+    fn from_ref(state: &AppState) -> Self {
+        state.usage.clone()
     }
 }
 
@@ -230,6 +239,8 @@ async fn main() {
     let scheduler = RoutineScheduler::new(storage, manager.clone());
     scheduler.clone().spawn_background_loop();
     manager.spawn_memory_tidy_scheduler();
+    let usage = UsageService::new(manager.clone(), manager.events_sender());
+    usage.spawn_background_poller();
     let hub = NodeHub::new(node_name);
 
     let resolved_web_dir = web_dir.filter(|p| p.is_dir());
@@ -237,6 +248,7 @@ async fn main() {
         manager,
         scheduler,
         hub,
+        usage,
         auth_token: auth_token.clone(),
         web_dir: resolved_web_dir.clone(),
     });
@@ -716,6 +728,8 @@ pub fn build_router(state: AppState) -> Router {
             get(get_settings_handler).patch(update_settings_handler),
         )
         .route("/api/runtimes", get(list_runtimes_handler))
+        .route("/api/usage", get(get_usage_handler))
+        .route("/api/usage/refresh", post(refresh_usage_handler))
         .route("/api/nodes", get(list_nodes_handler))
         .route("/api/workspace/info", get(workspace_info_handler))
         .route("/ws", get(ws_handler))
@@ -2390,6 +2404,16 @@ async fn dispatch_command(
     }
 }
 
+async fn get_usage_handler(State(usage): State<UsageService>) -> impl IntoResponse {
+    let snap = usage.get_or_fetch().await;
+    (StatusCode::OK, Json(snap))
+}
+
+async fn refresh_usage_handler(State(usage): State<UsageService>) -> impl IntoResponse {
+    let snap = usage.refresh(true).await;
+    (StatusCode::OK, Json(snap))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2399,10 +2423,12 @@ mod tests {
         let storage = Arc::new(Storage::open_in_memory().unwrap());
         let manager = BotManager::new(storage.clone(), 0);
         let scheduler = RoutineScheduler::new(storage, manager.clone());
+        let usage = UsageService::new(manager.clone(), manager.events_sender());
         let app = build_router(AppState {
             manager,
             scheduler,
             hub: NodeHub::new(Some("Test Hub".into())),
+            usage,
             auth_token: Some("super-secret-token".into()),
             web_dir: None,
         });
@@ -2461,11 +2487,13 @@ mod tests {
         let hub_storage = Arc::new(Storage::open_in_memory().unwrap());
         let hub_manager = BotManager::new(hub_storage.clone(), 0);
         let hub_scheduler = RoutineScheduler::new(hub_storage, hub_manager.clone());
+        let hub_usage = UsageService::new(hub_manager.clone(), hub_manager.events_sender());
         let hub = NodeHub::new(Some("Cloud Server".into()));
         let app = build_router(AppState {
             manager: hub_manager.clone(),
             scheduler: hub_scheduler,
             hub: hub.clone(),
+            usage: hub_usage,
             auth_token: Some("hub-secret".into()),
             web_dir: None,
         });
@@ -2604,11 +2632,13 @@ mod tests {
         let storage = Arc::new(Storage::open_in_memory().unwrap());
         let manager = BotManager::new(storage.clone(), 17420);
         let scheduler = RoutineScheduler::new(storage, manager.clone());
+        let usage = UsageService::new(manager.clone(), manager.events_sender());
         let hub = NodeHub::new(Some("Contract Hub".into()));
         let app = build_router(AppState {
             manager,
             scheduler,
             hub,
+            usage,
             auth_token: Some("contract-secret".into()),
             web_dir: None,
         });

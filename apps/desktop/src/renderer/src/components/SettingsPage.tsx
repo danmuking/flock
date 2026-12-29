@@ -7,6 +7,7 @@ import {
   Cpu,
   ExternalLink,
   FolderGit2,
+  Gauge,
   Globe,
   Keyboard,
   Moon,
@@ -28,6 +29,7 @@ import {
   CONTEXT_WINDOW_PRESETS,
   REASONING_EFFORT_OPTIONS,
   supportsNativeReasoningEffort,
+  type AccountUsageSnapshot,
   type AgentRuntime,
   type CreateMcpServerRequest,
   type CreateSkillRequest,
@@ -39,6 +41,7 @@ import {
 } from '../types/protocol'
 import type { FlockSettings } from '../hooks/useSettings'
 import { FALLBACK_RUNTIMES, getModelsForRuntime } from '../utils/models'
+import { SettingsUsageSection } from './AccountUsageWidget'
 import { McpSettingsPanel } from './McpSettingsPanel'
 
 interface DaemonSettingsInfo {
@@ -52,6 +55,7 @@ interface DaemonSettingsInfo {
 export type SettingsTab =
   | 'general'
   | 'agents'
+  | 'usage'
   | 'mcp'
   | 'skills'
   | 'orchestration'
@@ -91,6 +95,8 @@ interface SettingsPageProps {
   onToggleSkill: (id: string, enabled: boolean) => Promise<SkillConfig>
   onDeleteSkill: (id: string) => Promise<void>
   onSkillsChanged: (skills: SkillConfig[]) => void
+  accountUsage?: AccountUsageSnapshot | null
+  onRefreshAccountUsage?: () => Promise<AccountUsageSnapshot>
   onOpenRoutines: () => void
   onClose: () => void
 }
@@ -133,6 +139,8 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onToggleSkill,
   onDeleteSkill,
   onSkillsChanged,
+  accountUsage = null,
+  onRefreshAccountUsage,
   onOpenRoutines,
   onClose
 }) => {
@@ -265,6 +273,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       id: 'agents',
       label: 'Agents & Defaults',
       icon: <Bot className="h-3.5 w-3.5" />
+    },
+    {
+      id: 'usage',
+      label: 'Usage & Quotas',
+      icon: <Gauge className="h-3.5 w-3.5" />
     },
     {
       id: 'mcp',
@@ -468,6 +481,13 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   </div>
                 </section>
               </>
+            )}
+
+            {tab === 'usage' && onRefreshAccountUsage && (
+              <SettingsUsageSection
+                usage={accountUsage}
+                onRefresh={onRefreshAccountUsage}
+              />
             )}
 
             {tab === 'agents' && (

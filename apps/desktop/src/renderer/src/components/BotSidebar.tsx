@@ -17,7 +17,13 @@ import {
   Trash2,
   X
 } from 'lucide-react'
-import type { BotState, BotStatus, DeviceNode } from '../types/protocol'
+import type {
+  AccountUsageSnapshot,
+  BotState,
+  BotStatus,
+  DeviceNode
+} from '../types/protocol'
+import { SidebarUsagePill } from './AccountUsageWidget'
 import { RuntimeIcon } from './RuntimeIcon'
 import { TaskStatusIcon } from './TaskPanel'
 import flockIconUrl from '../assets/flock-icon.svg'
@@ -94,6 +100,9 @@ interface BotSidebarProps {
   onRemoveBot: (botId: string) => void
   onRespondApproval: (botId: string, approve: boolean) => void
   onOpenRoutines: () => void
+  accountUsage?: AccountUsageSnapshot | null
+  onRefreshAccountUsage?: () => Promise<AccountUsageSnapshot>
+  onOpenUsageSettings?: () => void
 }
 
 const STATUS_DOT: Record<
@@ -178,7 +187,10 @@ export const BotSidebar: React.FC<BotSidebarProps> = React.memo(({
   onNewBot,
   onRemoveBot,
   onRespondApproval,
-  onOpenRoutines
+  onOpenRoutines,
+  accountUsage = null,
+  onRefreshAccountUsage,
+  onOpenUsageSettings
 }) => {
   const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({})
   const [expandedAllChildrenIds, setExpandedAllChildrenIds] = useState<
@@ -805,23 +817,32 @@ export const BotSidebar: React.FC<BotSidebarProps> = React.memo(({
         )}
       </div>
 
-      {/* Sidebar Footer: Connection Status & Compact Utility Icons */}
+      {/* Sidebar Footer: Connection Status, CLI Usage Pill & Compact Utility Icons */}
       <div className="flex shrink-0 items-center justify-between gap-1.5 border-t border-black/[0.06] px-2.5 py-2 dark:border-white/[0.06]">
-        <span
-          className="flex min-w-0 items-center gap-1.5 text-[10px] text-neutral-500 dark:text-neutral-400"
-          title={`${rootBots.length} bots${totalTasks > 0 ? ` · ${totalTasks} tasks` : ''}`}
-        >
-          <Radio
-            className={`h-3 w-3 shrink-0 ${
-              connected
-                ? 'text-emerald-500 dark:text-emerald-400'
-                : 'text-rose-500 dark:text-rose-400'
-            }`}
-          />
-          <span className="truncate">
-            {connected ? 'Connected' : 'Offline'}
+        <div className="flex min-w-0 items-center gap-1.5">
+          <span
+            className="flex min-w-0 items-center gap-1.5 text-[10px] text-neutral-500 dark:text-neutral-400"
+            title={`${rootBots.length} bots${totalTasks > 0 ? ` · ${totalTasks} tasks` : ''}`}
+          >
+            <Radio
+              className={`h-3 w-3 shrink-0 ${
+                connected
+                  ? 'text-emerald-500 dark:text-emerald-400'
+                  : 'text-rose-500 dark:text-rose-400'
+              }`}
+            />
+            <span className="truncate">
+              {connected ? 'Connected' : 'Offline'}
+            </span>
           </span>
-        </span>
+          {onRefreshAccountUsage && onOpenUsageSettings && (
+            <SidebarUsagePill
+              usage={accountUsage}
+              onRefresh={onRefreshAccountUsage}
+              onOpenUsageSettings={onOpenUsageSettings}
+            />
+          )}
+        </div>
 
         <div className="flex shrink-0 items-center gap-0.5">
           <button

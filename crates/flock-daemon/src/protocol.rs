@@ -51,7 +51,7 @@ impl BotStatus {
 }
 
 /// Supported backing agent runtime for a Bot.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentRuntime {
     Antigravity,
@@ -783,6 +783,9 @@ pub enum ServerEvent {
     MemoryUpdated {
         bot_id: String,
         path: String,
+    },
+    UsageUpdated {
+        usage: crate::usage::AccountUsageSnapshot,
     },
     Error {
         message: String,

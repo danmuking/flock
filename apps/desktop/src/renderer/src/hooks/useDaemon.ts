@@ -16,6 +16,45 @@ const SERVER_URL_KEY = 'flock:server_url'
 const AUTH_TOKEN_KEY = 'flock:auth_token'
 const LOCAL_DEFAULT_HTTP = 'http://127.0.0.1:17420'
 
+const MAX_RENDERER_STEPS = 4000
+const MAX_RENDERER_STEP_CHARS = 16 * 1024 * 1024
+const MAX_VIEWPORT_FRAMES = 4
+const MAX_TERMINAL_BOTS = 16
+const STREAM_DRAFT_FLUSH_MS = 60
+
+function trimStepsToBudget(steps: BotTimelineStep[]): BotTimelineStep[] {
+  if (steps.length <= 1) return steps
+  let start = Math.max(0, steps.length - MAX_RENDERER_STEPS)
+  let totalChars = 0
+  for (let i = steps.length - 1; i >= start; i--) {
+    totalChars += steps[i].text.length
+    if (totalChars > MAX_RENDERER_STEP_CHARS && i < steps.length - 1) {
+      start = i + 1
+      break
+    }
+  }
+  return start > 0 ? steps.slice(start) : steps
+}
+
+function setBoundedRecord<V>(
+  prev: Record<string, V>,
+  key: string,
+  value: V,
+  maxEntries: number
+): Record<string, V> {
+  const next = { ...prev }
+  if (key in next) {
+    delete next[key]
+  }
+  next[key] = value
+  const keys = Object.keys(next)
+  while (keys.length > maxEntries) {
+    const oldest = keys.shift()
+    if (oldest !== undefined) delete next[oldest]
+  }
+  return next
+}
+
 function mergeWindowedBotUpdate(
   prevBot: BotState,
   incoming: BotState
@@ -33,12 +72,16 @@ function mergeWindowedBotUpdate(
     const olderPrefix = prevBot.steps
       .slice(0, firstIncomingIdx)
       .filter((s) => !incomingIds.has(s.id))
-    const mergedSteps = [...olderPrefix, ...incoming.steps]
-    const total = Math.max(incoming.steps_total ?? mergedSteps.length, mergedSteps.length)
+    const combined = [...olderPrefix, ...incoming.steps]
+    const mergedSteps = trimStepsToBudget(combined)
+    const trimmedOldest = mergedSteps.length < combined.length
+    const total = Math.max(incoming.steps_total ?? combined.length, combined.length)
     const hasMore =
-      prevBot.steps_has_more === false
-        ? false
-        : mergedSteps.length < total
+      trimmedOldest
+        ? true
+        : prevBot.steps_has_more === false
+          ? false
+          : mergedSteps.length < total
     return {
       ...incoming,
       steps: mergedSteps,
@@ -109,6 +152,18 @@ export function useDaemon() {
 
   const wsRef = useRef<WebSocket | null>(null)
   const reconnectTimer = useRef<number | null>(null)
+  const connectGenRef = useRef(0)
+  const pendingStreamDraftsRef = useRef<
+    Record<
+      string,
+      {
+        streaming_thought: string | null | undefined
+        streaming_reply: string | null | undefined
+        context_tokens: number
+      }
+    >
+  >({})
+  const streamDraftFlushTimerRef = useRef<number | null>(null)
   const pendingViewportFramesRef = useRef<Record<string, string>>({})
   const viewportFlushTimerRef = useRef<number | null>(null)
 
@@ -154,6 +209,7 @@ export function useDaemon() {
   )
 
   const connect = useCallback(async () => {
+    const gen = connectGenRef.current
     if (
       wsRef.current?.readyState === WebSocket.OPEN ||
       wsRef.current?.readyState === WebSocket.CONNECTING
@@ -164,8 +220,10 @@ export function useDaemon() {
     // Probe /api/health first so protected remote servers can prompt for token cleanly
     try {
       const healthRes = await fetch(`${httpBase}/api/health`)
+      if (connectGenRef.current !== gen) return
       if (healthRes.ok) {
         const health = (await healthRes.json()) as { auth_required?: boolean }
+        if (connectGenRef.current !== gen) return
         if (health.auth_required) {
           if (!authToken.trim()) {
             setConnected(false)
@@ -173,6 +231,7 @@ export function useDaemon() {
             return
           }
           const verifyRes = await apiFetch('/api/settings')
+          if (connectGenRef.current !== gen) return
           if (verifyRes.status === 401) {
             setConnected(false)
             setAuthRequired(true)
@@ -187,19 +246,38 @@ export function useDaemon() {
       // Server may still be starting; fall through to retry timer
     }
 
+    if (connectGenRef.current !== gen) return
+    if (
+      wsRef.current?.readyState === WebSocket.OPEN ||
+      wsRef.current?.readyState === WebSocket.CONNECTING
+    ) {
+      return
+    }
+
     const ws = new WebSocket(wsUrl)
     wsRef.current = ws
 
     ws.onopen = () => {
+      if (connectGenRef.current !== gen) {
+        ws.close()
+        return
+      }
       setConnected(true)
       setAuthRequired(false)
       setAuthError(null)
     }
 
     ws.onclose = () => {
+      if (wsRef.current === ws) {
+        wsRef.current = null
+      }
+      if (connectGenRef.current !== gen) return
       setConnected(false)
-      wsRef.current = null
+      if (reconnectTimer.current !== null) {
+        window.clearTimeout(reconnectTimer.current)
+      }
       reconnectTimer.current = window.setTimeout(() => {
+        reconnectTimer.current = null
         void connect()
       }, 2500)
     }
@@ -207,6 +285,7 @@ export function useDaemon() {
     ws.onerror = () => ws.close()
 
     ws.onmessage = (event) => {
+      if (connectGenRef.current !== gen) return
       try {
         const msg = JSON.parse(event.data as string) as ServerEvent
         switch (msg.type) {
@@ -221,6 +300,7 @@ export function useDaemon() {
             setNodes(msg.nodes)
             break
           case 'bot_updated':
+            delete pendingStreamDraftsRef.current[msg.bot.id]
             setBots((prev) => {
               const exists = prev.some((b) => b.id === msg.bot.id)
               if (exists) {
@@ -232,34 +312,59 @@ export function useDaemon() {
             })
             break
           case 'bot_stream_draft':
-            setBots((prev) =>
-              prev.map((b) =>
-                b.id === msg.bot_id
-                  ? {
+            pendingStreamDraftsRef.current[msg.bot_id] = {
+              streaming_thought: msg.streaming_thought,
+              streaming_reply: msg.streaming_reply,
+              context_tokens: msg.context_tokens
+            }
+            if (streamDraftFlushTimerRef.current === null) {
+              streamDraftFlushTimerRef.current = window.setTimeout(() => {
+                streamDraftFlushTimerRef.current = null
+                const batch = pendingStreamDraftsRef.current
+                pendingStreamDraftsRef.current = {}
+                const ids = Object.keys(batch)
+                if (ids.length === 0) return
+                setBots((prev) =>
+                  prev.map((b) => {
+                    const draft = batch[b.id]
+                    if (!draft) return b
+                    return {
                       ...b,
-                      streaming_thought: msg.streaming_thought,
-                      streaming_reply: msg.streaming_reply,
-                      context_tokens: msg.context_tokens
+                      streaming_thought: draft.streaming_thought,
+                      streaming_reply: draft.streaming_reply,
+                      context_tokens: draft.context_tokens
                     }
-                  : b
-              )
-            )
+                  })
+                )
+              }, STREAM_DRAFT_FLUSH_MS)
+            }
             break
           case 'bot_removed':
+            delete pendingStreamDraftsRef.current[msg.bot_id]
+            delete pendingViewportFramesRef.current[msg.bot_id]
             setBots((prev) => prev.filter((b) => b.id !== msg.bot_id))
             setViewportFrames((prev) => {
+              if (!(msg.bot_id in prev)) return prev
+              const next = { ...prev }
+              delete next[msg.bot_id]
+              return next
+            })
+            setTerminalLogs((prev) => {
+              if (!(msg.bot_id in prev)) return prev
               const next = { ...prev }
               delete next[msg.bot_id]
               return next
             })
             break
           case 'bot_terminal_chunk':
-            setTerminalLogs((prev) => ({
-              ...prev,
-              [msg.bot_id]: ((prev[msg.bot_id] ?? '') + msg.chunk).slice(
-                -16000
+            setTerminalLogs((prev) =>
+              setBoundedRecord(
+                prev,
+                msg.bot_id,
+                ((prev[msg.bot_id] ?? '') + msg.chunk).slice(-16000),
+                MAX_TERMINAL_BOTS
               )
-            }))
+            )
             break
           case 'bot_viewport_frame':
             pendingViewportFramesRef.current[msg.bot_id] =
@@ -269,8 +374,15 @@ export function useDaemon() {
                 viewportFlushTimerRef.current = null
                 const batch = pendingViewportFramesRef.current
                 pendingViewportFramesRef.current = {}
-                if (Object.keys(batch).length > 0) {
-                  setViewportFrames((prev) => ({ ...prev, ...batch }))
+                const entries = Object.entries(batch)
+                if (entries.length > 0) {
+                  setViewportFrames((prev) => {
+                    let next = prev
+                    for (const [id, frame] of entries) {
+                      next = setBoundedRecord(next, id, frame, MAX_VIEWPORT_FRAMES)
+                    }
+                    return next
+                  })
                 }
               }, 120)
             }
@@ -285,15 +397,32 @@ export function useDaemon() {
   }, [httpBase, wsUrl, authToken, apiFetch])
 
   useEffect(() => {
+    connectGenRef.current += 1
     void connect()
     return () => {
-      if (reconnectTimer.current) window.clearTimeout(reconnectTimer.current)
+      connectGenRef.current += 1
+      if (reconnectTimer.current !== null) {
+        window.clearTimeout(reconnectTimer.current)
+        reconnectTimer.current = null
+      }
+      if (streamDraftFlushTimerRef.current !== null) {
+        window.clearTimeout(streamDraftFlushTimerRef.current)
+        streamDraftFlushTimerRef.current = null
+      }
+      pendingStreamDraftsRef.current = {}
       if (viewportFlushTimerRef.current !== null) {
         window.clearTimeout(viewportFlushTimerRef.current)
         viewportFlushTimerRef.current = null
       }
-      wsRef.current?.close()
-      wsRef.current = null
+      pendingViewportFramesRef.current = {}
+      if (wsRef.current) {
+        const closing = wsRef.current
+        wsRef.current = null
+        closing.onclose = null
+        closing.onmessage = null
+        closing.onerror = null
+        closing.close()
+      }
     }
   }, [connect])
 

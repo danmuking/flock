@@ -1,6 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import {
   appendFileSync,
+  closeSync,
   existsSync,
   mkdirSync,
   openSync,
@@ -81,6 +82,13 @@ async function ensureRustDaemon(): Promise<void> {
       RUST_LOG: process.env.RUST_LOG || 'flock_daemon=info'
     }
   })
+  if (typeof logFd === 'number') {
+    try {
+      closeSync(logFd)
+    } catch {
+      // ignore close errors
+    }
+  }
 
   // Wait up to 4s for the Rust daemon to accept connections before showing the window
   for (let i = 0; i < 20; i++) {
@@ -113,6 +121,10 @@ function createWindow(): void {
 
   mainWindow.on('ready-to-show', () => {
     mainWindow?.show()
+  })
+
+  mainWindow.on('closed', () => {
+    mainWindow = null
   })
 
   if (process.env.ELECTRON_RENDERER_URL) {

@@ -157,7 +157,9 @@ function annotateArtifactCodeHtml(html: string): string {
 }
 
 const MARKDOWN_HTML_CACHE_MAX = 512
+const MARKDOWN_HTML_CACHE_MAX_BYTES = 8 * 1024 * 1024
 const markdownHtmlCache = new Map<string, string>()
+let markdownHtmlCacheBytes = 0
 
 function renderCachedMarkdownHtml(content: string, annotateArtifacts: boolean): string {
   const key = `${annotateArtifacts ? '1' : '0'}:${content}`
@@ -171,12 +173,18 @@ function renderCachedMarkdownHtml(content: string, annotateArtifacts: boolean): 
   const rawHtml = marked.parse(content, { gfm: true, breaks: true })
   const safe = sanitizeHtml(typeof rawHtml === 'string' ? rawHtml : '')
   const rendered = annotateArtifacts ? annotateArtifactCodeHtml(safe) : safe
+  const entryBytes = (key.length + rendered.length) * 2
   markdownHtmlCache.set(key, rendered)
-  if (markdownHtmlCache.size > MARKDOWN_HTML_CACHE_MAX) {
-    const oldestKey = markdownHtmlCache.keys().next().value
-    if (oldestKey !== undefined) {
-      markdownHtmlCache.delete(oldestKey)
-    }
+  markdownHtmlCacheBytes += entryBytes
+  while (
+    markdownHtmlCache.size > MARKDOWN_HTML_CACHE_MAX ||
+    (markdownHtmlCacheBytes > MARKDOWN_HTML_CACHE_MAX_BYTES && markdownHtmlCache.size > 1)
+  ) {
+    const oldest = markdownHtmlCache.entries().next().value
+    if (!oldest) break
+    const [oldestKey, oldestVal] = oldest
+    markdownHtmlCache.delete(oldestKey)
+    markdownHtmlCacheBytes -= (oldestKey.length + oldestVal.length) * 2
   }
   return rendered
 }
@@ -892,7 +900,7 @@ interface ChatMessageStreamProps {
   onOpenArtifact?: (target: string) => void
 }
 
-export const ChatMessageStream: React.FC<ChatMessageStreamProps> = ({
+export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
   botName,
   botStatus,
   steps,
@@ -1356,4 +1364,5 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = ({
       )}
     </>
   )
-}
+})
+ChatMessageStream.displayName = 'ChatMessageStream'

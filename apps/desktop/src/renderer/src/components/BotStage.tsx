@@ -500,6 +500,7 @@ export const BotStage: React.FC<BotStageProps> = ({
 
   const fetchFileTreeCached = useMemo(() => {
     const FILE_TREE_CACHE_MS = 15_000
+    const MAX_CACHED_FILE_TREES = 8
     return (force = false): Promise<FileTreeNode[]> => {
       const id = bot.id
       if (!force) {
@@ -513,7 +514,14 @@ export const BotStage: React.FC<BotStageProps> = ({
       const p = onFetchFileTreeRef
         .current()
         .then((nodes) => {
-          fileTreeCacheRef.current[id] = { nodes, at: Date.now() }
+          const cache = fileTreeCacheRef.current
+          if (id in cache) delete cache[id]
+          cache[id] = { nodes, at: Date.now() }
+          const keys = Object.keys(cache)
+          while (keys.length > MAX_CACHED_FILE_TREES) {
+            const oldest = keys.shift()
+            if (oldest !== undefined) delete cache[oldest]
+          }
           return nodes
         })
         .finally(() => {

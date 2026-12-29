@@ -426,14 +426,14 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
 
                     <div
                       onClick={(e) => e.stopPropagation()}
-                      className="flex shrink-0 items-center gap-1 pt-0.5"
+                      className="flex h-5 shrink-0 items-center gap-1"
                     >
                       {task.model && (
-                        <span className="max-w-[96px] truncate font-mono text-[10px] text-neutral-400 group-hover:hidden dark:text-neutral-500">
+                        <span className="max-w-[96px] truncate font-mono text-[10px] leading-none text-neutral-400 group-hover:hidden dark:text-neutral-500">
                           {task.model}
                         </span>
                       )}
-                      <div className="hidden items-center gap-0.5 group-hover:flex">
+                      <div className="hidden h-5 items-center gap-0.5 group-hover:flex">
                         <button
                           type="button"
                           onClick={() => onStopTask(task.id)}
@@ -525,10 +525,10 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
                     </div>
                   </div>
 
-                  {/* Right-side metadata (flush right, swaps cleanly to action on hover) */}
+                  {/* Right-side metadata (flush right, fixed height to prevent hover bounce) */}
                   <div
                     onClick={(e) => e.stopPropagation()}
-                    className={`flex shrink-0 items-center gap-1.5 ${
+                    className={`flex h-5 shrink-0 items-center gap-1.5 ${
                       isDoneRow ? '' : 'pt-0.5'
                     }`}
                   >
@@ -537,7 +537,7 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
                         <button
                           type="button"
                           onClick={() => onRespondApproval(task.id, true)}
-                          className="inline-flex items-center gap-1 rounded-full border border-black/[0.08] bg-white px-2 py-0.5 text-[10.5px] font-medium text-neutral-700 transition-colors hover:bg-neutral-950 hover:text-white dark:border-white/[0.1] dark:bg-[#141417] dark:text-neutral-200 dark:hover:bg-neutral-100 dark:hover:text-neutral-950"
+                          className="inline-flex h-5 items-center gap-1 rounded-full border border-black/[0.08] bg-white px-2 text-[10.5px] font-medium leading-none text-neutral-700 transition-colors hover:bg-neutral-950 hover:text-white dark:border-white/[0.1] dark:bg-[#141417] dark:text-neutral-200 dark:hover:bg-neutral-100 dark:hover:text-neutral-950"
                         >
                           <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
                           Allow
@@ -551,7 +551,7 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
                               [task.id]: true
                             }))
                           }
-                          className="inline-flex items-center gap-1 rounded-full border border-black/[0.08] bg-white px-2 py-0.5 text-[10.5px] font-medium text-neutral-600 transition-colors hover:border-neutral-900 hover:text-neutral-950 dark:border-white/[0.1] dark:bg-[#141417] dark:text-neutral-300 dark:hover:border-neutral-200 dark:hover:text-white"
+                          className="inline-flex h-5 items-center gap-1 rounded-full border border-black/[0.08] bg-white px-2 text-[10.5px] font-medium leading-none text-neutral-600 transition-colors hover:border-neutral-900 hover:text-neutral-950 dark:border-white/[0.1] dark:bg-[#141417] dark:text-neutral-300 dark:hover:border-neutral-200 dark:hover:text-white"
                           title="Mark reviewed"
                         >
                           <span className="h-1.5 w-1.5 rounded-full bg-amber-400" />
@@ -559,24 +559,24 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
                         </button>
                       )
                     ) : (
-                      <div className="flex items-center gap-2 group-hover:hidden">
+                      <div className="flex h-5 items-center gap-2 group-hover:hidden">
                         {task.model && (
                           <span
-                            className="hidden max-w-[112px] truncate font-mono text-[10px] text-neutral-400 sm:inline dark:text-neutral-500"
+                            className="hidden max-w-[112px] truncate font-mono text-[10px] leading-none text-neutral-400 sm:inline dark:text-neutral-500"
                             title={task.model}
                           >
                             {task.model}
                           </span>
                         )}
                         {relTime && (
-                          <span className="w-7 text-right font-mono text-[10px] text-neutral-300 dark:text-neutral-600">
+                          <span className="w-7 text-right font-mono text-[10px] leading-none text-neutral-300 dark:text-neutral-600">
                             {relTime}
                           </span>
                         )}
                       </div>
                     )}
 
-                    <div className="hidden items-center gap-0.5 group-hover:flex">
+                    <div className="hidden h-5 items-center gap-0.5 group-hover:flex">
                       {onReuseTask && isDoneRow && (
                         <button
                           type="button"

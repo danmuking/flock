@@ -13,6 +13,7 @@ import {
   Crosshair,
   ExternalLink,
   Eye,
+  FileText,
   Film,
   FolderGit2,
   GitBranch,
@@ -432,6 +433,123 @@ export const BotStage: React.FC<BotStageProps> = ({
     path: string
     seq: number
   } | null>(null)
+  type InspectorDynamicTab = {
+    id: string
+    kind: 'file' | 'review' | 'preview' | 'memory' | 'files'
+    label: string
+    path?: string
+  }
+  const [dynamicTabsByBot, setDynamicTabsByBot] = useState<
+    Record<string, InspectorDynamicTab[]>
+  >({})
+  const [activeFileTabPathByBot, setActiveFileTabPathByBot] = useState<
+    Record<string, string | null>
+  >({})
+  const [addTabMenuOpen, setAddTabMenuOpen] = useState(false)
+  const addTabMenuRef = useRef<HTMLDivElement | null>(null)
+
+  const dynamicTabs = dynamicTabsByBot[bot.id] ?? []
+  const activeFileTabPath = activeFileTabPathByBot[bot.id] ?? null
+
+  const openDynamicTab = (tab: InspectorDynamicTab) => {
+    setDynamicTabsByBot((prev) => {
+      const cur = prev[bot.id] ?? []
+      if (cur.some((t) => t.id === tab.id)) return prev
+      return { ...prev, [bot.id]: [...cur, tab] }
+    })
+  }
+
+  const openFileTab = (filePath: string, requestLoad = true) => {
+    const clean = filePath.trim()
+    if (!clean) return
+    const label = clean.split('/').pop() || clean
+    openDynamicTab({
+      id: `file:${clean}`,
+      kind: 'file',
+      label,
+      path: clean
+    })
+    setActiveFileTabPathByBot((prev) => ({ ...prev, [bot.id]: clean }))
+    setRightPane('code')
+    if (requestLoad) {
+      setRequestedCodeFile((prev) => ({
+        path: clean,
+        seq: (prev?.seq ?? 0) + 1
+      }))
+    }
+  }
+
+  const closeDynamicTab = (tabId: string) => {
+    const cur = dynamicTabsByBot[bot.id] ?? []
+    const idx = cur.findIndex((t) => t.id === tabId)
+    if (idx === -1) return
+    const closing = cur[idx]
+    const next = cur.filter((t) => t.id !== tabId)
+    setDynamicTabsByBot((prev) => ({ ...prev, [bot.id]: next }))
+
+    const isClosingActive =
+      (closing.kind === 'file' &&
+        rightPane === 'code' &&
+        activeFileTabPath === closing.path) ||
+      (closing.kind === 'files' &&
+        rightPane === 'code' &&
+        !activeFileTabPath) ||
+      (closing.kind !== 'file' &&
+        closing.kind !== 'files' &&
+        closing.kind === rightPane)
+
+    if (!isClosingActive) return
+
+    const fallback = next[Math.min(idx, next.length - 1)]
+    if (!fallback) {
+      setActiveFileTabPathByBot((prev) => ({ ...prev, [bot.id]: null }))
+      setRightPane('tasks')
+      return
+    }
+    if (fallback.kind === 'file' && fallback.path) {
+      setActiveFileTabPathByBot((prev) => ({
+        ...prev,
+        [bot.id]: fallback.path ?? null
+      }))
+      setRightPane('code')
+      setRequestedCodeFile((prev) => ({
+        path: fallback.path!,
+        seq: (prev?.seq ?? 0) + 1
+      }))
+    } else if (fallback.kind === 'files' || fallback.kind === 'file') {
+      setActiveFileTabPathByBot((prev) => ({ ...prev, [bot.id]: null }))
+      setRightPane('code')
+    } else {
+      setRightPane(fallback.kind)
+    }
+  }
+
+  useEffect(() => {
+    if (rightPane === 'review') {
+      openDynamicTab({ id: 'review', kind: 'review', label: 'Review' })
+    } else if (rightPane === 'preview') {
+      openDynamicTab({ id: 'preview', kind: 'preview', label: 'Preview' })
+    } else if (rightPane === 'memory') {
+      openDynamicTab({ id: 'memory', kind: 'memory', label: 'Memory' })
+    } else if (rightPane === 'code' && !activeFileTabPath) {
+      openDynamicTab({ id: 'files', kind: 'files', label: 'Files' })
+    }
+  }, [rightPane, bot.id, activeFileTabPath]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!addTabMenuOpen) return
+    const onDocDown = (e: MouseEvent) => {
+      if (
+        addTabMenuRef.current &&
+        !addTabMenuRef.current.contains(e.target as Node)
+      ) {
+        setAddTabMenuOpen(false)
+      }
+    }
+    document.addEventListener('mousedown', onDocDown)
+    return () => document.removeEventListener('mousedown', onDocDown)
+  }, [addTabMenuOpen])
+
   const [previewScale, setPreviewScale] = useState<'fit' | 'actual'>('fit')
   const [contextPopoverOpen, setContextPopoverOpen] = useState(false)
   const lastCdpWheelRef = useRef(0)
@@ -478,11 +596,7 @@ export const BotStage: React.FC<BotStageProps> = ({
 
     // 3a. Home-relative `~/` path (e.g. ~/.flock/hooks.json) -> daemon expands safely read-only
     if (cleaned.startsWith('~/')) {
-      setRightPane('code')
-      setRequestedCodeFile((prev) => ({
-        path: cleaned,
-        seq: (prev?.seq ?? 0) + 1
-      }))
+      openFileTab(cleaned, true)
       return
     }
 
@@ -503,11 +617,7 @@ export const BotStage: React.FC<BotStageProps> = ({
     if (!matchedWorkspace && cleaned.startsWith('/')) {
       // Allow `~/.flock/...` style absolute paths inside daemon preview; otherwise open in system app
       if (cleaned.includes('/.flock/')) {
-        setRightPane('code')
-        setRequestedCodeFile((prev) => ({
-          path: cleaned,
-          seq: (prev?.seq ?? 0) + 1
-        }))
+        openFileTab(cleaned, true)
         return
       }
       if (window.flockNative?.openPath) {
@@ -540,11 +650,7 @@ export const BotStage: React.FC<BotStageProps> = ({
       }
     }
 
-    setRightPane('code')
-    setRequestedCodeFile((prev) => ({
-      path: resolved,
-      seq: (prev?.seq ?? 0) + 1
-    }))
+    openFileTab(resolved, true)
   }
 
   const onFetchFileTreeRef = useRef(onFetchFileTree)
@@ -3055,77 +3161,187 @@ export const BotStage: React.FC<BotStageProps> = ({
                   : 'pl-2.5'
               }`}
             >
-              <div className="titlebar-no-drag flex items-center gap-0.5 text-[11px]">
+              <div className="titlebar-no-drag flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto text-[11px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                {/* Pinned Tasks Tab */}
                 <button
                   type="button"
                   onClick={() => setRightPane('tasks')}
-                  className={`flex items-center gap-1 rounded-md px-2 py-1 transition-colors ${
+                  className={`flex shrink-0 items-center gap-1 rounded-md px-2 py-1 transition-colors ${
                     rightPane === 'tasks'
                       ? 'bg-black/[0.06] font-medium text-neutral-950 dark:bg-white/[0.1] dark:text-neutral-100'
                       : 'text-neutral-500 hover:bg-black/[0.03] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100'
                   }`}
                 >
-                  <ListTodo className="h-3 w-3" />
-                  Tasks
+                  <ListTodo className="h-3 w-3 shrink-0" />
+                  <span>Tasks</span>
                   {childTasks.length > 0 && (
                     <span className="rounded bg-black/[0.06] px-1 font-mono text-[10px] dark:bg-white/[0.1]">
                       {childTasks.length}
                     </span>
                   )}
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setRightPane('review')}
-                  className={`flex items-center gap-1 rounded-md px-2 py-1 transition-colors ${
-                    rightPane === 'review'
-                      ? 'bg-black/[0.06] font-medium text-neutral-950 dark:bg-white/[0.1] dark:text-neutral-100'
-                      : 'text-neutral-500 hover:bg-black/[0.03] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100'
-                  }`}
-                >
-                  <GitMerge className="h-3 w-3" />
-                  Review
-                  {(bot.diff_files ?? 0) > 0 && (
-                    <span className="rounded bg-black/[0.06] px-1 font-mono text-[10px] dark:bg-white/[0.1]">
-                      {bot.diff_files}
-                    </span>
+
+                {/* Dynamic per-file & on-demand view tabs */}
+                {dynamicTabs.map((tab) => {
+                  const isActive =
+                    (tab.kind === 'file' &&
+                      rightPane === 'code' &&
+                      activeFileTabPath === tab.path) ||
+                    (tab.kind === 'files' &&
+                      rightPane === 'code' &&
+                      !activeFileTabPath) ||
+                    (tab.kind !== 'file' &&
+                      tab.kind !== 'files' &&
+                      rightPane === tab.kind)
+                  return (
+                    <div
+                      key={tab.id}
+                      onClick={() => {
+                        if (tab.kind === 'file' && tab.path) {
+                          openFileTab(tab.path, true)
+                        } else if (tab.kind === 'files' || tab.kind === 'file') {
+                          setActiveFileTabPathByBot((prev) => ({
+                            ...prev,
+                            [bot.id]: null
+                          }))
+                          setRightPane('code')
+                        } else {
+                          setRightPane(tab.kind)
+                        }
+                      }}
+                      title={tab.path || tab.label}
+                      className={`group flex max-w-[168px] shrink-0 cursor-pointer items-center gap-1 rounded-md py-1 pl-2 pr-1 transition-colors ${
+                        isActive
+                          ? 'bg-black/[0.06] font-medium text-neutral-950 dark:bg-white/[0.1] dark:text-neutral-100'
+                          : 'text-neutral-500 hover:bg-black/[0.035] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100'
+                      }`}
+                    >
+                      {tab.kind === 'review' ? (
+                        <GitMerge className="h-3 w-3 shrink-0" />
+                      ) : tab.kind === 'preview' ? (
+                        <Eye className="h-3 w-3 shrink-0" />
+                      ) : tab.kind === 'memory' ? (
+                        <Brain className="h-3 w-3 shrink-0" />
+                      ) : tab.kind === 'files' ? (
+                        <Code2 className="h-3 w-3 shrink-0" />
+                      ) : (
+                        <FileText className="h-3 w-3 shrink-0 opacity-75" />
+                      )}
+                      <span className="truncate">{tab.label}</span>
+                      {tab.kind === 'review' && (bot.diff_files ?? 0) > 0 && (
+                        <span className="rounded bg-black/[0.06] px-1 font-mono text-[10px] dark:bg-white/[0.1]">
+                          {bot.diff_files}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation()
+                          closeDynamicTab(tab.id)
+                        }}
+                        className={`ml-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded transition-opacity hover:bg-black/[0.08] hover:text-neutral-950 dark:hover:bg-white/[0.12] dark:hover:text-white ${
+                          isActive
+                            ? 'opacity-70 hover:opacity-100'
+                            : 'opacity-0 group-hover:opacity-70 hover:!opacity-100'
+                        }`}
+                        title={`Close ${tab.label}`}
+                      >
+                        <X className="h-2.5 w-2.5" />
+                      </button>
+                    </div>
+                  )
+                })}
+
+                {/* + Add Tab menu trigger */}
+                <div ref={addTabMenuRef} className="relative shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setAddTabMenuOpen((v) => !v)}
+                    className="flex h-6 w-6 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+                    title="Open a view or browse files"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                  </button>
+                  {addTabMenuOpen && (
+                    <div className="absolute left-0 top-7 z-50 w-44 overflow-hidden rounded-xl border border-black/[0.09] bg-white p-1 shadow-xl dark:border-white/[0.1] dark:bg-[#111114]">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAddTabMenuOpen(false)
+                          openDynamicTab({
+                            id: 'files',
+                            kind: 'files',
+                            label: 'Files'
+                          })
+                          setActiveFileTabPathByBot((prev) => ({
+                            ...prev,
+                            [bot.id]: null
+                          }))
+                          setRightPane('code')
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-neutral-700 hover:bg-black/[0.045] hover:text-neutral-950 dark:text-neutral-200 dark:hover:bg-white/[0.07] dark:hover:text-white"
+                      >
+                        <Code2 className="h-3.5 w-3.5 text-neutral-400" />
+                        Browse Files
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAddTabMenuOpen(false)
+                          openDynamicTab({
+                            id: 'review',
+                            kind: 'review',
+                            label: 'Review'
+                          })
+                          setRightPane('review')
+                        }}
+                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-neutral-700 hover:bg-black/[0.045] hover:text-neutral-950 dark:text-neutral-200 dark:hover:bg-white/[0.07] dark:hover:text-white"
+                      >
+                        <span className="flex items-center gap-2">
+                          <GitMerge className="h-3.5 w-3.5 text-neutral-400" />
+                          Review & Diff
+                        </span>
+                        {(bot.diff_files ?? 0) > 0 && (
+                          <span className="rounded bg-black/[0.06] px-1 font-mono text-[10px] dark:bg-white/[0.1]">
+                            {bot.diff_files}
+                          </span>
+                        )}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAddTabMenuOpen(false)
+                          openDynamicTab({
+                            id: 'preview',
+                            kind: 'preview',
+                            label: 'Preview'
+                          })
+                          setRightPane('preview')
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-neutral-700 hover:bg-black/[0.045] hover:text-neutral-950 dark:text-neutral-200 dark:hover:bg-white/[0.07] dark:hover:text-white"
+                      >
+                        <Eye className="h-3.5 w-3.5 text-neutral-400" />
+                        Live Preview
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAddTabMenuOpen(false)
+                          openDynamicTab({
+                            id: 'memory',
+                            kind: 'memory',
+                            label: 'Memory'
+                          })
+                          setRightPane('memory')
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-neutral-700 hover:bg-black/[0.045] hover:text-neutral-950 dark:text-neutral-200 dark:hover:bg-white/[0.07] dark:hover:text-white"
+                      >
+                        <Brain className="h-3.5 w-3.5 text-neutral-400" />
+                        Bot Memory
+                      </button>
+                    </div>
                   )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRightPane('code')}
-                  className={`flex items-center gap-1 rounded-md px-2 py-1 transition-colors ${
-                    rightPane === 'code'
-                      ? 'bg-black/[0.06] font-medium text-neutral-950 dark:bg-white/[0.1] dark:text-neutral-100'
-                      : 'text-neutral-500 hover:bg-black/[0.03] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100'
-                  }`}
-                >
-                  <Code2 className="h-3 w-3" />
-                  Code
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRightPane('preview')}
-                  className={`flex items-center gap-1 rounded-md px-2 py-1 transition-colors ${
-                    rightPane === 'preview'
-                      ? 'bg-black/[0.06] font-medium text-neutral-950 dark:bg-white/[0.1] dark:text-neutral-100'
-                      : 'text-neutral-500 hover:bg-black/[0.03] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100'
-                  }`}
-                >
-                  <Eye className="h-3 w-3" />
-                  Preview
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRightPane('memory')}
-                  className={`flex items-center gap-1 rounded-md px-2 py-1 transition-colors ${
-                    rightPane === 'memory'
-                      ? 'bg-black/[0.06] font-medium text-neutral-950 dark:bg-white/[0.1] dark:text-neutral-100'
-                      : 'text-neutral-500 hover:bg-black/[0.03] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100'
-                  }`}
-                >
-                  <Brain className="h-3 w-3" />
-                  Memory
-                </button>
+                </div>
               </div>
 
               <div className="titlebar-no-drag flex items-center gap-0.5">
@@ -3544,6 +3760,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                   onReadFile={onReadFile}
                   onWriteFile={onWriteFile}
                   onDeleteFile={onDeleteFile}
+                  onFileOpened={(p) => openFileTab(p, false)}
                 />
               </div>
             )}

@@ -61,6 +61,7 @@ interface CodeWorkspaceProps {
   onReadFile: (path: string) => Promise<FileContentResponse>
   onWriteFile: (path: string, content: string) => Promise<void>
   onDeleteFile: (path: string) => Promise<void>
+  onFileOpened?: (path: string) => void
   onClose?: () => void
 }
 
@@ -395,6 +396,7 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
   onReadFile,
   onWriteFile,
   onDeleteFile,
+  onFileOpened,
   onClose
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null)
@@ -531,6 +533,8 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
 
   const onReadFileRef = useRef(onReadFile)
   onReadFileRef.current = onReadFile
+  const onFileOpenedRef = useRef(onFileOpened)
+  onFileOpenedRef.current = onFileOpened
   const lastHandledSeqRef = useRef<number | null>(null)
 
   const openFile = useCallback(async (path: string) => {
@@ -553,6 +557,7 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
       setSavedContent(res.content)
       // Binary assets (images/PDF) and rich visual assets (SVG/CSV/Markdown) default to Preview
       setViewMode(richKind ? 'preview' : 'code')
+      onFileOpenedRef.current?.(res.path)
       if (containerRef.current && containerRef.current.clientWidth < 520) {
         setTreeVisible(false)
       }

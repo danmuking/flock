@@ -380,7 +380,7 @@ impl BotManager {
             if parent_bot_id.is_some() || runtime == AgentRuntime::Shell {
                 CoordinatorMode::Direct
             } else {
-                CoordinatorMode::CoordinatorFirst
+                CoordinatorMode::Strict
             }
         });
         let context_window = context_window_override
@@ -821,12 +821,13 @@ impl BotManager {
             let current_mcp_digest = crate::extensions::compute_mcp_digest(&filtered_mcp);
 
             // 1. Reuse existing live persistent ACP session if alive AND MCP digest unchanged
-            let existing = {
+            let (existing, coordinator_mode) = {
                 let mut map = manager.bots.write().await;
                 if let Some(entry) = map.get_mut(&bot_id) {
+                    let mode = entry.state.coordinator_mode;
                     let digest_matches =
                         entry.mcp_digest.as_deref() == Some(current_mcp_digest.as_str());
-                    if let Some(s) = entry.acp.clone() {
+                    let live = if let Some(s) = entry.acp.clone() {
                         if s.is_alive() && digest_matches {
                             Some(s)
                         } else {
@@ -844,9 +845,10 @@ impl BotManager {
                         }
                     } else {
                         None
-                    }
+                    };
+                    (live, mode)
                 } else {
-                    None
+                    (None, CoordinatorMode::Direct)
                 }
             };
 
@@ -857,6 +859,7 @@ impl BotManager {
                     runtime.clone(),
                     model.as_deref(),
                     sandbox_mode,
+                    coordinator_mode,
                     &workdir,
                     manager.daemon_port,
                     &filtered_mcp,
@@ -1818,6 +1821,13 @@ impl BotManager {
                 entry.state.updated_at = Utc::now();
                 // Allow the updated Coordinator role guidance to be injected on the next turn
                 entry.lead_preamble_injected = false;
+                // Reset idle PTY & ACP sessions so updated Strict Manager tool guards apply immediately
+                if !entry.state.status.is_active() {
+                    entry.pty = None;
+                    if let Some(acp) = entry.acp.take() {
+                        acp.terminate();
+                    }
+                }
             }
             entry.state.clone()
         };
@@ -2047,6 +2057,7 @@ impl BotManager {
             model,
             sandbox_mode,
             coordinator_mode,
+            is_top_level_lead,
             inject_lead_preamble,
             custom_cmd,
         ) = {
@@ -2075,11 +2086,11 @@ impl BotManager {
             entry.notified_parent = false;
             entry.state.summary = format!("Processing: {}", truncate(&text, 60));
             entry.state.updated_at = step.timestamp;
-            let inject_lead_preamble = entry.state.parent_bot_id.is_none()
-                && !entry.lead_preamble_injected
+            let is_top_level_lead = entry.state.parent_bot_id.is_none()
                 && entry.state.runtime != AgentRuntime::Simulated
                 && entry.state.runtime != AgentRuntime::Shell
                 && entry.state.coordinator_mode != CoordinatorMode::Direct;
+            let inject_lead_preamble = is_top_level_lead && !entry.lead_preamble_injected;
             if inject_lead_preamble {
                 entry.lead_preamble_injected = true;
             }
@@ -2095,6 +2106,7 @@ impl BotManager {
                 entry.state.model.clone(),
                 entry.state.sandbox_mode,
                 entry.state.coordinator_mode,
+                is_top_level_lead,
                 inject_lead_preamble,
                 entry.custom_command.clone(),
             )
@@ -2132,6 +2144,8 @@ impl BotManager {
                 self.daemon_port,
                 &with_skills,
             )
+        } else if is_top_level_lead {
+            build_lead_turn_reminder(bot_id, coordinator_mode, self.daemon_port, &expanded)
         } else {
             expanded
         };
@@ -3654,11 +3668,36 @@ impl BotManager {
     ) {
         let manager = self.clone();
         tokio::spawn(async move {
-            let (existing_session_id, reasoning_effort) = {
+            let (existing_session_id, reasoning_effort, coordinator_mode, bot_name, is_top_level) = {
                 let map = manager.bots.read().await;
                 map.get(&bot_id)
-                    .map(|e| (e.cli_session_id.clone(), e.state.reasoning_effort))
-                    .unwrap_or((None, crate::protocol::ReasoningEffort::Auto))
+                    .map(|e| {
+                        (
+                            e.cli_session_id.clone(),
+                            e.state.reasoning_effort,
+                            e.state.coordinator_mode,
+                            e.state.name.clone(),
+                            e.state.parent_bot_id.is_none(),
+                        )
+                    })
+                    .unwrap_or((
+                        None,
+                        crate::protocol::ReasoningEffort::Auto,
+                        CoordinatorMode::Direct,
+                        String::new(),
+                        false,
+                    ))
+            };
+
+            let coordinator_system_prompt = if is_top_level {
+                build_coordinator_system_prompt(
+                    &bot_id,
+                    &bot_name,
+                    coordinator_mode,
+                    manager.daemon_port,
+                )
+            } else {
+                None
             };
 
             let all_mcp = manager.list_mcp_servers();
@@ -3674,6 +3713,8 @@ impl BotManager {
                 existing_session_id.as_deref(),
                 sandbox_mode,
                 reasoning_effort,
+                coordinator_mode,
+                coordinator_system_prompt.as_deref(),
                 mcp_config_path.as_deref(),
                 &filtered_mcp,
                 &prompt,
@@ -4464,12 +4505,67 @@ impl BotManager {
     }
 }
 
-/// Builds the Lead Coordinator preamble injected once on a top-level Lead Bot's first turn
+/// Builds the persistent System Prompt for Orca-style Lead Coordinators (passed via
+/// `--append-system-prompt` on supported CLIs and embedded in the initial preamble).
+fn build_coordinator_system_prompt(
+    bot_id: &str,
+    bot_name: &str,
+    mode: CoordinatorMode,
+    daemon_port: u16,
+) -> Option<String> {
+    match mode {
+        CoordinatorMode::Direct => None,
+        CoordinatorMode::Strict => Some(format!(
+            "You are `{bot_name}` (id: `{bot_id}`), a Pure Manager / Coordinator Bot inside Flock (Orca architecture).\n\
+             HARD RULES (NON-NEGOTIABLE):\n\
+             1. NEVER edit, write, or delete repository files directly.\n\
+             2. NEVER run builds, tests, linters, or hands-on coding commands yourself.\n\
+             3. NEVER use CLI-internal subagent/Task tools — ALWAYS dispatch isolated Flock Worker Bots via:\n\
+                `flock_spawn_bot(parent_bot_id=\"{bot_id}\", name=\"<short-worker-name>\", goal=\"<clear scoped task>\", runtime=\"<optional>\", model=\"<optional>\")`\n\
+                (or HTTP fallback `POST http://127.0.0.1:{daemon_port}/api/bots` with `parent_bot_id: \"{bot_id}\"`).\n\
+             4. Delegate ALL repository investigation, code changes, bug fixes, builds, tests, and reviews to Worker Bots. Direct file-edit tools are intentionally disabled/blocked in Strict Manager mode.\n\
+             5. After dispatching Worker Bot(s), summarize the delegation plan in 1-3 sentences and END YOUR TURN IMMEDIATELY. Do NOT poll or wait — Flock automatically wakes you with an Orchestration Mail Card when workers finish or ask a question.\n\
+             6. When a worker asks a question, answer via `flock_reply_message(message_id=\"<id>\", from_bot_id=\"{bot_id}\", body=\"...\")`."
+        )),
+        CoordinatorMode::CoordinatorFirst => Some(format!(
+            "You are `{bot_name}` (id: `{bot_id}`), a Lead Coordinator Bot inside Flock.\n\
+             DELEGATION POLICY:\n\
+             - Default to delegating any code change, investigation, build, test, or multi-step task to isolated Flock Worker Bots via:\n\
+               `flock_spawn_bot(parent_bot_id=\"{bot_id}\", name=\"<short-worker-name>\", goal=\"<clear scoped task>\", runtime=\"<optional>\", model=\"<optional>\")`\n\
+               (or HTTP fallback `POST http://127.0.0.1:{daemon_port}/api/bots` with `parent_bot_id: \"{bot_id}\"`).\n\
+             - Do NOT use CLI-internal subagent/Task tools; use `flock_spawn_bot` so tasks appear in Flock's task tree.\n\
+             - Only handle pure conversational Q&A or tiny read-only lookups directly.\n\
+             - After dispatching Worker Bot(s), briefly summarize what you delegated and END YOUR TURN IMMEDIATELY (Flock wakes you automatically on completion or questions).\n\
+             - Answer worker questions via `flock_reply_message(message_id=\"<id>\", from_bot_id=\"{bot_id}\", body=\"...\")`."
+        )),
+    }
+}
+
+/// Compact 1-line per-turn role reminder so long sessions or daemon restarts never drift
+/// back into direct coding on runtimes without `--append-system-prompt` (ACP, Codex, Cursor, PTY).
+fn build_lead_turn_reminder(
+    bot_id: &str,
+    mode: CoordinatorMode,
+    daemon_port: u16,
+    user_prompt: &str,
+) -> String {
+    match mode {
+        CoordinatorMode::Direct => user_prompt.to_string(),
+        CoordinatorMode::Strict => format!(
+            "[FLOCK STRICT MANAGER — bot_id={bot_id}: NEVER edit files, run builds/tests, or use internal Task tools directly. Delegate ALL repo work via flock_spawn_bot(parent_bot_id=\"{bot_id}\", ...) or POST http://127.0.0.1:{daemon_port}/api/bots, then end your turn immediately.]\n\n{user_prompt}"
+        ),
+        CoordinatorMode::CoordinatorFirst => format!(
+            "[FLOCK COORDINATOR — bot_id={bot_id}: Prefer delegating code changes, investigations, and tests via flock_spawn_bot(parent_bot_id=\"{bot_id}\", ...) instead of doing hands-on coding yourself.]\n\n{user_prompt}"
+        ),
+    }
+}
+
+/// Builds the Lead Coordinator preamble injected on a top-level Lead Bot's first turn
 /// (or after the user switches `CoordinatorMode`).
-/// - `CoordinatorFirst` (default): delegates multi-file/complex/parallel/investigative work to
-///   isolated Worker Bots via `flock_spawn_bot`, while allowing direct quick Q&A or trivial edits.
-/// - `Strict`: Orca Home-Chat Bot style pure manager — never edits repo files directly, always
-///   delegates execution to Worker Bots.
+/// - `Strict` (default): Orca Home-Chat Bot pure manager — never edits repo files directly,
+///   enforces tool isolation, and delegates all execution to Worker Bots.
+/// - `CoordinatorFirst`: delegates multi-file/complex/parallel/investigative work to
+///   isolated Worker Bots via `flock_spawn_bot`, allowing only pure Q&A or tiny read-only checks.
 /// - `Direct`: returns the prompt untouched.
 fn build_lead_coordinator_preamble(
     bot_id: &str,
@@ -4478,36 +4574,9 @@ fn build_lead_coordinator_preamble(
     daemon_port: u16,
     user_prompt: &str,
 ) -> String {
-    match mode {
-        CoordinatorMode::Direct => user_prompt.to_string(),
-        CoordinatorMode::CoordinatorFirst => format!(
-            "You are `{bot_name}` (id: `{bot_id}`), a Lead Coordinator Bot inside Flock (multi-agent ADE).\n\
-             \n\
-             === COORDINATOR-FIRST POLICY ===\n\
-             - Default to delegating non-trivial implementation, multi-file changes, deep codebase investigations, parallel tasks, and long-running work to isolated Worker Bots:\n\
-               `flock_spawn_bot(parent_bot_id=\"{bot_id}\", name=\"<short-worker-name>\", goal=\"<clear scoped task>\", runtime=\"<optional>\", model=\"<optional>\")`\n\
-               (or HTTP `POST http://127.0.0.1:{daemon_port}/api/bots` with `parent_bot_id: \"{bot_id}\"`).\n\
-             - You may handle quick Q&A, brief file reads/planning, or trivial single-line edits directly.\n\
-             - After dispatching Worker Bot(s), briefly summarize what you delegated and **end your turn immediately**. Do NOT poll or wait in a loop — Flock automatically wakes you with an Orchestration Mail Card when workers finish or ask a question.\n\
-             - When a worker sends a question, answer it via `flock_reply_message(message_id=\"<id>\", from_bot_id=\"{bot_id}\", body=\"...\")`.\n\
-             \n\
-             === USER REQUEST ===\n\
-             {user_prompt}"
-        ),
-        CoordinatorMode::Strict => format!(
-            "You are `{bot_name}` (id: `{bot_id}`), a Strict Coordinator Bot inside Flock (multi-agent ADE).\n\
-             \n\
-             === STRICT MANAGER POLICY ===\n\
-             - You are a pure coordinator. **NEVER** directly edit repository files, run build/test suites, or perform hands-on coding yourself.\n\
-             - Delegate **all** repository research, code changes, builds, tests, and fixes to isolated Worker Bots:\n\
-               `flock_spawn_bot(parent_bot_id=\"{bot_id}\", name=\"<short-worker-name>\", goal=\"<clear scoped task>\", runtime=\"<optional>\", model=\"<optional>\")`\n\
-               (or HTTP `POST http://127.0.0.1:{daemon_port}/api/bots` with `parent_bot_id: \"{bot_id}\"`).\n\
-             - After dispatching Worker Bot(s), briefly summarize the delegation plan and **end your turn immediately**. Do NOT poll or wait in a loop — Flock automatically wakes you with an Orchestration Mail Card when workers finish or ask a question.\n\
-             - When a worker sends a question, answer it via `flock_reply_message(message_id=\"<id>\", from_bot_id=\"{bot_id}\", body=\"...\")`.\n\
-             \n\
-             === USER REQUEST ===\n\
-             {user_prompt}"
-        ),
+    match build_coordinator_system_prompt(bot_id, bot_name, mode, daemon_port) {
+        None => user_prompt.to_string(),
+        Some(policy) => format!("{policy}\n\n=== USER REQUEST ===\n{user_prompt}"),
     }
 }
 
@@ -4658,6 +4727,8 @@ fn build_structured_cli_invocation(
     session_id: Option<&str>,
     sandbox_mode: SandboxMode,
     reasoning_effort: crate::protocol::ReasoningEffort,
+    coordinator_mode: CoordinatorMode,
+    system_prompt: Option<&str>,
     mcp_config_path: Option<&str>,
     mcp_servers: &[crate::extensions::McpServerConfig],
     prompt: &str,
@@ -4666,6 +4737,7 @@ fn build_structured_cli_invocation(
         .map(str::trim)
         .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
     let auto_approve = sandbox_mode == SandboxMode::AutoApprove;
+    let is_strict_coordinator = coordinator_mode == CoordinatorMode::Strict;
 
     let candidates: &[&str] = match runtime {
         AgentRuntime::CursorCli => &["cursor-agent", "agent"],
@@ -4710,11 +4782,19 @@ fn build_structured_cli_invocation(
             if auto_approve {
                 args.push("--dangerously-skip-permissions".into());
             }
-            if *runtime == AgentRuntime::ClaudeCode {
-                if let Some(cfg_path) = mcp_config_path.filter(|s| !s.trim().is_empty()) {
-                    args.push("--mcp-config".into());
-                    args.push(cfg_path.into());
-                }
+            if let Some(cfg_path) = mcp_config_path.filter(|s| !s.trim().is_empty()) {
+                args.push("--mcp-config".into());
+                args.push(cfg_path.into());
+            }
+            if let Some(sp) = system_prompt.filter(|s| !s.trim().is_empty()) {
+                args.push("--append-system-prompt".into());
+                args.push(sp.into());
+            }
+            if is_strict_coordinator {
+                // Orca-aligned tool-level isolation: block direct file mutations and competing
+                // CLI-internal subagent tools so the Coordinator delegates via `flock_spawn_bot`.
+                args.push("--disallowedTools".into());
+                args.push("Edit,Write,MultiEdit,NotebookEdit,Task,Agent".into());
             }
             if let Some(m) = clean_model {
                 args.push("--model".into());
@@ -4734,7 +4814,11 @@ fn build_structured_cli_invocation(
                 args.push(sid.into());
             }
             args.push("--json".into());
-            if auto_approve {
+            if is_strict_coordinator {
+                // Orca-aligned read-only sandbox for Strict Manager Codex; MCP `flock-core` remains active.
+                args.push("--sandbox".into());
+                args.push("read-only".into());
+            } else if auto_approve {
                 args.push("--dangerously-bypass-approvals-and-sandbox".into());
             }
             if let Some(m) = clean_model {
@@ -5673,6 +5757,8 @@ mod tests {
             None,
             SandboxMode::Standard,
             crate::protocol::ReasoningEffort::Auto,
+            CoordinatorMode::Direct,
+            None,
             None,
             &[],
             "Explain main.rs",
@@ -5690,6 +5776,8 @@ mod tests {
             Some("sess-abc-123"),
             SandboxMode::AutoApprove,
             crate::protocol::ReasoningEffort::High,
+            CoordinatorMode::Direct,
+            None,
             None,
             &[],
             "Now add unit tests",
@@ -5699,7 +5787,7 @@ mod tests {
         assert!(args_t2.contains(&"--force".to_string()));
         assert!(!args_t2.contains(&"--effort".to_string()));
 
-        // Claude Code receives --mcp-config + --effort and Codex receives -c mcp_servers.* + model_reasoning_effort
+        // Claude Code in Strict Manager mode receives --mcp-config + --effort + --append-system-prompt + --disallowedTools
         let sample_mcp = vec![crate::extensions::builtin_flock_mcp(17420)];
         let (_, claude_args) = build_structured_cli_invocation(
             &AgentRuntime::ClaudeCode,
@@ -5707,6 +5795,8 @@ mod tests {
             None,
             SandboxMode::AutoApprove,
             crate::protocol::ReasoningEffort::High,
+            CoordinatorMode::Strict,
+            Some("Pure Manager System Prompt"),
             Some("/tmp/wt/.flock/mcp.json"),
             &sample_mcp,
             "Audit repo",
@@ -5715,13 +5805,20 @@ mod tests {
         assert!(claude_args.contains(&"/tmp/wt/.flock/mcp.json".to_string()));
         assert!(claude_args.contains(&"--effort".to_string()));
         assert!(claude_args.contains(&"high".to_string()));
+        assert!(claude_args.contains(&"--append-system-prompt".to_string()));
+        assert!(claude_args.contains(&"Pure Manager System Prompt".to_string()));
+        assert!(claude_args.contains(&"--disallowedTools".to_string()));
+        assert!(claude_args.contains(&"Edit,Write,MultiEdit,NotebookEdit,Task,Agent".to_string()));
 
+        // Codex in Strict Manager mode uses --sandbox read-only + flock-core MCP (no full bypass)
         let (_, codex_args) = build_structured_cli_invocation(
             &AgentRuntime::Codex,
             None,
             None,
             SandboxMode::AutoApprove,
             crate::protocol::ReasoningEffort::Max,
+            CoordinatorMode::Strict,
+            None,
             None,
             &sample_mcp,
             "Audit repo",
@@ -5732,6 +5829,9 @@ mod tests {
         assert!(codex_args
             .iter()
             .any(|a| a == "model_reasoning_effort=\"xhigh\""));
+        assert!(codex_args.contains(&"--sandbox".to_string()));
+        assert!(codex_args.contains(&"read-only".to_string()));
+        assert!(!codex_args.contains(&"--dangerously-bypass-approvals-and-sandbox".to_string()));
 
         let parsed = parse_structured_cli_line(
             r#"{"type":"assistant","session_id":"sess-abc-123","message":{"content":[{"type":"text","text":"Hello from Cursor CLI"}]}}"#,
@@ -5782,10 +5882,15 @@ mod tests {
             Some("cb-sess-9"),
             SandboxMode::AutoApprove,
             crate::protocol::ReasoningEffort::Auto,
-            None,
-            &[],
+            CoordinatorMode::Strict,
+            Some("CodeBuddy Manager Prompt"),
+            Some("/tmp/wt/.flock/mcp.json"),
+            &sample_mcp,
             "Audit repo",
         );
+        assert!(cb_args.contains(&"--mcp-config".to_string()));
+        assert!(cb_args.contains(&"--disallowedTools".to_string()));
+        assert!(cb_args.contains(&"--append-system-prompt".to_string()));
         assert!(cb_args.contains(&"-p".to_string()));
         assert!(cb_args.contains(&"stream-json".to_string()));
         assert!(cb_args.contains(&"--dangerously-skip-permissions".to_string()));
@@ -6144,7 +6249,7 @@ mod tests {
         let store = Arc::new(Storage::open_in_memory().unwrap());
         let manager = BotManager::new(store, 17420);
 
-        // Top-level Lead Bot defaults to CoordinatorFirst
+        // Top-level Lead Bot defaults to Orca-style Strict Manager
         let lead = manager
             .create_bot(CreateBotRequest {
                 name: Some("Lead-Arch".into()),
@@ -6164,7 +6269,7 @@ mod tests {
             })
             .await
             .unwrap();
-        assert_eq!(lead.coordinator_mode, CoordinatorMode::CoordinatorFirst);
+        assert_eq!(lead.coordinator_mode, CoordinatorMode::Strict);
 
         // Dispatched Worker Bot defaults to Direct
         let worker = manager
@@ -6188,7 +6293,7 @@ mod tests {
             .unwrap();
         assert_eq!(worker.coordinator_mode, CoordinatorMode::Direct);
 
-        // Preamble helper reflects mode cleanly
+        // Preamble & per-turn reminder helpers reflect mode cleanly
         let first_preamble = build_lead_coordinator_preamble(
             &lead.id,
             &lead.name,
@@ -6196,7 +6301,7 @@ mod tests {
             17420,
             "Build OAuth login",
         );
-        assert!(first_preamble.contains("COORDINATOR-FIRST POLICY"));
+        assert!(first_preamble.contains("DELEGATION POLICY"));
         assert!(first_preamble.contains("flock_spawn_bot"));
         assert!(first_preamble.contains("Build OAuth login"));
 
@@ -6207,8 +6312,18 @@ mod tests {
             17420,
             "Build OAuth login",
         );
-        assert!(strict_preamble.contains("STRICT MANAGER POLICY"));
-        assert!(strict_preamble.contains("NEVER"));
+        assert!(strict_preamble.contains("Pure Manager / Coordinator Bot"));
+        assert!(strict_preamble.contains("NEVER edit"));
+
+        let reminder = build_lead_turn_reminder(
+            &lead.id,
+            CoordinatorMode::Strict,
+            17420,
+            "Fix failing tests",
+        );
+        assert!(reminder.contains("FLOCK STRICT MANAGER"));
+        assert!(reminder.contains("flock_spawn_bot"));
+        assert!(reminder.contains("Fix failing tests"));
 
         let direct_preamble = build_lead_coordinator_preamble(
             &lead.id,
@@ -6221,10 +6336,10 @@ mod tests {
 
         // Switching mode updates state and resets lead_preamble_injected
         let updated = manager
-            .update_bot_coordinator_mode(&lead.id, CoordinatorMode::Strict)
+            .update_bot_coordinator_mode(&lead.id, CoordinatorMode::CoordinatorFirst)
             .await
             .unwrap();
-        assert_eq!(updated.coordinator_mode, CoordinatorMode::Strict);
+        assert_eq!(updated.coordinator_mode, CoordinatorMode::CoordinatorFirst);
     }
 
     #[tokio::test]

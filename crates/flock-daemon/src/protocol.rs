@@ -296,18 +296,19 @@ fn default_true() -> bool {
     true
 }
 
-/// Delegation role for top-level Lead Bots (default: CoordinatorFirst).
+/// Delegation role for top-level Lead Bots (default: Strict — Orca Manager architecture).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum CoordinatorMode {
-    /// Default for Lead Bots: delegate multi-file, investigative, parallel, or cross-model work
-    /// to Worker Bots via `flock_spawn_bot`, while handling quick Q&A or trivial edits directly.
+    /// Orca-Bot strict manager mode (default for top-level Lead Bots): never edit repo files,
+    /// run builds/tests, or invoke CLI-internal subagents; enforce tool isolation and delegate
+    /// 100% of repository execution to isolated Flock Worker Bots via `flock_spawn_bot`.
     #[default]
-    CoordinatorFirst,
-    /// Orca-Bot strict manager mode: never edit repo files or run builds/tests directly;
-    /// delegate 100% of repository work to Worker Bots.
     Strict,
-    /// Direct solo coder mode: do not inject coordinator delegation rules.
+    /// Hybrid mode: delegate multi-file, investigative, parallel, or cross-model work
+    /// to Worker Bots via `flock_spawn_bot`, while handling quick Q&A or read-only checks directly.
+    CoordinatorFirst,
+    /// Direct solo coder mode: do not inject coordinator delegation rules or tool restrictions.
     Direct,
 }
 
@@ -322,9 +323,9 @@ impl CoordinatorMode {
 
     pub fn from_str(s: &str) -> Self {
         match s {
-            "strict" => CoordinatorMode::Strict,
+            "coordinator_first" => CoordinatorMode::CoordinatorFirst,
             "direct" => CoordinatorMode::Direct,
-            _ => CoordinatorMode::CoordinatorFirst,
+            _ => CoordinatorMode::Strict,
         }
     }
 }

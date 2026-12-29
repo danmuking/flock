@@ -81,7 +81,7 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
     settings.defaultSandboxMode
   )
   const [coordinatorMode, setCoordinatorMode] =
-    useState<CoordinatorMode>('coordinator_first')
+    useState<CoordinatorMode>('strict')
   const [showAdvanced, setShowAdvanced] = useState(false)
   const [previewUrl, setPreviewUrl] = useState('')
   const [dependsOnId, setDependsOnId] = useState('')
@@ -101,7 +101,7 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
     setContextWindow(settings.defaultContextWindow ?? 0)
     setReasoningEffort(settings.defaultReasoningEffort ?? 'auto')
     setSandboxMode(settings.defaultSandboxMode)
-    setCoordinatorMode('coordinator_first')
+    setCoordinatorMode('strict')
     setRepoPath(
       settings.defaultRepoPath ||
         window.localStorage.getItem(REPO_STORAGE_KEY) ||
@@ -562,22 +562,22 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
                       value={coordinatorMode}
                       options={[
                         {
-                          value: 'coordinator_first',
-                          label: 'Coordinator-First (Default)',
+                          value: 'strict',
+                          label: 'Strict Manager (Orca · Default)',
                           description:
-                            'Delegate complex tasks to Worker Bots; quick Q&A direct'
+                            'Blocks direct edits & internal subagents; delegates all work to Worker Bots'
                         },
                         {
-                          value: 'strict',
-                          label: 'Strict Manager (Orca-style)',
+                          value: 'coordinator_first',
+                          label: 'Coordinator-First',
                           description:
-                            'Never edit files directly; delegate all execution'
+                            'Prefers delegating via Worker Bots; allows quick Q&A'
                         },
                         {
                           value: 'direct',
                           label: 'Direct Coder',
                           description:
-                            'Solo execution without coordinator delegation policy'
+                            'Solo execution without coordinator restrictions'
                         }
                       ]}
                       onChange={(val) =>

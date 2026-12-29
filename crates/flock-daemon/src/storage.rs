@@ -117,7 +117,7 @@ impl Storage {
         );
         let _ = conn.execute("ALTER TABLE bots ADD COLUMN model TEXT", []);
         let _ = conn.execute(
-            "ALTER TABLE bots ADD COLUMN coordinator_mode TEXT NOT NULL DEFAULT 'coordinator_first'",
+            "ALTER TABLE bots ADD COLUMN coordinator_mode TEXT NOT NULL DEFAULT 'strict'",
             [],
         );
         let _ = conn.execute(

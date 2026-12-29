@@ -1794,25 +1794,25 @@ export const BotStage: React.FC<BotStageProps> = ({
 
                       {!bot.parent_bot_id && bot.runtime !== 'shell' && (() => {
                         const mode: CoordinatorMode =
-                          bot.coordinator_mode ?? 'coordinator_first'
+                          bot.coordinator_mode ?? 'strict'
                         const nextMode: CoordinatorMode =
-                          mode === 'coordinator_first'
-                            ? 'strict'
-                            : mode === 'strict'
+                          mode === 'strict'
+                            ? 'coordinator_first'
+                            : mode === 'coordinator_first'
                               ? 'direct'
-                              : 'coordinator_first'
+                              : 'strict'
                         const label =
                           mode === 'strict'
                             ? 'Strict Manager'
                             : mode === 'direct'
                               ? 'Direct'
-                              : 'Coordinator'
+                              : 'Coord-First'
                         const title =
                           mode === 'strict'
-                            ? 'Strict Manager (Orca-style): never edits files directly, delegates all work to Worker Bots. Click to switch to Direct.'
+                            ? 'Strict Manager (Orca · Default): blocks direct file edits & internal subagents, delegates all execution to Worker Bots. Click to switch to Coord-First.'
                             : mode === 'direct'
-                              ? 'Direct Coder: executes tasks directly without coordinator preamble. Click to switch to Coordinator-First.'
-                              : 'Coordinator-First (Default): delegates complex/multi-file tasks to Worker Bots; handles quick Q&A directly. Click to switch to Strict Manager.'
+                              ? 'Direct Coder: executes tasks directly without coordinator restrictions. Click to switch to Strict Manager.'
+                              : 'Coord-First: prefers delegating via Worker Bots; allows quick Q&A. Click to switch to Direct.'
                         return (
                           <button
                             type="button"
@@ -1821,10 +1821,10 @@ export const BotStage: React.FC<BotStageProps> = ({
                                 await onUpdateCoordinatorMode(nextMode)
                                 flashToast(
                                   nextMode === 'strict'
-                                    ? 'Strict Manager enabled — delegates all execution to Worker Bots'
+                                    ? 'Strict Manager (Orca) — blocks direct edits & delegates all execution to Worker Bots'
                                     : nextMode === 'direct'
-                                      ? 'Direct Coder mode — executes tasks directly without coordinator preamble'
-                                      : 'Coordinator-First enabled — delegates complex tasks to Worker Bots'
+                                      ? 'Direct Coder — executes tasks directly without coordinator restrictions'
+                                      : 'Coord-First — prefers delegating via Worker Bots'
                                 )
                               } catch (err) {
                                 flashToast(

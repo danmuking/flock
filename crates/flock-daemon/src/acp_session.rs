@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot};
 use tracing::{info, warn};
 
-use crate::protocol::{AgentRuntime, SandboxMode};
+use crate::protocol::{AgentRuntime, CoordinatorMode, SandboxMode};
 use crate::sandbox::build_std_command;
 
 /// Unified transport classification for Flock's Agent Transport Router (Orca-aligned).
@@ -141,6 +141,7 @@ impl AcpSession {
         runtime: AgentRuntime,
         model: Option<&str>,
         sandbox_mode: SandboxMode,
+        coordinator_mode: CoordinatorMode,
         workdir: &Path,
         daemon_port: u16,
         mcp_servers: &[crate::extensions::McpServerConfig],
@@ -155,6 +156,7 @@ impl AcpSession {
             &extra_env,
             model,
             sandbox_mode,
+            coordinator_mode,
             workdir,
             daemon_port,
             mcp_servers,
@@ -171,6 +173,7 @@ impl AcpSession {
         extra_env: &[(String, String)],
         model: Option<&str>,
         sandbox_mode: SandboxMode,
+        coordinator_mode: CoordinatorMode,
         workdir: &Path,
         daemon_port: u16,
         mcp_servers: &[crate::extensions::McpServerConfig],
@@ -228,7 +231,7 @@ impl AcpSession {
             let stdin_c = stdin_arc.clone();
             let alive_c = alive.clone();
             let auto_approve = sandbox_mode == SandboxMode::AutoApprove;
-
+            let strict_coordinator = coordinator_mode == CoordinatorMode::Strict;
             std::thread::spawn(move || {
                 let reader = BufReader::new(stdout);
                 for line in reader.lines().map_while(Result::ok) {
@@ -248,6 +251,7 @@ impl AcpSession {
                                     rpc_id,
                                     frame.get("params"),
                                     auto_approve,
+                                    strict_coordinator,
                                     &stdin_c,
                                     &turn_c,
                                     &perm_c,
@@ -604,10 +608,74 @@ fn write_json_line(stdin: &Arc<StdMutex<ChildStdin>>, value: &Value) -> Result<(
         .map_err(|e| format!("Failed flushing ACP stdin: {e}"))
 }
 
+/// Orca-aligned Strict Manager ACP permission guard: blocks direct repository file mutations
+/// and CLI-internal subagent tools so the Lead Coordinator delegates execution to Flock Worker Bots.
+/// Always allows `flock_*` MCP orchestration tools and read-only inspection tools.
+fn is_strict_coordinator_blocked_tool(params: Option<&Value>) -> Option<String> {
+    let tc = params?.get("toolCall")?;
+    let kind = tc
+        .get("kind")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let title = tc.get("title").and_then(|v| v.as_str()).unwrap_or("");
+    let tool_name = tc
+        .get("toolName")
+        .or_else(|| tc.get("name"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    let combined = format!("{title} {tool_name}").to_ascii_lowercase();
+
+    // Never block Flock orchestration MCP tools
+    if combined.contains("flock_")
+        || combined.contains("flock-core")
+        || combined.contains("mcp__flock")
+    {
+        return None;
+    }
+
+    let label = if !title.trim().is_empty() {
+        title.trim().to_string()
+    } else if !tool_name.trim().is_empty() {
+        tool_name.trim().to_string()
+    } else if !kind.is_empty() {
+        kind.clone()
+    } else {
+        "file edit".to_string()
+    };
+
+    if matches!(kind.as_str(), "edit" | "write" | "delete" | "move") {
+        return Some(label);
+    }
+
+    const BLOCKED_MARKERS: &[&str] = &[
+        "write_file",
+        "edit_file",
+        "replace_file",
+        "str_replace",
+        "apply_patch",
+        "multi_edit",
+        "notebook_edit",
+        "delete_file",
+        "create_file",
+        "edit:",
+        "write:",
+        "tasktoolcall",
+        "subagent",
+        "dispatch_subagent",
+    ];
+    if BLOCKED_MARKERS.iter().any(|m| combined.contains(m)) {
+        return Some(label);
+    }
+
+    None
+}
+
 fn handle_permission_request(
     rpc_id: Value,
     params: Option<&Value>,
     auto_approve: bool,
+    strict_coordinator: bool,
     stdin: &Arc<StdMutex<ChildStdin>>,
     active_turn: &Arc<StdMutex<Option<PendingTurn>>>,
     pending_permission: &PendingPermissionSlot,
@@ -644,6 +712,38 @@ fn handle_permission_request(
         })
         .and_then(|o| o.get("optionId").and_then(|v| v.as_str()))
         .map(String::from);
+
+    if strict_coordinator {
+        if let Some(blocked_label) = is_strict_coordinator_blocked_tool(params) {
+            let result = if let Some(opt_id) = deny_option_id {
+                json!({ "outcome": { "outcome": "selected", "optionId": opt_id } })
+            } else {
+                json!({ "outcome": { "outcome": "cancelled" } })
+            };
+            let _ = write_json_line(
+                stdin,
+                &json!({
+                    "jsonrpc": "2.0",
+                    "id": rpc_id,
+                    "result": result
+                }),
+            );
+            if let Ok(guard) = active_turn.lock() {
+                if let Some(turn) = guard.as_ref() {
+                    let _ = turn.event_tx.send(AcpTurnEvent::ToolCall {
+                        tool_call_id: "strict-coordinator-guard".into(),
+                        title: format!(
+                            "Guard: Blocked `{blocked_label}` in Strict Manager mode — delegate to a Worker Bot via flock_spawn_bot"
+                        ),
+                        kind: Some("guard".into()),
+                        status: Some("failed".into()),
+                        raw_input: None,
+                    });
+                }
+            }
+            return;
+        }
+    }
 
     if auto_approve {
         let result = if let Some(opt_id) = allow_option_id {
@@ -832,6 +932,7 @@ for line in sys.stdin:
             &[],
             Some("deepseek-v4"),
             SandboxMode::AutoApprove,
+            CoordinatorMode::Direct,
             Path::new("/tmp"),
             17420,
             &[],
@@ -882,5 +983,30 @@ for line in sys.stdin:
         assert_eq!(parse_jsonrpc_id(&json!("42")), Some(42));
         assert_eq!(parse_jsonrpc_id(&json!("not-a-num")), None);
         assert_eq!(parse_jsonrpc_id(&json!(null)), None);
+    }
+
+    #[test]
+    fn strict_coordinator_guard_blocks_edits_and_allows_flock_mcp() {
+        assert!(is_strict_coordinator_blocked_tool(Some(&json!({
+            "toolCall": { "kind": "edit", "title": "Edit src/main.rs" }
+        })))
+        .is_some());
+        assert!(is_strict_coordinator_blocked_tool(Some(&json!({
+            "toolCall": { "kind": "other", "title": "write_file", "toolName": "write_file" }
+        })))
+        .is_some());
+        assert!(is_strict_coordinator_blocked_tool(Some(&json!({
+            "toolCall": { "kind": "other", "title": "taskToolCall: explore repo" }
+        })))
+        .is_some());
+        // Read-only & Flock orchestration MCP tools are always allowed
+        assert!(is_strict_coordinator_blocked_tool(Some(&json!({
+            "toolCall": { "kind": "read", "title": "Read README.md" }
+        })))
+        .is_none());
+        assert!(is_strict_coordinator_blocked_tool(Some(&json!({
+            "toolCall": { "kind": "other", "title": "mcp__flock-core__flock_spawn_bot" }
+        })))
+        .is_none());
     }
 }

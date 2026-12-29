@@ -5,8 +5,10 @@ import {
   existsSync,
   mkdirSync,
   openSync,
+  readFileSync,
   statSync,
-  truncateSync
+  truncateSync,
+  writeFileSync
 } from 'fs'
 import { homedir } from 'os'
 import { join } from 'path'
@@ -16,11 +18,71 @@ const DAEMON_PORT = Number(process.env.FLOCK_PORT || 17420)
 const DAEMON_HEALTH_URL = `http://127.0.0.1:${DAEMON_PORT}/health`
 const FLOCK_LOG_DIR = join(homedir(), '.flock')
 const FLOCK_DAEMON_LOG = join(FLOCK_LOG_DIR, 'daemon.log')
+const FLOCK_CONNECTION_FILE = join(FLOCK_LOG_DIR, 'connection.json')
 const MAX_LOG_BYTES = 5 * 1024 * 1024
+
+interface HubConnectionConfig {
+  serverUrl: string
+  authToken: string
+}
 
 let mainWindow: BrowserWindow | null = null
 let daemonProcess: ChildProcess | null = null
+let activeHubKey: string | null = null
 let normalBounds = { width: 1360, height: 860 }
+
+function isRemoteHubUrl(raw: string): boolean {
+  const trimmed = raw.trim()
+  if (!trimmed) return false
+  try {
+    const parsed = new URL(trimmed)
+    const host = parsed.hostname.toLowerCase()
+    return (
+      host !== '127.0.0.1' &&
+      host !== 'localhost' &&
+      host !== '::1' &&
+      host !== '[::1]' &&
+      host !== '0.0.0.0'
+    )
+  } catch {
+    return false
+  }
+}
+
+function readSavedHubConnection(): HubConnectionConfig {
+  try {
+    if (!existsSync(FLOCK_CONNECTION_FILE)) {
+      return { serverUrl: '', authToken: '' }
+    }
+    const parsed = JSON.parse(readFileSync(FLOCK_CONNECTION_FILE, 'utf8'))
+    return {
+      serverUrl: typeof parsed?.serverUrl === 'string' ? parsed.serverUrl.trim() : '',
+      authToken: typeof parsed?.authToken === 'string' ? parsed.authToken.trim() : ''
+    }
+  } catch {
+    return { serverUrl: '', authToken: '' }
+  }
+}
+
+function saveHubConnection(cfg: HubConnectionConfig): void {
+  try {
+    mkdirSync(FLOCK_LOG_DIR, { recursive: true })
+    writeFileSync(
+      FLOCK_CONNECTION_FILE,
+      JSON.stringify(
+        {
+          serverUrl: cfg.serverUrl.trim(),
+          authToken: cfg.authToken.trim()
+        },
+        null,
+        2
+      ),
+      'utf8'
+    )
+  } catch {
+    // ignore write failures
+  }
+}
 
 function openDaemonLogFd(): number | 'ignore' {
   try {
@@ -67,21 +129,74 @@ async function isDaemonHealthy(): Promise<boolean> {
   }
 }
 
-async function ensureRustDaemon(): Promise<void> {
-  if (await isDaemonHealthy()) return
+function computeHubKey(cfg: HubConnectionConfig): string {
+  return isRemoteHubUrl(cfg.serverUrl)
+    ? `${cfg.serverUrl.trim()}|${cfg.authToken.trim()}`
+    : 'local'
+}
+
+async function stopManagedDaemon(): Promise<void> {
+  if (!daemonProcess) return
+  const proc = daemonProcess
+  daemonProcess = null
+  try {
+    proc.kill('SIGTERM')
+  } catch {
+    return
+  }
+  await new Promise<void>((resolve) => {
+    const timer = setTimeout(resolve, 1500)
+    proc.once('exit', () => {
+      clearTimeout(timer)
+      resolve()
+    })
+  })
+}
+
+async function ensureRustDaemon(
+  hubCfg: HubConnectionConfig = readSavedHubConnection(),
+  forceRestart = false
+): Promise<void> {
+  const desiredKey = computeHubKey(hubCfg)
+  if (!forceRestart && activeHubKey === desiredKey && (await isDaemonHealthy())) {
+    return
+  }
+  if (!forceRestart && activeHubKey === null && desiredKey === 'local' && (await isDaemonHealthy())) {
+    activeHubKey = 'local'
+    return
+  }
 
   const bin = resolveDaemonBinary()
   if (!bin) return
 
-  const logFd = openDaemonLogFd()
-  daemonProcess = spawn(bin, [], {
-    stdio: ['ignore', logFd, logFd],
-    env: {
-      ...process.env,
-      FLOCK_PORT: String(DAEMON_PORT),
-      RUST_LOG: process.env.RUST_LOG || 'flock_daemon=info'
+  if (daemonProcess && (forceRestart || activeHubKey !== desiredKey)) {
+    await stopManagedDaemon()
+  }
+
+  const args: string[] = ['serve', '--host', '127.0.0.1', '--port', String(DAEMON_PORT)]
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    FLOCK_PORT: String(DAEMON_PORT),
+    RUST_LOG: process.env.RUST_LOG || 'flock_daemon=info'
+  }
+  if (isRemoteHubUrl(hubCfg.serverUrl)) {
+    args.push('--hub', hubCfg.serverUrl.trim())
+    env.FLOCK_HUB_URL = hubCfg.serverUrl.trim()
+    if (hubCfg.authToken.trim()) {
+      args.push('--hub-token', hubCfg.authToken.trim())
+      env.FLOCK_HUB_TOKEN = hubCfg.authToken.trim()
     }
+  } else {
+    delete env.FLOCK_HUB_URL
+    delete env.FLOCK_HUB_TOKEN
+  }
+
+  const logFd = openDaemonLogFd()
+  daemonProcess = spawn(bin, args, {
+    stdio: ['ignore', logFd, logFd],
+    env
   })
+  activeHubKey = desiredKey
   if (typeof logFd === 'number') {
     try {
       closeSync(logFd)
@@ -90,7 +205,7 @@ async function ensureRustDaemon(): Promise<void> {
     }
   }
 
-  // Wait up to 4s for the Rust daemon to accept connections before showing the window
+  // Wait up to 4s for the Rust daemon to accept connections before returning
   for (let i = 0; i < 20; i++) {
     if (await isDaemonHealthy()) break
     await new Promise((r) => setTimeout(r, 200))
@@ -162,6 +277,21 @@ ipcMain.handle('flock:open-path', async (_event, targetPath: string) => {
   }
   return shell.openPath(targetPath.trim())
 })
+
+ipcMain.handle(
+  'flock:set-hub-connection',
+  async (_event, serverUrl: string, token: string) => {
+    const cfg: HubConnectionConfig = {
+      serverUrl: typeof serverUrl === 'string' ? serverUrl.trim() : '',
+      authToken: typeof token === 'string' ? token.trim() : ''
+    }
+    saveHubConnection(cfg)
+    const desiredKey = computeHubKey(cfg)
+    if (desiredKey !== activeHubKey) {
+      await ensureRustDaemon(cfg, true)
+    }
+  }
+)
 
 app.whenReady().then(async () => {
   app.setName('Flock')

@@ -110,6 +110,10 @@ async fn main() {
         .ok()
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
+    let mut hub_token: Option<String> = std::env::var("FLOCK_HUB_TOKEN")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
     let mut node_name: Option<String> = std::env::var("FLOCK_NODE_NAME")
         .ok()
         .map(|s| s.trim().to_string())
@@ -171,6 +175,11 @@ async fn main() {
                 hub_url = if h.is_empty() { None } else { Some(h) };
                 i += 2;
             }
+            "--hub-token" if i + 1 < args.len() => {
+                let t = args[i + 1].trim().to_string();
+                hub_token = if t.is_empty() { None } else { Some(t) };
+                i += 2;
+            }
             "--name" | "--node-name" if i + 1 < args.len() => {
                 let n = args[i + 1].trim().to_string();
                 node_name = if n.is_empty() { None } else { Some(n) };
@@ -202,6 +211,8 @@ async fn main() {
     );
     let manager = BotManager::new(storage.clone(), port);
 
+    let effective_hub_token = hub_token.clone().or_else(|| auth_token.clone());
+
     if is_node_mode {
         let Some(target_hub) = hub_url else {
             eprintln!("Usage: flock-daemon node --hub <https://your-server> [--token <secret>] [--name <macbook>] [--workdir <path>]");
@@ -209,7 +220,7 @@ async fn main() {
         };
         let cfg = node_client::NodeClientConfig {
             hub_url: target_hub,
-            auth_token,
+            auth_token: effective_hub_token,
             node_id: node_id.unwrap_or_else(node_client::default_node_id),
             name: node_name.unwrap_or_else(node_client::default_node_display_name),
             default_workdir: node_client::resolve_node_workdir(node_workdir),
@@ -220,16 +231,27 @@ async fn main() {
 
     // Optional hybrid mode: `flock-daemon serve --hub <url>` runs local Flock Desktop daemon
     // AND simultaneously registers this machine (e.g. Mac) as a remote DeviceNode on the cloud Hub.
+    // It also attaches an UpstreamHubClient so local agents can discover sibling devices and
+    // dispatch/message Bots on the Hub or other connected nodes via MCP.
+    let mut hub = NodeHub::new(node_name.clone());
     if let Some(target_hub) = hub_url {
+        let resolved_node_id = node_id.unwrap_or_else(node_client::default_node_id);
+        let resolved_node_name = node_name
+            .clone()
+            .unwrap_or_else(node_client::default_node_display_name);
         let cfg = node_client::NodeClientConfig {
-            hub_url: target_hub,
-            auth_token: auth_token.clone(),
-            node_id: node_id.unwrap_or_else(node_client::default_node_id),
-            name: node_name
-                .clone()
-                .unwrap_or_else(node_client::default_node_display_name),
+            hub_url: target_hub.clone(),
+            auth_token: effective_hub_token.clone(),
+            node_id: resolved_node_id.clone(),
+            name: resolved_node_name.clone(),
             default_workdir: node_client::resolve_node_workdir(node_workdir),
         };
+        hub = hub.with_upstream(crate::node_hub::UpstreamHubClient::new(
+            target_hub,
+            effective_hub_token,
+            resolved_node_id,
+            resolved_node_name,
+        ));
         let node_mgr = manager.clone();
         tokio::spawn(async move {
             node_client::run_node_client_loop(cfg, node_mgr).await;
@@ -242,7 +264,6 @@ async fn main() {
     manager.spawn_idle_hibernation_loop();
     let usage = UsageService::new(manager.clone(), manager.events_sender());
     usage.spawn_background_poller();
-    let hub = NodeHub::new(node_name);
 
     let resolved_web_dir = web_dir.filter(|p| p.is_dir());
     let app = build_router(AppState {

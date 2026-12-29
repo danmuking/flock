@@ -30,12 +30,129 @@ struct NodeHubInner {
     pending_rpcs: HashMap<String, oneshot::Sender<Result<serde_json::Value, String>>>,
 }
 
+/// Upstream Hub REST client attached when this daemon runs in hybrid node mode
+/// (`flock-daemon serve --hub <url>`), allowing local agents to discover devices
+/// and dispatch/message Bots on the Hub or any sibling DeviceNode.
+#[derive(Clone)]
+pub struct UpstreamHubClient {
+    hub_url: String,
+    auth_token: Option<String>,
+    self_node_id: String,
+    self_node_name: String,
+    client: reqwest::Client,
+}
+
+impl UpstreamHubClient {
+    pub fn new(
+        hub_url: String,
+        auth_token: Option<String>,
+        self_node_id: String,
+        self_node_name: String,
+    ) -> Self {
+        let base = hub_url.trim().trim_end_matches('/');
+        let http_base = if let Some(rest) = base.strip_prefix("wss://") {
+            format!("https://{rest}")
+        } else if let Some(rest) = base.strip_prefix("ws://") {
+            format!("http://{rest}")
+        } else {
+            base.to_string()
+        };
+        let http_base = http_base
+            .strip_suffix("/ws/node")
+            .unwrap_or(&http_base)
+            .trim_end_matches('/')
+            .to_string();
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(30))
+            .build()
+            .unwrap_or_default();
+        Self {
+            hub_url: http_base,
+            auth_token: auth_token.map(|t| t.trim().to_string()).filter(|t| !t.is_empty()),
+            self_node_id,
+            self_node_name,
+            client,
+        }
+    }
+
+    pub fn self_node_id(&self) -> &str {
+        &self.self_node_id
+    }
+
+    pub fn is_self_target(&self, requested: &str) -> bool {
+        let lower = requested.trim().to_ascii_lowercase();
+        if matches!(lower.as_str(), "local" | "self") {
+            return true;
+        }
+        if lower == self.self_node_id.to_ascii_lowercase()
+            || lower == self.self_node_name.to_ascii_lowercase()
+        {
+            return true;
+        }
+        false
+    }
+
+    fn apply_auth(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        if let Some(tok) = self.auth_token.as_deref() {
+            req.bearer_auth(tok)
+        } else {
+            req
+        }
+    }
+
+    pub async fn get_json(&self, path: &str) -> Result<serde_json::Value, String> {
+        let url = format!("{}{}", self.hub_url, path);
+        let resp = self
+            .apply_auth(self.client.get(&url))
+            .send()
+            .await
+            .map_err(|e| format!("Upstream Hub GET {path} failed: {e}"))?;
+        let status = resp.status();
+        let body = resp
+            .text()
+            .await
+            .map_err(|e| format!("Failed reading Hub response for {path}: {e}"))?;
+        if !status.is_success() {
+            return Err(format!("Upstream Hub GET {path} returned {status}: {body}"));
+        }
+        serde_json::from_str(&body)
+            .map_err(|e| format!("Invalid JSON from Hub GET {path}: {e}"))
+    }
+
+    pub async fn post_json(
+        &self,
+        path: &str,
+        payload: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
+        let url = format!("{}{}", self.hub_url, path);
+        let resp = self
+            .apply_auth(self.client.post(&url).json(payload))
+            .send()
+            .await
+            .map_err(|e| format!("Upstream Hub POST {path} failed: {e}"))?;
+        let status = resp.status();
+        let body = resp
+            .text()
+            .await
+            .map_err(|e| format!("Failed reading Hub response for {path}: {e}"))?;
+        if !status.is_success() {
+            return Err(format!("Upstream Hub POST {path} returned {status}: {body}"));
+        }
+        if body.trim().is_empty() {
+            return Ok(serde_json::json!({ "ok": true }));
+        }
+        serde_json::from_str(&body)
+            .map_err(|e| format!("Invalid JSON from Hub POST {path}: {e}"))
+    }
+}
+
 /// Central Hub registry managing connected remote DeviceNodes (e.g. MacBook Pro)
 /// over outbound reverse WebSocket tunnels (`/ws/node`), mirroring their Bots and
 /// routing RPC commands transparently from iPhone / Web / MCP clients.
 #[derive(Clone)]
 pub struct NodeHub {
     inner: Arc<RwLock<NodeHubInner>>,
+    upstream: Option<UpstreamHubClient>,
 }
 
 impl NodeHub {
@@ -52,7 +169,17 @@ impl NodeHub {
                 remote_bots: HashMap::new(),
                 pending_rpcs: HashMap::new(),
             })),
+            upstream: None,
         }
+    }
+
+    pub fn with_upstream(mut self, upstream: UpstreamHubClient) -> Self {
+        self.upstream = Some(upstream);
+        self
+    }
+
+    pub fn upstream(&self) -> Option<&UpstreamHubClient> {
+        self.upstream.as_ref()
     }
 
     /// Builds the `DeviceNode` descriptor for this local Hub server.

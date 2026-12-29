@@ -348,6 +348,39 @@ async fn execute_tool(
 ) -> Result<Value, String> {
     match name {
         "flock_list_nodes" => {
+            if let Some(upstream) = hub.upstream() {
+                if let Ok(Value::Array(nodes)) = upstream.get_json("/api/nodes").await {
+                    let compact: Vec<Value> = nodes
+                        .into_iter()
+                        .map(|n| {
+                            let installed_runtimes: Vec<String> = n
+                                .get("runtimes")
+                                .and_then(|v| v.as_array())
+                                .map(|arr| {
+                                    arr.iter()
+                                        .filter(|r| r.get("installed").and_then(|v| v.as_bool()).unwrap_or(false))
+                                        .filter_map(|r| r.get("label").and_then(|v| v.as_str()).map(String::from))
+                                        .collect()
+                                })
+                                .unwrap_or_default();
+                            let id = n.get("id").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+                            let is_self = id == upstream.self_node_id();
+                            json!({
+                                "id": id,
+                                "name": n.get("name"),
+                                "os": n.get("os"),
+                                "arch": n.get("arch"),
+                                "online": n.get("online"),
+                                "is_local": is_self,
+                                "default_workdir": n.get("default_workdir"),
+                                "bot_count": n.get("bot_count"),
+                                "installed_runtimes": installed_runtimes,
+                            })
+                        })
+                        .collect();
+                    return Ok(json!([{ "type": "text", "text": serde_json::to_string_pretty(&compact).unwrap_or_default() }]));
+                }
+            }
             let local_count = manager.list_bots().await.len();
             let nodes = hub.list_nodes(local_count).await;
             let compact: Vec<Value> = nodes
@@ -375,6 +408,26 @@ async fn execute_tool(
             Ok(json!([{ "type": "text", "text": serde_json::to_string_pretty(&compact).unwrap_or_default() }]))
         }
         "flock_list_bots" => {
+            if let Some(upstream) = hub.upstream() {
+                if let Ok(Value::Array(bots)) = upstream.get_json("/api/bots").await {
+                    let compact: Vec<Value> = bots
+                        .into_iter()
+                        .map(|b| {
+                            json!({
+                                "id": b.get("id"),
+                                "node_id": b.get("node_id").and_then(|v| v.as_str()).unwrap_or("hub"),
+                                "name": b.get("name"),
+                                "status": b.get("status"),
+                                "summary": b.get("summary"),
+                                "parent_bot_id": b.get("parent_bot_id"),
+                                "depends_on": b.get("depends_on"),
+                                "branch": b.get("branch"),
+                            })
+                        })
+                        .collect();
+                    return Ok(json!([{ "type": "text", "text": serde_json::to_string_pretty(&compact).unwrap_or_default() }]));
+                }
+            }
             let mut bots = manager.list_bots().await;
             bots.extend(hub.list_remote_bots().await);
             let compact: Vec<Value> = bots
@@ -450,6 +503,26 @@ async fn execute_tool(
                 enable_cdp: None,
             };
 
+            if let Some(upstream) = hub.upstream() {
+                if let Some(target) = requested_node.as_deref() {
+                    if !upstream.is_self_target(target) {
+                        let payload = serde_json::to_value(&req).map_err(|e| e.to_string())?;
+                        let remote_bot = upstream.post_json("/api/bots", &payload).await?;
+                        return Ok(json!([{
+                            "type": "text",
+                            "text": serde_json::to_string_pretty(&json!({
+                                "id": remote_bot.get("id"),
+                                "node_id": remote_bot.get("node_id").and_then(|v| v.as_str()).unwrap_or(target),
+                                "name": remote_bot.get("name"),
+                                "status": remote_bot.get("status"),
+                                "workdir": remote_bot.get("workdir"),
+                                "branch": remote_bot.get("branch"),
+                            })).unwrap_or_default()
+                        }]));
+                    }
+                }
+            }
+
             if let Some(remote_node_id) = hub.resolve_target_node(requested_node.as_deref()).await?
             {
                 let payload = serde_json::to_value(&req).map_err(|e| e.to_string())?;
@@ -468,12 +541,16 @@ async fn execute_tool(
             }
 
             let bot = manager.create_bot(req).await?;
+            let local_node_id = hub
+                .upstream()
+                .map(|u| u.self_node_id().to_string())
+                .unwrap_or_else(|| "hub".into());
 
             Ok(json!([{
                 "type": "text",
                 "text": serde_json::to_string_pretty(&json!({
                     "id": bot.id,
-                    "node_id": "hub",
+                    "node_id": local_node_id,
                     "name": bot.name,
                     "status": bot.status,
                     "workdir": bot.workdir,
@@ -500,6 +577,17 @@ async fn execute_tool(
                 return Ok(json!([{ "type": "text", "text": format!("Forwarded message to remote Bot {to_bot_id} on node {node_id}") }]));
             }
             let from_bot_id = args.get("from_bot_id").and_then(|v| v.as_str());
+            if let Some(upstream) = hub.upstream() {
+                if manager.get_bot(to_bot_id).await.is_none() {
+                    upstream
+                        .post_json(
+                            &format!("/api/bots/{to_bot_id}/messages"),
+                            &json!({ "text": text, "from_bot_id": from_bot_id }),
+                        )
+                        .await?;
+                    return Ok(json!([{ "type": "text", "text": format!("Forwarded message to Bot {to_bot_id} via Hub") }]));
+                }
+            }
             manager
                 .message_bot(from_bot_id, to_bot_id, text.to_string())
                 .await?;
@@ -539,6 +627,14 @@ async fn execute_tool(
                     .rpc(&node_id, "get_diff", json!({ "bot_id": bot_id }))
                     .await?;
                 return Ok(json!([{ "type": "text", "text": serde_json::to_string_pretty(&diff).unwrap_or_default() }]));
+            }
+            if let Some(upstream) = hub.upstream() {
+                if manager.get_bot(bot_id).await.is_none() {
+                    let diff = upstream
+                        .get_json(&format!("/api/bots/{bot_id}/diff"))
+                        .await?;
+                    return Ok(json!([{ "type": "text", "text": serde_json::to_string_pretty(&diff).unwrap_or_default() }]));
+                }
             }
             let diff = manager.get_diff(bot_id).await?;
             Ok(json!([{ "type": "text", "text": serde_json::to_string_pretty(&diff).unwrap_or_default() }]))

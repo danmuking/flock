@@ -574,6 +574,7 @@ declare global {
       setHudMode: (enabled: boolean) => Promise<void>
       pickDirectory: () => Promise<string | null>
       openPath?: (targetPath: string) => Promise<string>
+      setHubConnection?: (serverUrl: string, token: string) => Promise<void>
     }
   }
 }

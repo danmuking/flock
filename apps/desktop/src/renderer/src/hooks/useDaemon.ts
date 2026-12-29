@@ -194,6 +194,10 @@ export function useDaemon() {
     [httpBase, authToken]
   )
 
+  useEffect(() => {
+    void window.flockNative?.setHubConnection?.(customServerUrl, authToken)
+  }, [customServerUrl, authToken])
+
   const setConnectionConfig = useCallback(
     (nextServerUrl: string, nextToken: string) => {
       const cleanedUrl = nextServerUrl.trim().replace(/\/+$/, '')
@@ -210,6 +214,8 @@ export function useDaemon() {
       } else {
         window.localStorage.removeItem(AUTH_TOKEN_KEY)
       }
+
+      void window.flockNative?.setHubConnection?.(cleanedUrl, cleanedToken)
 
       setAuthError(null)
       setAuthRequired(false)

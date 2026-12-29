@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   BotDiffSummary,
+  BotMemoryHistoryEntry,
+  BotMemorySnapshot,
   BotState,
   BotTimelineStep,
   BrowserAction,
@@ -9,7 +11,8 @@ import type {
   MergeResult,
   NormalizedRect,
   ServerEvent,
-  StepsPageResponse
+  StepsPageResponse,
+  TidyResponse
 } from '../types/protocol'
 
 const SERVER_URL_KEY = 'flock:server_url'
@@ -140,6 +143,9 @@ export function useDaemon() {
   const [viewportFrames, setViewportFrames] = useState<Record<string, string>>(
     {}
   )
+  const [memoryRevisions, setMemoryRevisions] = useState<
+    Record<string, { version: number; lastPath: string }>
+  >({})
 
   const httpBase = useMemo(
     () => normalizeServerUrl(customServerUrl),
@@ -354,6 +360,18 @@ export function useDaemon() {
               const next = { ...prev }
               delete next[msg.bot_id]
               return next
+            })
+            break
+          case 'memory_updated':
+            setMemoryRevisions((prev) => {
+              const cur = prev[msg.bot_id]
+              return {
+                ...prev,
+                [msg.bot_id]: {
+                  version: (cur?.version ?? 0) + 1,
+                  lastPath: msg.path
+                }
+              }
             })
             break
           case 'bot_terminal_chunk':
@@ -1219,6 +1237,95 @@ export function useDaemon() {
     return list
   }, [apiFetch])
 
+  const fetchBotMemory = useCallback(
+    async (botId: string): Promise<BotMemorySnapshot> => {
+      const res = await apiFetch(`/api/bots/${encodeURIComponent(botId)}/memory`)
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Failed to load bot memory')
+      return data as BotMemorySnapshot
+    },
+    [apiFetch]
+  )
+
+  const saveBotMemoryFile = useCallback(
+    async (
+      botId: string,
+      path: string,
+      content: string
+    ): Promise<BotMemorySnapshot> => {
+      const res = await apiFetch(
+        `/api/bots/${encodeURIComponent(botId)}/memory/file`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ path, content })
+        }
+      )
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Failed to save memory file')
+      return data as BotMemorySnapshot
+    },
+    [apiFetch]
+  )
+
+  const deleteBotMemoryFile = useCallback(
+    async (botId: string, path: string): Promise<BotMemorySnapshot> => {
+      const res = await apiFetch(
+        `/api/bots/${encodeURIComponent(botId)}/memory/file?path=${encodeURIComponent(path)}`,
+        { method: 'DELETE' }
+      )
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Failed to delete memory file')
+      return data as BotMemorySnapshot
+    },
+    [apiFetch]
+  )
+
+  const triggerBotMemoryTidy = useCallback(
+    async (botId: string): Promise<TidyResponse> => {
+      const res = await apiFetch(
+        `/api/bots/${encodeURIComponent(botId)}/memory/tidy`,
+        { method: 'POST' }
+      )
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Failed to run Tidy-up')
+      return data as TidyResponse
+    },
+    [apiFetch]
+  )
+
+  const fetchBotMemoryHistory = useCallback(
+    async (botId: string, limit = 50): Promise<BotMemoryHistoryEntry[]> => {
+      const res = await apiFetch(
+        `/api/bots/${encodeURIComponent(botId)}/memory/history?limit=${limit}`
+      )
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Failed to load memory history')
+      return (data.history ?? []) as BotMemoryHistoryEntry[]
+    },
+    [apiFetch]
+  )
+
+  const undoBotMemory = useCallback(
+    async (
+      botId: string,
+      historyId?: string
+    ): Promise<BotMemorySnapshot> => {
+      const res = await apiFetch(
+        `/api/bots/${encodeURIComponent(botId)}/memory/undo`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(historyId ? { history_id: historyId } : {})
+        }
+      )
+      const data = await res.json()
+      if (!res.ok) throw new Error(data.error || 'Failed to undo memory change')
+      return data as BotMemorySnapshot
+    },
+    [apiFetch]
+  )
+
   return {
     connected,
     snapshotLoaded,
@@ -1233,6 +1340,13 @@ export function useDaemon() {
     fetchNodes,
     terminalLogs,
     viewportFrames,
+    memoryRevisions,
+    fetchBotMemory,
+    saveBotMemoryFile,
+    deleteBotMemoryFile,
+    triggerBotMemoryTidy,
+    fetchBotMemoryHistory,
+    undoBotMemory,
     createBot,
     sendMessage,
     fetchOlderSteps,

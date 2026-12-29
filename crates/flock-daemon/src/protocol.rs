@@ -780,6 +780,10 @@ pub enum ServerEvent {
     BotRemoved {
         bot_id: String,
     },
+    MemoryUpdated {
+        bot_id: String,
+        path: String,
+    },
     Error {
         message: String,
     },

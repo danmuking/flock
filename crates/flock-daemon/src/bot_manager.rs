@@ -69,6 +69,8 @@ pub struct BotManager {
     max_concurrency: Arc<AtomicUsize>,
     /// Coalesces simultaneous incoming mailbox wakes per recipient Bot ID.
     pending_wakes: Arc<StdMutex<HashSet<String>>>,
+    /// Per-Bot Markdown memory manager (SOUL.md, USER.md, MEMORY.md, memory/*.md).
+    memory: crate::bot_memory::BotMemoryManager,
 }
 
 impl BotManager {
@@ -123,6 +125,7 @@ impl BotManager {
             Err(err) => warn!("Failed to load persisted bots: {err}"),
         }
 
+        let memory = crate::bot_memory::BotMemoryManager::new(storage.clone(), events.clone());
         Self {
             bots: Arc::new(RwLock::new(initial_map)),
             events,
@@ -130,7 +133,58 @@ impl BotManager {
             daemon_port,
             max_concurrency: Arc::new(AtomicUsize::new(max_concurrency.max(1))),
             pending_wakes: Arc::new(StdMutex::new(HashSet::new())),
+            memory,
         }
+    }
+
+    pub fn memory(&self) -> &crate::bot_memory::BotMemoryManager {
+        &self.memory
+    }
+
+    /// Spawns a background task that checks every 60 minutes for Bots due for nightly Tidy-up,
+    /// staggering each Bot by a deterministic offset derived from its ID.
+    pub fn spawn_memory_tidy_scheduler(&self) {
+        let manager = self.clone();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(3600));
+            // Skip immediate tick on cold boot
+            ticker.tick().await;
+            loop {
+                ticker.tick().await;
+                let bots = manager.list_bots().await;
+                let now = Utc::now();
+                for bot in bots {
+                    if bot.runtime == AgentRuntime::Simulated
+                        || bot.runtime == AgentRuntime::Shell
+                    {
+                        continue;
+                    }
+                    if !manager.memory.is_due_for_nightly_tidy(&bot.id, now) {
+                        continue;
+                    }
+                    let mgr = manager.clone();
+                    let bot_id = bot.id.clone();
+                    let bot_name = bot.name.clone();
+                    let bot_goal = bot.goal.clone();
+                    let runtime = bot.runtime;
+                    let model = bot.model.clone();
+                    // Deterministic stagger (0..300s) by bot_id hash so bots don't collide
+                    let hash_byte = bot_id
+                        .bytes()
+                        .fold(0u64, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u64));
+                    let stagger_secs = hash_byte % 300;
+                    tokio::spawn(async move {
+                        if stagger_secs > 0 {
+                            tokio::time::sleep(std::time::Duration::from_secs(stagger_secs)).await;
+                        }
+                        let _ = mgr
+                            .memory
+                            .run_tidy(&bot_id, &bot_name, &bot_goal, runtime, model.as_deref())
+                            .await;
+                    });
+                }
+            }
+        });
     }
 
     pub fn max_concurrency(&self) -> usize {
@@ -689,12 +743,20 @@ impl BotManager {
         let effective_prompt = if runtime != AgentRuntime::Simulated
             && runtime != AgentRuntime::Shell
         {
+            let memory_block = self
+                .memory
+                .build_prompt_injection(bot_id, &bot_name, &goal, true)
+                .await;
+            let with_memory = match memory_block {
+                Some(mem) => format!("{mem}\n\n{base_prompt}"),
+                None => base_prompt,
+            };
             let skills_index = crate::extensions::build_available_skills_index(
                 &self.list_skills(Some(&repo_path)),
             );
             let with_skills = match skills_index {
-                Some(idx) => format!("{idx}\n\n{base_prompt}"),
-                None => base_prompt,
+                Some(idx) => format!("{idx}\n\n{with_memory}"),
+                None => with_memory,
             };
             if let Some((parent_id, parent_name)) = parent_info {
                 build_worker_dispatch_preamble(
@@ -2274,6 +2336,16 @@ impl BotManager {
                 expanded.push_str("\n\n");
             }
             expanded.push_str(&att_lines.join("\n"));
+        }
+
+        if runtime != AgentRuntime::Simulated && runtime != AgentRuntime::Shell {
+            if let Some(mem_block) = self
+                .memory
+                .build_prompt_injection(bot_id, &bot_name, "", inject_lead_preamble)
+                .await
+            {
+                expanded = format!("{mem_block}\n\n{expanded}");
+            }
         }
 
         let prompt_for_turn = if runtime == AgentRuntime::Simulated {

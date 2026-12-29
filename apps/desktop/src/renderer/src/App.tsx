@@ -82,6 +82,13 @@ export const App: React.FC = () => {
     readFile,
     writeFile,
     deleteFile,
+    memoryRevisions,
+    fetchBotMemory,
+    saveBotMemoryFile,
+    deleteBotMemoryFile,
+    triggerBotMemoryTidy,
+    fetchBotMemoryHistory,
+    undoBotMemory,
     fetchVisualTrace,
     clearHighlights,
     fetchRoutines,
@@ -159,7 +166,7 @@ export const App: React.FC = () => {
   }, [])
   const [rightPane, setRightPane] = useState<RightPaneMode>('hidden')
   const [lastRightPane, setLastRightPane] = useState<
-    'tasks' | 'review' | 'preview' | 'code'
+    Exclude<RightPaneMode, 'hidden'>
   >('tasks')
   const [skills, setSkills] = useState<SkillConfig[]>([])
 
@@ -683,6 +690,13 @@ export const App: React.FC = () => {
                   () => undefined
                 )
               }
+              memoryRevision={memoryRevisions[selectedBot.id]?.version ?? 0}
+              onFetchBotMemory={fetchBotMemory}
+              onSaveBotMemoryFile={saveBotMemoryFile}
+              onDeleteBotMemoryFile={deleteBotMemoryFile}
+              onTriggerBotMemoryTidy={triggerBotMemoryTidy}
+              onFetchBotMemoryHistory={fetchBotMemoryHistory}
+              onUndoBotMemory={undoBotMemory}
             />
             </ErrorBoundary>
           ) : (

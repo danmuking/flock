@@ -4,6 +4,7 @@ import {
   ArrowUp,
   AtSign,
   Bot,
+  Brain,
   Check,
   ChevronDown,
   ChevronRight,
@@ -45,6 +46,8 @@ import {
 } from 'lucide-react'
 import type {
   BotDiffSummary,
+  BotMemoryHistoryEntry,
+  BotMemorySnapshot,
   BotState,
   BotStatus,
   BotTimelineStep,
@@ -63,6 +66,7 @@ import type {
   SkillConfig,
   StepAttachment,
   StepReplyTo,
+  TidyResponse,
   UploadAttachmentResponse,
   VisualTraceFrame
 } from '../types/protocol'
@@ -95,6 +99,9 @@ const DiffViewer = React.lazy(() =>
 const TerminalPane = React.lazy(() =>
   import('./TerminalPane').then((m) => ({ default: m.TerminalPane }))
 )
+const BotMemoryPane = React.lazy(() =>
+  import('./BotMemoryPane').then((m) => ({ default: m.BotMemoryPane }))
+)
 
 const PaneLoadingFallback: React.FC<{ label?: string }> = ({ label }) => (
   <div className="flex h-full w-full items-center justify-center bg-white text-xs text-neutral-400 dark:bg-[#09090B] dark:text-neutral-500">
@@ -102,7 +109,13 @@ const PaneLoadingFallback: React.FC<{ label?: string }> = ({ label }) => (
   </div>
 )
 
-export type RightPaneMode = 'hidden' | 'tasks' | 'review' | 'preview' | 'code'
+export type RightPaneMode =
+  | 'hidden'
+  | 'tasks'
+  | 'review'
+  | 'preview'
+  | 'code'
+  | 'memory'
 
 function flattenTreeFiles(nodes: FileTreeNode[]): string[] {
   const out: string[] = []
@@ -189,6 +202,26 @@ interface BotStageProps {
   onRemoveQueuedPrompt: (itemId: string) => Promise<void>
   onSendQueuedPromptNow: (itemId: string) => Promise<void>
   onReplyOrchestration: (replyToId: string, body: string) => Promise<void>
+  memoryRevision?: number
+  onFetchBotMemory: (botId: string) => Promise<BotMemorySnapshot>
+  onSaveBotMemoryFile: (
+    botId: string,
+    path: string,
+    content: string
+  ) => Promise<BotMemorySnapshot>
+  onDeleteBotMemoryFile: (
+    botId: string,
+    path: string
+  ) => Promise<BotMemorySnapshot>
+  onTriggerBotMemoryTidy: (botId: string) => Promise<TidyResponse>
+  onFetchBotMemoryHistory: (
+    botId: string,
+    limit?: number
+  ) => Promise<BotMemoryHistoryEntry[]>
+  onUndoBotMemory: (
+    botId: string,
+    historyId?: string
+  ) => Promise<BotMemorySnapshot>
 }
 
 const STATUS_BADGE: Record<BotStatus, { label: string; dot: string }> = {
@@ -261,7 +294,14 @@ export const BotStage: React.FC<BotStageProps> = ({
   onUpdateQueuedPrompt,
   onRemoveQueuedPrompt,
   onSendQueuedPromptNow,
-  onReplyOrchestration
+  onReplyOrchestration,
+  memoryRevision,
+  onFetchBotMemory,
+  onSaveBotMemoryFile,
+  onDeleteBotMemoryFile,
+  onTriggerBotMemoryTidy,
+  onFetchBotMemoryHistory,
+  onUndoBotMemory
 }) => {
   const [queueExpanded, setQueueExpanded] = useState(true)
   const [editingQueueId, setEditingQueueId] = useState<string | null>(null)
@@ -1475,12 +1515,28 @@ export const BotStage: React.FC<BotStageProps> = ({
                 {verifyBusy ? '…' : 'Verify'}
               </button>
 
+              <button
+                type="button"
+                onClick={() =>
+                  setRightPane(rightPane === 'memory' ? 'hidden' : 'memory')
+                }
+                className={`flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors ${
+                  rightPane === 'memory'
+                    ? 'bg-black/[0.06] text-neutral-950 dark:bg-white/[0.1] dark:text-neutral-100'
+                    : 'text-neutral-500 hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100'
+                }`}
+                title="View & edit this Bot's Markdown memory (SOUL.md, MEMORY.md, topics)"
+              >
+                <Brain className="h-3.5 w-3.5" />
+                Memory
+              </button>
+
               {rightPane === 'hidden' && (
                 <button
                   type="button"
                   onClick={onToggleRightSidebar}
                   className="relative flex h-6 w-6 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
-                  title="Expand Right Sidebar — Tasks / Review / Code / Preview (⌘\)"
+                  title="Expand Right Sidebar — Tasks / Review / Code / Preview / Memory (⌘\)"
                   aria-label="Toggle Right Sidebar"
                 >
                   <PanelRight className="h-3.5 w-3.5" />
@@ -3056,6 +3112,18 @@ export const BotStage: React.FC<BotStageProps> = ({
                   <Eye className="h-3 w-3" />
                   Preview
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setRightPane('memory')}
+                  className={`flex items-center gap-1 rounded-md px-2 py-1 transition-colors ${
+                    rightPane === 'memory'
+                      ? 'bg-black/[0.06] font-medium text-neutral-950 dark:bg-white/[0.1] dark:text-neutral-100'
+                      : 'text-neutral-500 hover:bg-black/[0.03] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100'
+                  }`}
+                >
+                  <Brain className="h-3 w-3" />
+                  Memory
+                </button>
               </div>
 
               <div className="titlebar-no-drag flex items-center gap-0.5">
@@ -3085,7 +3153,19 @@ export const BotStage: React.FC<BotStageProps> = ({
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
             <ErrorBoundary label="Inspector" resetKey={`${bot.id}:${rightPane}`}>
             <React.Suspense fallback={<PaneLoadingFallback label={rightPane} />}>
-            {rightPane === 'tasks' ? (
+            {rightPane === 'memory' ? (
+              <BotMemoryPane
+                botId={bot.id}
+                botName={bot.name}
+                memoryRevision={memoryRevision}
+                onFetchMemory={onFetchBotMemory}
+                onSaveFile={onSaveBotMemoryFile}
+                onDeleteFile={onDeleteBotMemoryFile}
+                onTriggerTidy={onTriggerBotMemoryTidy}
+                onFetchHistory={onFetchBotMemoryHistory}
+                onUndo={onUndoBotMemory}
+              />
+            ) : rightPane === 'tasks' ? (
               <TasksInspectorPane
                 parentBot={rootBot}
                 activeBotId={bot.id}

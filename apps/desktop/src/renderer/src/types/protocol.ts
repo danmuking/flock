@@ -456,6 +456,45 @@ export interface DeviceNode {
   last_seen_at: string
 }
 
+export interface MemoryTopicFile {
+  name: string
+  content: string
+  size: number
+  updated_at: string
+}
+
+export interface MemoryTidyStatus {
+  interval_hours: number
+  last_run?: string | null
+  running: boolean
+}
+
+export interface BotMemorySnapshot {
+  home: string
+  soul: string
+  user: string
+  memory: string
+  topics: MemoryTopicFile[]
+  tidy: MemoryTidyStatus
+}
+
+export interface BotMemoryHistoryEntry {
+  id: string
+  bot_id: string
+  action: 'tidy' | 'manual_edit' | 'undo' | string
+  summary: string
+  before_json: string
+  after_json: string
+  status: 'applied' | 'failed' | string
+  undone: boolean
+  created_at: string
+}
+
+export interface TidyResponse {
+  status: 'applied' | 'no_changes' | 'running' | 'skipped' | 'failed' | string
+  summary: string
+}
+
 export type ServerEvent =
   | { type: 'pong' }
   | { type: 'snapshot'; bots: BotState[]; nodes?: DeviceNode[] }
@@ -477,6 +516,7 @@ export type ServerEvent =
       url: string
     }
   | { type: 'bot_removed'; bot_id: string }
+  | { type: 'memory_updated'; bot_id: string; path: string }
   | { type: 'error'; message: string }
 
 declare global {

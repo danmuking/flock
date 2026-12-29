@@ -57,7 +57,7 @@ interface CodeWorkspaceProps {
   maximized?: boolean
   requestedFile?: { path: string; seq: number } | null
   onToggleMaximize?: () => void
-  onFetchTree: () => Promise<FileTreeNode[]>
+  onFetchTree: (force?: boolean) => Promise<FileTreeNode[]>
   onReadFile: (path: string) => Promise<FileContentResponse>
   onWriteFile: (path: string, content: string) => Promise<void>
   onDeleteFile: (path: string) => Promise<void>
@@ -495,10 +495,10 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
   const fetchTreeRef = useRef(onFetchTree)
   fetchTreeRef.current = onFetchTree
 
-  const loadTree = useCallback(async () => {
+  const loadTree = useCallback(async (force = false) => {
     setLoadingTree(true)
     try {
-      const nodes = await fetchTreeRef.current()
+      const nodes = await fetchTreeRef.current(force)
       setTree(nodes)
       setExpandedDirs((prev) => {
         if (Object.keys(prev).length > 0) return prev
@@ -590,7 +590,7 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
       setSavedContent(content)
       setActiveSizeBytes(new Blob([content]).size)
       setJustSaved(true)
-      void loadTree()
+      void loadTree(true)
       window.setTimeout(() => setJustSaved(false), 1500)
     } catch (err) {
       setFileError(err instanceof Error ? err.message : 'Failed to save file')
@@ -608,7 +608,7 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
       await onWriteFile(path, '')
       setCreatingFile(false)
       setNewFilePath('')
-      await loadTree()
+      await loadTree(true)
       await openFile(path)
     } catch (err) {
       setFileError(
@@ -627,7 +627,7 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
         setContent('')
         setSavedContent('')
       }
-      await loadTree()
+      await loadTree(true)
     } catch (err) {
       setFileError(
         err instanceof Error ? err.message : 'Failed to delete file'
@@ -803,7 +803,7 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
               </button>
               <button
                 type="button"
-                onClick={() => void loadTree()}
+                onClick={() => void loadTree(true)}
                 className="rounded-md p-1 text-neutral-400 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-500 dark:hover:bg-white/[0.07] dark:hover:text-neutral-200"
                 title="Refresh file tree"
               >
@@ -840,7 +840,18 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
           )}
 
           <div className="flex-1 overflow-y-auto px-1.5 py-1.5">
-            {tree.length === 0 && !loadingTree ? (
+            {tree.length === 0 && loadingTree ? (
+              <div className="space-y-1.5 px-2 py-2" aria-busy="true">
+                {['w-3/4', 'w-2/3', 'w-4/5', 'w-1/2', 'w-3/5', 'w-2/3'].map(
+                  (width, idx) => (
+                    <div
+                      key={idx}
+                      className={`h-3 animate-pulse rounded bg-black/[0.05] dark:bg-white/[0.06] ${width}`}
+                    />
+                  )
+                )}
+              </div>
+            ) : tree.length === 0 && !loadingTree ? (
               <p className="px-2 py-3 text-[11px] text-neutral-400 dark:text-neutral-600">
                 No files in workspace.
               </p>

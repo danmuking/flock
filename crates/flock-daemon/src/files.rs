@@ -1,6 +1,8 @@
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
@@ -9,6 +11,22 @@ const MAX_FILE_BYTES: u64 = 1_024 * 1_024; // 1 MB safety cap for in-app text ed
 const MAX_BINARY_PREVIEW_BYTES: u64 = 10 * 1_024 * 1_024; // 10 MB cap for image/PDF previews
 const MAX_TREE_DEPTH: usize = 12;
 const MAX_ENTRIES_PER_DIR: usize = 500;
+const MAX_INDEX_FILES: usize = 20_000;
+const FILE_TREE_CACHE_TTL: Duration = Duration::from_secs(3);
+
+type TreeCacheEntry = (Instant, Vec<FileTreeNode>);
+
+fn file_tree_cache() -> &'static Mutex<HashMap<PathBuf, TreeCacheEntry>> {
+    static CACHE: OnceLock<Mutex<HashMap<PathBuf, TreeCacheEntry>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn invalidate_tree_cache(workdir: &Path) {
+    let key = std::fs::canonicalize(workdir).unwrap_or_else(|_| workdir.to_path_buf());
+    if let Ok(mut guard) = file_tree_cache().lock() {
+        guard.remove(&key);
+    }
+}
 
 const IGNORED_DIRS: &[&str] = &[
     ".git",
@@ -16,10 +34,25 @@ const IGNORED_DIRS: &[&str] = &[
     "node_modules",
     "target",
     "dist",
+    "dist-web",
     "out",
+    "build",
     "release",
     ".next",
     ".nuxt",
+    ".output",
+    ".svelte-kit",
+    ".astro",
+    ".turbo",
+    ".cache",
+    ".parcel-cache",
+    ".pnpm-store",
+    ".gradle",
+    ".dart_tool",
+    "Pods",
+    "DerivedData",
+    "vendor",
+    "coverage",
     ".venv",
     "__pycache__",
 ];
@@ -98,6 +131,9 @@ pub fn resolve_safe_path(workdir: &Path, rel_path: &str) -> Result<PathBuf, Stri
 /// Collects a map of relative path -> Git status badge ("M" / "A" / "D") for the Bot's workdir.
 fn collect_git_status_map(workdir: &Path) -> HashMap<String, String> {
     let mut map = HashMap::new();
+    if !workdir.join(".git").exists() {
+        return map;
+    }
     let Ok(out) = Command::new("git")
         .arg("-C")
         .arg(workdir)
@@ -132,14 +168,34 @@ fn collect_git_status_map(workdir: &Path) -> HashMap<String, String> {
 }
 
 /// Builds a clean recursive file tree for a Bot's isolated workdir annotated with Git status badges.
+/// Uses a short 3s in-memory cache and enforces `MAX_INDEX_FILES` so large workspaces stay responsive.
 pub fn list_file_tree(workdir: &Path) -> Result<Vec<FileTreeNode>, String> {
     if !workdir.exists() {
         return Err(format!("Workspace does not exist: {}", workdir.display()));
     }
     let base_canon = std::fs::canonicalize(workdir)
         .map_err(|e| format!("Failed to inspect workspace: {e}"))?;
+
+    if let Ok(guard) = file_tree_cache().lock() {
+        if let Some((cached_at, nodes)) = guard.get(&base_canon) {
+            if cached_at.elapsed() < FILE_TREE_CACHE_TTL {
+                return Ok(nodes.clone());
+            }
+        }
+    }
+
     let git_map = collect_git_status_map(&base_canon);
-    walk_dir(&base_canon, &base_canon, &git_map, 0)
+    let mut indexed_count = 0usize;
+    let nodes = walk_dir(&base_canon, &base_canon, &git_map, 0, &mut indexed_count)?;
+
+    if let Ok(mut guard) = file_tree_cache().lock() {
+        if guard.len() >= 32 {
+            guard.retain(|_, (ts, _)| ts.elapsed() < FILE_TREE_CACHE_TTL);
+        }
+        guard.insert(base_canon, (Instant::now(), nodes.clone()));
+    }
+
+    Ok(nodes)
 }
 
 fn walk_dir(
@@ -147,8 +203,9 @@ fn walk_dir(
     dir: &Path,
     git_map: &HashMap<String, String>,
     depth: usize,
+    indexed_count: &mut usize,
 ) -> Result<Vec<FileTreeNode>, String> {
-    if depth >= MAX_TREE_DEPTH {
+    if depth >= MAX_TREE_DEPTH || *indexed_count >= MAX_INDEX_FILES {
         return Ok(vec![]);
     }
 
@@ -156,25 +213,37 @@ fn walk_dir(
     let mut nodes = Vec::new();
 
     for entry in read.flatten().take(MAX_ENTRIES_PER_DIR) {
+        if *indexed_count >= MAX_INDEX_FILES {
+            break;
+        }
         let name = entry.file_name().to_string_lossy().to_string();
-        let path = entry.path();
-        let is_dir = path.is_dir();
+        if name == ".git" || name == ".DS_Store" {
+            continue;
+        }
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        // Skip symlink directories to avoid cycles or traversing outside the workspace
+        if file_type.is_symlink() {
+            continue;
+        }
+        let is_dir = file_type.is_dir();
 
         if is_dir && IGNORED_DIRS.contains(&name.as_str()) {
             continue;
         }
-        if name == ".git" || name == ".DS_Store" {
-            continue;
-        }
 
+        let path = entry.path();
         let rel = path
             .strip_prefix(root)
             .unwrap_or(&path)
             .to_string_lossy()
             .replace('\\', "/");
 
+        *indexed_count += 1;
+
         let children = if is_dir {
-            walk_dir(root, &path, git_map, depth + 1).unwrap_or_default()
+            walk_dir(root, &path, git_map, depth + 1, indexed_count).unwrap_or_default()
         } else {
             vec![]
         };
@@ -378,6 +447,7 @@ pub fn write_workspace_file(workdir: &Path, rel_path: &str, content: &str) -> Re
             .map_err(|e| format!("Failed to create parent directory: {e}"))?;
     }
     std::fs::write(&target, content).map_err(|e| format!("Failed to save file: {e}"))?;
+    invalidate_tree_cache(workdir);
     Ok(content.len())
 }
 
@@ -391,6 +461,7 @@ pub fn delete_workspace_file(workdir: &Path, rel_path: &str) -> Result<(), Strin
     } else {
         std::fs::remove_file(&target).map_err(|e| format!("Failed to delete file: {e}"))?;
     }
+    invalidate_tree_cache(workdir);
     Ok(())
 }
 

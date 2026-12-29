@@ -489,19 +489,60 @@ export const BotStage: React.FC<BotStageProps> = ({
     }))
   }
 
-  // Keep URL input & @file autocomplete list synced when switching Bots
+  const onFetchFileTreeRef = useRef(onFetchFileTree)
+  onFetchFileTreeRef.current = onFetchFileTree
+  const fileTreeCacheRef = useRef<
+    Record<string, { nodes: FileTreeNode[]; at: number }>
+  >({})
+  const fileTreeInflightRef = useRef<
+    Record<string, Promise<FileTreeNode[]> | undefined>
+  >({})
+
+  const fetchFileTreeCached = useMemo(() => {
+    const FILE_TREE_CACHE_MS = 15_000
+    return (force = false): Promise<FileTreeNode[]> => {
+      const id = bot.id
+      if (!force) {
+        const cached = fileTreeCacheRef.current[id]
+        if (cached && Date.now() - cached.at < FILE_TREE_CACHE_MS) {
+          return Promise.resolve(cached.nodes)
+        }
+        const inflight = fileTreeInflightRef.current[id]
+        if (inflight) return inflight
+      }
+      const p = onFetchFileTreeRef
+        .current()
+        .then((nodes) => {
+          fileTreeCacheRef.current[id] = { nodes, at: Date.now() }
+          return nodes
+        })
+        .finally(() => {
+          if (fileTreeInflightRef.current[id] === p) {
+            delete fileTreeInflightRef.current[id]
+          }
+        })
+      fileTreeInflightRef.current[id] = p
+      return p
+    }
+  }, [bot.id])
+
+  // Keep URL input synced when switching Bots or preview_url changes
   useEffect(() => {
     setUrlInput(
       bot.preview_url === 'about:blank'
         ? 'http://localhost:5173'
         : bot.preview_url
     )
+  }, [bot.id, bot.preview_url])
+
+  // Reset transient per-Bot panels & preload file tree ONCE per bot switch (using deduped cache)
+  useEffect(() => {
     setMergeResult(null)
     setPrResult(null)
     setVerifyResult(null)
     setMentionTrigger(null)
     let active = true
-    onFetchFileTree()
+    fetchFileTreeCached(false)
       .then((nodes) => {
         if (active) setWorkspaceFiles(flattenTreeFiles(nodes))
       })
@@ -511,7 +552,7 @@ export const BotStage: React.FC<BotStageProps> = ({
     return () => {
       active = false
     }
-  }, [bot.id, bot.preview_url, onFetchFileTree])
+  }, [bot.id, fetchFileTreeCached])
 
   const lastStepCountByBotRef = useRef<Record<string, number>>({})
 
@@ -3436,7 +3477,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                   theme={theme}
                   maximized={inspectorMaximized}
                   requestedFile={requestedCodeFile}
-                  onFetchTree={onFetchFileTree}
+                  onFetchTree={fetchFileTreeCached}
                   onReadFile={onReadFile}
                   onWriteFile={onWriteFile}
                   onDeleteFile={onDeleteFile}

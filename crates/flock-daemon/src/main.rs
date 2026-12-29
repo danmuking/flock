@@ -1707,7 +1707,10 @@ async fn list_files_handler(
         }
     };
 
-    match files::list_file_tree(&workdir) {
+    let tree_res = tokio::task::spawn_blocking(move || files::list_file_tree(&workdir))
+        .await
+        .unwrap_or_else(|e| Err(format!("File tree task failed: {e}")));
+    match tree_res {
         Ok(tree) => (StatusCode::OK, Json(tree)).into_response(),
         Err(err) => (
             StatusCode::BAD_REQUEST,
@@ -1756,7 +1759,13 @@ async fn read_file_handler(
         }
     };
 
-    match files::read_workspace_file_with_fallback(&workdir, repo_path.as_deref(), &query.path) {
+    let rel_path = query.path;
+    let read_res = tokio::task::spawn_blocking(move || {
+        files::read_workspace_file_with_fallback(&workdir, repo_path.as_deref(), &rel_path)
+    })
+    .await
+    .unwrap_or_else(|e| Err(format!("File read task failed: {e}")));
+    match read_res {
         Ok(res) => (StatusCode::OK, Json(res)).into_response(),
         Err(err) => (
             StatusCode::BAD_REQUEST,

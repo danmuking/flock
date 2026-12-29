@@ -380,8 +380,8 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
           <div
             className={
               isRunningBucket
-                ? 'mt-1 flex flex-col gap-1.5 px-1'
-                : 'mt-0.5 flex flex-col gap-0.5 px-1'
+                ? 'ml-[13px] mt-1 flex flex-col gap-1.5 border-l border-black/[0.08] pl-2.5 pr-1 dark:border-white/[0.09]'
+                : 'ml-[13px] mt-0.5 flex flex-col gap-0.5 border-l border-black/[0.08] pl-2.5 pr-1 dark:border-white/[0.09]'
             }
           >
             {items.map((task) => {
@@ -461,16 +461,24 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
                 <div
                   onClick={() => onOpenFullTask(task.id)}
                   title="Open task in full view (pins to left sidebar tree)"
-                  className={`group flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 transition-colors ${
-                    isDoneRow ? 'py-1.5' : 'py-2'
+                  className={`group flex cursor-pointer justify-between gap-2 rounded-lg px-2 transition-colors ${
+                    isDoneRow ? 'items-center py-1.5' : 'items-start py-2'
                   } ${
                     isActiveInStage
                       ? 'bg-black/[0.06] dark:bg-white/[0.08]'
                       : 'hover:bg-black/[0.035] dark:hover:bg-white/[0.04]'
                   }`}
                 >
-                  <div className="flex min-w-0 flex-1 items-center gap-2">
-                    <span className="flex h-4 w-4 shrink-0 items-center justify-center">
+                  <div
+                    className={`flex min-w-0 flex-1 gap-2 ${
+                      isDoneRow ? 'items-center' : 'items-start'
+                    }`}
+                  >
+                    <span
+                      className={`flex h-4 w-4 shrink-0 items-center justify-center ${
+                        isDoneRow ? '' : 'mt-0.5'
+                      }`}
+                    >
                       {isReviewRow ? (
                         <CircleDot className="h-3.5 w-3.5 text-sky-500" />
                       ) : isDoneRow ? (
@@ -520,7 +528,9 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
                   {/* Right-side metadata (flush right, swaps cleanly to action on hover) */}
                   <div
                     onClick={(e) => e.stopPropagation()}
-                    className="flex shrink-0 items-center gap-1.5"
+                    className={`flex shrink-0 items-center gap-1.5 ${
+                      isDoneRow ? '' : 'pt-0.5'
+                    }`}
                   >
                     {isReviewRow ? (
                       task.pending_approval ? (

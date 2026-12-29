@@ -2412,13 +2412,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                         void attachImageFiles(e.dataTransfer.files)
                       }
                     }}
-                    className={`relative mb-[env(safe-area-inset-bottom)] flex flex-col border transition-colors ${
-                      isMultilineComposer ||
-                      chatInput.includes('\n') ||
-                      pendingAttachments.length > 0
-                        ? 'rounded-2xl'
-                        : 'rounded-[26px]'
-                    } ${
+                    className={`relative mb-[env(safe-area-inset-bottom)] flex flex-col rounded-[22px] border transition-colors ${
                       dragOverComposer
                         ? 'border-neutral-900 bg-neutral-50 ring-2 ring-neutral-900/10 dark:border-neutral-100 dark:bg-[#18181B] dark:ring-white/10'
                         : 'border-black/[0.1] bg-white shadow-2xs focus-within:border-neutral-900/25 dark:border-white/[0.1] dark:bg-[#121216] dark:focus-within:border-white/25'
@@ -2580,21 +2574,9 @@ export const BotStage: React.FC<BotStageProps> = ({
                       </div>
                     )}
 
-                    {/* Single sleek Cursor-style pill row; expands into top-input + bottom-toolbar on multiline */}
-                    <div
-                      className={
-                        isMultilineComposer || chatInput.includes('\n')
-                          ? 'flex flex-wrap items-center justify-between gap-2 px-2.5 py-2'
-                          : 'flex items-center gap-2 px-2 py-1.5'
-                      }
-                    >
-                      <div
-                        className={`relative shrink-0 ${
-                          isMultilineComposer || chatInput.includes('\n')
-                            ? 'order-2'
-                            : ''
-                        }`}
-                      >
+                    {/* Cursor-style always two-row composer: full-width input on top, toolbar below (never collapses in narrow panes) */}
+                    <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-2 pt-2.5">
+                      <div className="relative order-2 shrink-0">
                         <button
                           type="button"
                           onClick={() => setComposerMenuOpen((v) => !v)}
@@ -2814,20 +2796,10 @@ export const BotStage: React.FC<BotStageProps> = ({
                           }
                         }}
                         placeholder={`Message ${bot.name}…`}
-                        className={`max-h-40 min-h-[34px] resize-none overflow-x-hidden break-words bg-transparent text-sm leading-5 text-neutral-900 placeholder:text-neutral-400 focus:outline-none [overflow-wrap:anywhere] dark:text-neutral-100 dark:placeholder:text-neutral-500 ${
-                          isMultilineComposer || chatInput.includes('\n')
-                            ? 'order-first w-full basis-full px-2 pb-2.5 pt-1'
-                            : 'min-w-0 flex-1 py-1.5'
-                        }`}
+                        className="order-first max-h-40 min-h-[34px] w-full basis-full resize-none overflow-x-hidden break-words bg-transparent px-1 pb-1.5 pt-0.5 text-sm leading-5 text-neutral-900 placeholder:text-neutral-400 focus:outline-none [overflow-wrap:anywhere] dark:text-neutral-100 dark:placeholder:text-neutral-500"
                       />
 
-                      <div
-                        className={`flex shrink-0 items-center gap-1.5 ${
-                          isMultilineComposer || chatInput.includes('\n')
-                            ? 'order-3 ml-auto'
-                            : ''
-                        }`}
-                      >
+                      <div className="order-3 ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1.5">
                         {bot.runtime !== 'shell' &&
                           bot.runtime !== 'simulated' && (() => {
                             const runtimeModels = getModelsForRuntime(

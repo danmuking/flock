@@ -86,6 +86,12 @@ import {
   extractMentionTrigger,
   MentionPopover
 } from './MentionPopover'
+import {
+  buildSlashOptions,
+  extractSlashTrigger,
+  type SlashCommandOption,
+  SlashCommandPopover
+} from './SlashCommandPopover'
 import { PinnedTasksBar, TasksInspectorPane } from './TaskPanel'
 
 const AnnotationCanvas = React.lazy(() =>
@@ -417,6 +423,11 @@ export const BotStage: React.FC<BotStageProps> = ({
     query: string
   } | null>(null)
   const [mentionIdx, setMentionIdx] = useState(0)
+  const [slashTrigger, setSlashTrigger] = useState<{
+    start: number
+    query: string
+  } | null>(null)
+  const [slashIdx, setSlashIdx] = useState(0)
   const voice = useVoiceInput((transcript) => setChatInput(transcript))
 
   // Review & Merge Right Sidebar state
@@ -769,17 +780,31 @@ export const BotStage: React.FC<BotStageProps> = ({
     ? buildMentionOptions(
         mentionTrigger.query,
         workspaceFiles,
-        skills,
         bots.filter((b) => b.id !== bot.id),
         true
       )
     : []
 
+  const slashOptions = slashTrigger
+    ? buildSlashOptions(
+        slashTrigger.query,
+        skills,
+        bot.runtime !== 'shell'
+      )
+    : []
+
   const updateChatWithCaret = (next: string, caret: number) => {
     setChatInput(next)
-    const trig = extractMentionTrigger(next, caret)
-    setMentionTrigger(trig)
+    const mTrig = extractMentionTrigger(next, caret)
+    setMentionTrigger(mTrig)
     setMentionIdx(0)
+    if (mTrig) {
+      setSlashTrigger(null)
+    } else {
+      const sTrig = extractSlashTrigger(next, caret)
+      setSlashTrigger(sTrig)
+      setSlashIdx(0)
+    }
   }
 
   const insertMention = (token: string) => {
@@ -792,6 +817,31 @@ export const BotStage: React.FC<BotStageProps> = ({
     setMentionTrigger(null)
     window.setTimeout(() => {
       const pos = before.length + token.length + 1
+      chatInputRef.current?.focus()
+      chatInputRef.current?.setSelectionRange(pos, pos)
+    }, 0)
+  }
+
+  const selectSlashOption = (option: SlashCommandOption) => {
+    if (!slashTrigger) return
+    if (option.kind === 'compact') {
+      setChatInput('')
+      setSlashTrigger(null)
+      void onCompact()
+        .then(() => flashToast('Context compacted into fresh session'))
+        .catch((err) =>
+          flashToast(err instanceof Error ? err.message : 'Compact failed')
+        )
+      return
+    }
+    const caret = chatInputRef.current?.selectionStart ?? chatInput.length
+    const before = chatInput.slice(0, slashTrigger.start)
+    const after = chatInput.slice(caret)
+    const next = `${before}${option.token} ${after}`
+    setChatInput(next)
+    setSlashTrigger(null)
+    window.setTimeout(() => {
+      const pos = before.length + option.token.length + 1
       chatInputRef.current?.focus()
       chatInputRef.current?.setSelectionRange(pos, pos)
     }, 0)
@@ -2470,57 +2520,21 @@ export const BotStage: React.FC<BotStageProps> = ({
                       query={mentionTrigger?.query ?? ''}
                       activeIndex={mentionIdx}
                       files={workspaceFiles}
-                      skills={skills}
                       bots={bots.filter((b) => b.id !== bot.id)}
                       includeContextMentions={true}
                       onHover={setMentionIdx}
                       onSelect={insertMention}
                     />
 
-                    {/* Slash Command Autocomplete Popover (/compact) */}
-                    {mentionTrigger === null &&
-                      bot.runtime !== 'shell' &&
-                      chatInput.startsWith('/') &&
-                      !chatInput.includes(' ') &&
-                      '/compact'.startsWith(chatInput.toLowerCase()) && (
-                        <div className="absolute right-0 bottom-full left-0 z-30 mb-1.5 overflow-hidden rounded-xl border border-black/[0.08] bg-white p-1 shadow-lg dark:border-white/[0.1] dark:bg-[#141417]">
-                          <button
-                            type="button"
-                            onMouseDown={(e) => {
-                              e.preventDefault()
-                              setChatInput('/compact')
-                              chatInputRef.current?.focus()
-                            }}
-                            onClick={() => {
-                              setChatInput('')
-                              void onCompact()
-                                .then(() =>
-                                  flashToast(
-                                    'Context compacted into fresh session'
-                                  )
-                                )
-                                .catch((err) =>
-                                  flashToast(
-                                    err instanceof Error
-                                      ? err.message
-                                      : 'Compact failed'
-                                  )
-                                )
-                            }}
-                            className="flex w-full items-center justify-between gap-2 rounded-lg bg-black/[0.04] px-2.5 py-1.5 text-left text-xs text-neutral-900 transition-colors hover:bg-black/[0.07] dark:bg-white/[0.06] dark:text-neutral-100 dark:hover:bg-white/[0.1]"
-                          >
-                            <span className="flex items-center gap-2">
-                              <Sparkles className="h-3.5 w-3.5 text-neutral-500 dark:text-neutral-400" />
-                              <span className="font-mono font-medium">
-                                /compact
-                              </span>
-                            </span>
-                            <span className="text-[11px] text-neutral-500 dark:text-neutral-400">
-                              Compress conversation context into a fresh session
-                            </span>
-                          </button>
-                        </div>
-                      )}
+                    <SlashCommandPopover
+                      open={mentionTrigger === null && slashTrigger !== null}
+                      query={slashTrigger?.query ?? ''}
+                      activeIndex={slashIdx}
+                      skills={skills}
+                      includeCompact={bot.runtime !== 'shell'}
+                      onHover={setSlashIdx}
+                      onSelect={selectSlashOption}
+                    />
 
                     {/* Hidden image file picker */}
                     <input
@@ -2808,16 +2822,38 @@ export const BotStage: React.FC<BotStageProps> = ({
                             }
                           }
                           if (
-                            e.key === 'Tab' &&
                             mentionTrigger === null &&
-                            bot.runtime !== 'shell' &&
-                            chatInput.startsWith('/') &&
-                            !chatInput.includes(' ') &&
-                            '/compact'.startsWith(chatInput.toLowerCase())
+                            slashTrigger &&
+                            slashOptions.length > 0
                           ) {
-                            e.preventDefault()
-                            setChatInput('/compact')
-                            return
+                            if (e.key === 'ArrowDown') {
+                              e.preventDefault()
+                              setSlashIdx((i) => (i + 1) % slashOptions.length)
+                              return
+                            }
+                            if (e.key === 'ArrowUp') {
+                              e.preventDefault()
+                              setSlashIdx(
+                                (i) =>
+                                  (i - 1 + slashOptions.length) %
+                                  slashOptions.length
+                              )
+                              return
+                            }
+                            if (e.key === 'Enter' || e.key === 'Tab') {
+                              e.preventDefault()
+                              const picked =
+                                slashOptions[slashIdx] ?? slashOptions[0]
+                              if (picked) {
+                                selectSlashOption(picked)
+                              }
+                              return
+                            }
+                            if (e.key === 'Escape') {
+                              e.preventDefault()
+                              setSlashTrigger(null)
+                              return
+                            }
                           }
                           if (
                             e.key === 'Escape' &&

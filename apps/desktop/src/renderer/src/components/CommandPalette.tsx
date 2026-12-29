@@ -161,7 +161,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         id: 'open-extensions',
         group: 'Actions',
         label: 'Settings: MCP Servers & Skills',
-        hint: 'MCP / @skill',
+        hint: 'MCP / /skill',
         icon: <Blocks className="h-3.5 w-3.5 opacity-70" />,
         run: onOpenExtensions
       },

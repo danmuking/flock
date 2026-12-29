@@ -75,7 +75,7 @@ pub struct McpProbeResult {
     pub error: Option<String>,
 }
 
-/// Reusable Skill definition invokable via `@skill:<name>` or native `.agents/skills` discovery.
+/// Reusable Skill definition invokable via `/<name>` or native `.agents/skills` discovery.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SkillConfig {
     pub id: String,
@@ -123,7 +123,7 @@ pub fn builtin_flock_mcp(port: u16) -> McpServerConfig {
     }
 }
 
-/// Starter skills seeded into a fresh SQLite DB so `@skill` works out of the box.
+/// Starter skills seeded into a fresh SQLite DB so `/<name>` works out of the box.
 pub fn default_starter_skills() -> Vec<SkillConfig> {
     let now = Utc::now();
     vec![
@@ -675,8 +675,8 @@ pub fn build_codex_mcp_cli_args(servers: &[McpServerConfig]) -> Vec<String> {
     args
 }
 
-/// Expands `@file:<path>`, `@skill:<name>`, `@bot:<name>`, `@diff`, and `@errors` tokens
-/// in a user prompt into structured context blocks for the backing AI CLI.
+/// Expands `/<skill-name>` slash skills and `@file:<path>`, `@bot:<name>`, `@diff`, `@errors`
+/// context mentions in a user prompt into structured blocks for the backing AI CLI.
 pub fn expand_mentions(
     raw_text: &str,
     workdir: &Path,
@@ -690,7 +690,31 @@ pub fn expand_mentions(
 
     for token in raw_text.split_whitespace() {
         let clean = token.trim_end_matches([',', '.', ';', ')', ']', ':']);
-        if !clean.starts_with('@') || clean.len() < 2 || !seen.insert(clean.to_string()) {
+        if clean.len() < 2 {
+            continue;
+        }
+
+        if let Some(skill_name) = clean.strip_prefix('/') {
+            // Only match bare `/<skill-name>` tokens (avoid matching paths like `/usr/bin`).
+            if skill_name.is_empty() || skill_name.contains('/') {
+                continue;
+            }
+            if !seen.insert(format!("/{skill_name}")) {
+                continue;
+            }
+            if let Some(sk) = skills
+                .iter()
+                .find(|s| s.enabled && s.name.eq_ignore_ascii_case(skill_name))
+            {
+                blocks.push(format!(
+                    "[ACTIVE SKILL `{}` — {}]\n{}",
+                    sk.name, sk.description, sk.instructions
+                ));
+            }
+            continue;
+        }
+
+        if !clean.starts_with('@') || !seen.insert(clean.to_string()) {
             continue;
         }
 
@@ -701,16 +725,6 @@ pub fn expand_mentions(
                     let snippet: String = content.chars().take(4000).collect();
                     blocks.push(format!("[ATTACHED FILE `{rel}`]\n```\n{snippet}\n```"));
                 }
-            }
-        } else if let Some(skill_name) = clean.strip_prefix("@skill:") {
-            if let Some(sk) = skills
-                .iter()
-                .find(|s| s.enabled && s.name.eq_ignore_ascii_case(skill_name))
-            {
-                blocks.push(format!(
-                    "[ACTIVE SKILL `{}` — {}]\n{}",
-                    sk.name, sk.description, sk.instructions
-                ));
             }
         } else if let Some(bot_name) = clean.strip_prefix("@bot:") {
             if let Some((name, summary, branch)) = bots
@@ -1179,7 +1193,7 @@ mod tests {
         let errors = vec!["TypeError: Cannot read properties of null".to_string()];
 
         let expanded = expand_mentions(
-            "Please check @file:app.ts using @skill:code-review against @bot:Bot-api with @diff and @errors",
+            "Please check @file:app.ts using /code-review against @bot:Bot-api with @diff and @errors",
             &dir,
             &skills,
             &bots,
@@ -1193,6 +1207,16 @@ mod tests {
         assert!(expanded.contains("[REFERENCED BOT `Bot-api` (branch `flock/bot-api`)]"));
         assert!(expanded.contains("[CURRENT WORKTREE DIFF]"));
         assert!(expanded.contains("[BROWSER CONSOLE ERRORS]"));
+
+        let legacy = expand_mentions(
+            "Please check @skill:code-review and /usr/bin/env",
+            &dir,
+            &skills,
+            &bots,
+            None,
+            &[],
+        );
+        assert!(!legacy.contains("[ACTIVE SKILL"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

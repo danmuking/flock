@@ -1,16 +1,10 @@
 import React, { useMemo } from 'react'
-import {
-  AlertCircle,
-  Bot,
-  FileCode2,
-  GitCompare,
-  Sparkles
-} from 'lucide-react'
-import type { BotState, SkillConfig } from '../types/protocol'
+import { AlertCircle, Bot, FileCode2, GitCompare } from 'lucide-react'
+import type { BotState } from '../types/protocol'
 
 export interface MentionOption {
   id: string
-  category: 'Context' | 'Skills' | 'Files' | 'Bots'
+  category: 'Context' | 'Files' | 'Bots'
   token: string
   label: string
   detail?: string
@@ -21,7 +15,6 @@ interface MentionPopoverProps {
   query: string
   activeIndex: number
   files: string[]
-  skills: SkillConfig[]
   bots: BotState[]
   includeContextMentions?: boolean
   onHover: (idx: number) => void
@@ -31,7 +24,6 @@ interface MentionPopoverProps {
 export function buildMentionOptions(
   query: string,
   files: string[],
-  skills: SkillConfig[],
   bots: BotState[],
   includeContextMentions = true
 ): MentionOption[] {
@@ -55,17 +47,6 @@ export function buildMentionOptions(
         detail: 'Attach live browser console errors'
       }
     )
-  }
-
-  for (const sk of skills) {
-    if (!sk.enabled) continue
-    all.push({
-      id: `sk-${sk.id}`,
-      category: 'Skills',
-      token: `@skill:${sk.name}`,
-      label: `@skill:${sk.name}`,
-      detail: sk.description
-    })
   }
 
   for (const b of bots) {
@@ -119,23 +100,19 @@ export const MentionPopover: React.FC<MentionPopoverProps> = ({
   query,
   activeIndex,
   files,
-  skills,
   bots,
   includeContextMentions = true,
   onHover,
   onSelect
 }) => {
   const options = useMemo(
-    () =>
-      buildMentionOptions(query, files, skills, bots, includeContextMentions),
-    [query, files, skills, bots, includeContextMentions]
+    () => buildMentionOptions(query, files, bots, includeContextMentions),
+    [query, files, bots, includeContextMentions]
   )
 
   if (!open || options.length === 0) return null
 
   const iconFor = (cat: MentionOption['category'], id: string) => {
-    if (cat === 'Skills')
-      return <Sparkles className="h-3.5 w-3.5 text-neutral-800 dark:text-neutral-200 dark:text-neutral-300" />
     if (cat === 'Bots')
       return <Bot className="h-3.5 w-3.5 text-neutral-800 dark:text-neutral-200 dark:text-neutral-300" />
     if (cat === 'Files')

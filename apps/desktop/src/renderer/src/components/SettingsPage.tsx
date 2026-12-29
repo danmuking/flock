@@ -136,7 +136,8 @@ const SHORTCUTS: { keys: string; action: string }[] = [
   { keys: '⌘K', action: 'Open Command Palette' },
   { keys: '⌘,', action: 'Open / Close Settings (incl. MCP & Skills)' },
   { keys: '⌘Enter', action: 'Send prompt to active Bot' },
-  { keys: '@', action: 'Mention @file, @skill, @bot, @diff, or @errors' },
+  { keys: '/', action: 'Run /compact or invoke /<skill-name>' },
+  { keys: '@', action: 'Mention @file, @bot, @diff, or @errors' },
   { keys: 'Esc', action: 'Close modals, popovers, or Settings' }
 ]
 
@@ -1273,7 +1274,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   </h2>
                   <p className="text-xs text-neutral-500 dark:text-neutral-400">
                     Reusable instructions invoked with{' '}
-                    <code className="font-mono">@skill:&lt;name&gt;</code> in
+                    <code className="font-mono">/&lt;name&gt;</code> in
                     chat. Also auto-discovers{' '}
                     <code className="font-mono">.flock/skills/*/SKILL.md</code>{' '}
                     in your repository.
@@ -1304,7 +1305,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                     rows={3}
                     value={skillInstructions}
                     onChange={(e) => setSkillInstructions(e.target.value)}
-                    placeholder="Markdown instructions injected when you type @skill:<name>…"
+                    placeholder="Markdown instructions injected when you type /<name>…"
                     className="resize-none rounded-lg border border-black/[0.09] bg-white px-3 py-2 text-xs text-neutral-950 placeholder:text-neutral-400 focus:border-neutral-900/35 focus:outline-none dark:border-white/[0.09] dark:bg-[#0B0B0E] dark:text-neutral-100 dark:focus:border-white/30"
                   />
 
@@ -1337,7 +1338,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
                             <code className="rounded bg-black/[0.05] px-1.5 py-0.5 font-mono text-[11px] font-medium text-neutral-950 dark:bg-white/[0.08] dark:text-neutral-100">
-                              @skill:{sk.name}
+                              /{sk.name}
                             </code>
                             <span className="rounded bg-black/[0.04] px-1.5 py-0.5 text-[10px] text-neutral-500 dark:bg-white/[0.05] dark:text-neutral-400">
                               {sk.source}

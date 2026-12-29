@@ -311,7 +311,7 @@ export const App: React.FC = () => {
     }
   }, [connected, snapshotLoaded, bots.length])
 
-  // Keep Skills synced for @skill autocomplete (including workspace SKILL.md discovery)
+  // Keep Skills synced for /skill autocomplete (including workspace SKILL.md discovery)
   useEffect(() => {
     if (!connected) return
     const repo =

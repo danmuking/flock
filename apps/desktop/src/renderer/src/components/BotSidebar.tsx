@@ -432,6 +432,7 @@ export const BotSidebar: React.FC<BotSidebarProps> = React.memo(({
                   title={status.label}
                 />
               )}
+              <RuntimeIcon runtime={bot.runtime} className="h-3 w-3 shrink-0" />
               <span
                 className={`truncate text-[11.5px] ${
                   selected ? 'font-medium' : ''

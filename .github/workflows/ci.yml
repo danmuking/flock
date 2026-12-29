@@ -1,0 +1,55 @@
+name: CI Test & Build Gate
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9.15.4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - name: Cache Cargo artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            crates/flock-daemon/target
+          key: ${{ runner.os }}-cargo-${{ hashFiles('crates/flock-daemon/Cargo.toml') }}
+
+      - name: Install JS dependencies
+        run: pnpm install --frozen-lockfile || pnpm install
+
+      - name: Run Rust daemon tests & clippy
+        run: |
+          cargo test --manifest-path crates/flock-daemon/Cargo.toml
+          cargo clippy --manifest-path crates/flock-daemon/Cargo.toml --all-targets -- -D warnings
+
+      - name: Typecheck, Build Desktop & Web, and Run Verify Suite
+        run: |
+          pnpm --filter @flock/desktop typecheck
+          pnpm --filter @flock/desktop build
+          pnpm --filter @flock/desktop build:web
+          pnpm test:verify

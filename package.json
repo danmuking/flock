@@ -5,6 +5,8 @@
     "dev:daemon": "cargo run --manifest-path crates/flock-daemon/Cargo.toml",
     "build:daemon": "cargo build --release --manifest-path crates/flock-daemon/Cargo.toml",
     "test:daemon": "cargo test --manifest-path crates/flock-daemon/Cargo.toml",
+    "test:verify": "node scripts/run-verifies.mjs",
+    "test:all": "pnpm test:daemon && pnpm test:verify",
     "dev:desktop": "pnpm --filter @flock/desktop dev",
     "build:desktop": "pnpm --filter @flock/desktop build",
     "bundle:daemon": "cargo build --release --manifest-path crates/flock-daemon/Cargo.toml && mkdir -p apps/desktop/resources/bin && cp crates/flock-daemon/target/release/flock-daemon apps/desktop/resources/bin/",

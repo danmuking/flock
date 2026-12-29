@@ -611,7 +611,7 @@ fn write_json_line(stdin: &Arc<StdMutex<ChildStdin>>, value: &Value) -> Result<(
 /// Orca-aligned Strict Manager ACP permission guard: blocks direct repository file mutations
 /// and CLI-internal subagent tools so the Lead Coordinator delegates execution to Flock Worker Bots.
 /// Always allows `flock_*` MCP orchestration tools and read-only inspection tools.
-fn is_strict_coordinator_blocked_tool(params: Option<&Value>) -> Option<String> {
+pub(crate) fn is_strict_coordinator_blocked_tool(params: Option<&Value>) -> Option<String> {
     let tc = params?.get("toolCall")?;
     let kind = tc
         .get("kind")

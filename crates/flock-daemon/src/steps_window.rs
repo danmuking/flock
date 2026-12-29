@@ -160,4 +160,43 @@ mod tests {
             vec!["s-0", "s-1"]
         );
     }
+
+    #[test]
+    fn t6_2_steps_window_boundary_empty_clamped_exact_and_unknown_cursor() {
+        // 0-step empty history
+        let empty = paginate_steps(&[], None, 40);
+        assert!(empty.steps.is_empty());
+        assert_eq!(empty.total, 0);
+        assert!(!empty.has_more);
+
+        // Exact boundary: total == limit => has_more == false
+        let exact: Vec<BotTimelineStep> = (0..5)
+            .map(|i| sample_step(&format!("e-{i}"), "bot", &format!("msg {i}"), 0))
+            .collect();
+        let exact_page = paginate_steps(&exact, None, 5);
+        assert_eq!(exact_page.steps.len(), 5);
+        assert_eq!(exact_page.total, 5);
+        assert!(!exact_page.has_more);
+
+        // Limit clamping: 0 -> 1, 9999 -> 200
+        let many: Vec<BotTimelineStep> = (0..250)
+            .map(|i| sample_step(&format!("m-{i}"), "bot", &format!("msg {i}"), 0))
+            .collect();
+        let min_clamped = paginate_steps(&many, None, 0);
+        assert_eq!(min_clamped.steps.len(), 1);
+        assert!(min_clamped.has_more);
+
+        let max_clamped = paginate_steps(&many, None, 9999);
+        assert_eq!(max_clamped.steps.len(), 200);
+        assert!(max_clamped.has_more);
+
+        // Earliest step cursor & unknown cursor return empty slice with has_more == false
+        let at_start = paginate_steps(&exact, Some("e-0"), 10);
+        assert!(at_start.steps.is_empty());
+        assert!(!at_start.has_more);
+
+        let unknown = paginate_steps(&exact, Some("does-not-exist"), 10);
+        assert!(unknown.steps.is_empty());
+        assert!(!unknown.has_more);
+    }
 }

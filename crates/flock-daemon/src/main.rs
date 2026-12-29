@@ -2365,4 +2365,104 @@ mod tests {
         node_task.abort();
         server.abort();
     }
+
+    #[tokio::test]
+    async fn t8_3_coordinator_mode_default_patch_switch_and_acp_guard_contract() {
+        let storage = Arc::new(Storage::open_in_memory().unwrap());
+        let manager = BotManager::new(storage.clone(), 17420);
+        let scheduler = RoutineScheduler::new(storage, manager.clone());
+        let hub = NodeHub::new(Some("Contract Hub".into()));
+        let app = build_router(AppState {
+            manager,
+            scheduler,
+            hub,
+            auth_token: Some("contract-secret".into()),
+            web_dir: None,
+        });
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        let client = reqwest::Client::new();
+        let base = format!("http://{addr}");
+
+        // 1. Default Lead Bot on origin/main must default to CoordinatorMode::Strict
+        let created: serde_json::Value = client
+            .post(format!("{base}/api/bots"))
+            .header(header::AUTHORIZATION, "Bearer contract-secret")
+            .json(&serde_json::json!({
+                "name": "Lead-Contract",
+                "goal": "",
+                "runtime": "simulated",
+                "repo_path": "/tmp",
+                "enable_cdp": false
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let bot_id = created["id"].as_str().unwrap().to_string();
+        assert_eq!(created["coordinator_mode"].as_str(), Some("strict"));
+        assert_eq!(
+            crate::protocol::CoordinatorMode::from_str("unknown_mode"),
+            crate::protocol::CoordinatorMode::Strict
+        );
+
+        // 2. PATCH /api/bots/{id}/coordinator-mode switches cleanly across all 3 modes
+        for target_mode in ["direct", "coordinator_first", "strict"] {
+            let res = client
+                .patch(format!("{base}/api/bots/{bot_id}/coordinator-mode"))
+                .header(header::AUTHORIZATION, "Bearer contract-secret")
+                .json(&serde_json::json!({ "coordinator_mode": target_mode }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(res.status(), StatusCode::OK);
+            let bots: Vec<serde_json::Value> = client
+                .get(format!("{base}/api/bots"))
+                .header(header::AUTHORIZATION, "Bearer contract-secret")
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            let found = bots
+                .iter()
+                .find(|b| b["id"].as_str() == Some(bot_id.as_str()))
+                .unwrap();
+            assert_eq!(found["coordinator_mode"].as_str(), Some(target_mode));
+        }
+
+        // 3. ACP Strict Manager guard always allows Flock orchestration MCP tools & blocks edits/builds/internal subagents
+        for allowed in [
+            serde_json::json!({ "toolCall": { "title": "flock_spawn_bot", "kind": "mcp" } }),
+            serde_json::json!({ "toolCall": { "title": "flock_list_nodes", "kind": "mcp" } }),
+            serde_json::json!({ "toolCall": { "title": "mcp__flock__flock_reply_message", "kind": "mcp" } }),
+            serde_json::json!({ "toolCall": { "title": "flock-core", "kind": "mcp" } }),
+        ] {
+            assert!(
+                crate::acp_session::is_strict_coordinator_blocked_tool(Some(&allowed)).is_none(),
+                "Flock orchestration MCP tool must never be blocked: {allowed}"
+            );
+        }
+
+        for blocked in [
+            serde_json::json!({ "toolCall": { "title": "Edit src/main.rs", "kind": "edit" } }),
+            serde_json::json!({ "toolCall": { "title": "apply_patch", "kind": "other" } }),
+            serde_json::json!({ "toolCall": { "title": "Task subagent", "kind": "other" } }),
+        ] {
+            assert!(
+                crate::acp_session::is_strict_coordinator_blocked_tool(Some(&blocked)).is_some(),
+                "Direct edit/patch/internal subagent must be blocked in Strict mode: {blocked}"
+            );
+        }
+
+        server.abort();
+    }
 }

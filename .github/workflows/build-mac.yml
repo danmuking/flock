@@ -42,6 +42,11 @@ jobs:
       - name: Install JS dependencies
         run: pnpm install --frozen-lockfile || pnpm install
 
+      - name: Run Rust daemon tests & clippy (T8.1 gate)
+        run: |
+          cargo test --manifest-path crates/flock-daemon/Cargo.toml
+          cargo clippy --manifest-path crates/flock-daemon/Cargo.toml --all-targets -- -D warnings
+
       - name: Build Rust Core Daemon (macOS arm64 release)
         run: |
           cargo build --release --manifest-path crates/flock-daemon/Cargo.toml
@@ -49,12 +54,17 @@ jobs:
           cp crates/flock-daemon/target/release/flock-daemon apps/desktop/resources/bin/flock-daemon
           chmod +x apps/desktop/resources/bin/flock-daemon
 
-      - name: Build & Package macOS DMG + ZIP
-        env:
-          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      - name: Typecheck, Build Web & Run Verify Suite (T8.1 / T8.2 gate)
         run: |
           pnpm --filter @flock/desktop typecheck
           pnpm --filter @flock/desktop build
+          pnpm --filter @flock/desktop build:web
+          pnpm test:verify
+
+      - name: Package macOS DMG + ZIP
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+        run: |
           pnpm --filter @flock/desktop exec electron-builder --mac --arm64 --config electron-builder.yml
 
       - name: Upload macOS DMG & ZIP artifacts

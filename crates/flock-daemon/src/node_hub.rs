@@ -455,3 +455,35 @@ fn default_hub_name() -> String {
         "Server Hub".to_string()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn resolve_target_node_handles_local_aliases_and_rejects_offline() {
+        let hub = NodeHub::new(Some("Cloud Hub".into()));
+        assert_eq!(hub.resolve_target_node(None).await.unwrap(), None);
+        assert_eq!(hub.resolve_target_node(Some("")).await.unwrap(), None);
+        assert_eq!(hub.resolve_target_node(Some("hub")).await.unwrap(), None);
+        assert_eq!(hub.resolve_target_node(Some("LOCAL")).await.unwrap(), None);
+        assert_eq!(
+            hub.resolve_target_node(Some("Cloud Hub")).await.unwrap(),
+            None
+        );
+
+        let err = hub
+            .resolve_target_node(Some("nonexistent-mac"))
+            .await
+            .unwrap_err();
+        assert!(err.contains("not connected"));
+    }
+
+    #[test]
+    fn sanitize_node_id_blocks_reserved_hub_and_special_chars() {
+        assert_eq!(sanitize_node_id("MacBook Pro!"), "macbook-pro");
+        let reserved = sanitize_node_id("hub");
+        assert_ne!(reserved, "hub");
+        assert!(reserved.starts_with("node-"));
+    }
+}

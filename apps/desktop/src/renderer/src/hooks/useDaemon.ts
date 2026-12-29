@@ -1245,14 +1245,52 @@ export function useDaemon() {
     return list
   }, [apiFetch])
 
+  const readJsonSafe = useCallback(
+    async (res: Response, fallbackMsg: string): Promise<Record<string, unknown>> => {
+      const text = await res.text()
+      if (!text.trim()) {
+        if (!res.ok) {
+          throw new Error(
+            `${fallbackMsg} (HTTP ${res.status}${res.status === 404 ? ' — daemon may need rebuild/restart' : ''})`
+          )
+        }
+        return {}
+      }
+      let data: unknown
+      try {
+        data = JSON.parse(text)
+      } catch {
+        throw new Error(
+          res.ok
+            ? `${fallbackMsg} (invalid JSON response)`
+            : `${fallbackMsg} (HTTP ${res.status})`
+        )
+      }
+      if (!res.ok) {
+        const errField =
+          data && typeof data === 'object' && 'error' in data
+            ? (data as { error?: unknown }).error
+            : undefined
+        throw new Error(
+          typeof errField === 'string' && errField.trim()
+            ? errField
+            : `${fallbackMsg} (HTTP ${res.status})`
+        )
+      }
+      return (data && typeof data === 'object'
+        ? data
+        : {}) as Record<string, unknown>
+    },
+    []
+  )
+
   const fetchBotMemory = useCallback(
     async (botId: string): Promise<BotMemorySnapshot> => {
       const res = await apiFetch(`/api/bots/${encodeURIComponent(botId)}/memory`)
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Failed to load bot memory')
-      return data as BotMemorySnapshot
+      const data = await readJsonSafe(res, 'Failed to load bot memory')
+      return data as unknown as BotMemorySnapshot
     },
-    [apiFetch]
+    [apiFetch, readJsonSafe]
   )
 
   const saveBotMemoryFile = useCallback(
@@ -1269,11 +1307,10 @@ export function useDaemon() {
           body: JSON.stringify({ path, content })
         }
       )
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Failed to save memory file')
-      return data as BotMemorySnapshot
+      const data = await readJsonSafe(res, 'Failed to save memory file')
+      return data as unknown as BotMemorySnapshot
     },
-    [apiFetch]
+    [apiFetch, readJsonSafe]
   )
 
   const deleteBotMemoryFile = useCallback(
@@ -1282,11 +1319,10 @@ export function useDaemon() {
         `/api/bots/${encodeURIComponent(botId)}/memory/file?path=${encodeURIComponent(path)}`,
         { method: 'DELETE' }
       )
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Failed to delete memory file')
-      return data as BotMemorySnapshot
+      const data = await readJsonSafe(res, 'Failed to delete memory file')
+      return data as unknown as BotMemorySnapshot
     },
-    [apiFetch]
+    [apiFetch, readJsonSafe]
   )
 
   const triggerBotMemoryTidy = useCallback(
@@ -1295,11 +1331,10 @@ export function useDaemon() {
         `/api/bots/${encodeURIComponent(botId)}/memory/tidy`,
         { method: 'POST' }
       )
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Failed to run Tidy-up')
-      return data as TidyResponse
+      const data = await readJsonSafe(res, 'Failed to run Tidy-up')
+      return data as unknown as TidyResponse
     },
-    [apiFetch]
+    [apiFetch, readJsonSafe]
   )
 
   const fetchBotMemoryHistory = useCallback(
@@ -1307,11 +1342,10 @@ export function useDaemon() {
       const res = await apiFetch(
         `/api/bots/${encodeURIComponent(botId)}/memory/history?limit=${limit}`
       )
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Failed to load memory history')
+      const data = await readJsonSafe(res, 'Failed to load memory history')
       return (data.history ?? []) as BotMemoryHistoryEntry[]
     },
-    [apiFetch]
+    [apiFetch, readJsonSafe]
   )
 
   const undoBotMemory = useCallback(
@@ -1327,30 +1361,27 @@ export function useDaemon() {
           body: JSON.stringify(historyId ? { history_id: historyId } : {})
         }
       )
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Failed to undo memory change')
-      return data as BotMemorySnapshot
+      const data = await readJsonSafe(res, 'Failed to undo memory change')
+      return data as unknown as BotMemorySnapshot
     },
-    [apiFetch]
+    [apiFetch, readJsonSafe]
   )
 
   const fetchAccountUsage = useCallback(async (): Promise<AccountUsageSnapshot> => {
     const res = await apiFetch('/api/usage')
-    const data = await res.json()
-    if (!res.ok) throw new Error(data.error || 'Failed to load CLI account usage')
-    const snap = data as AccountUsageSnapshot
+    const data = await readJsonSafe(res, 'Failed to load CLI account usage')
+    const snap = data as unknown as AccountUsageSnapshot
     setAccountUsage(snap)
     return snap
-  }, [apiFetch])
+  }, [apiFetch, readJsonSafe])
 
   const refreshAccountUsage = useCallback(async (): Promise<AccountUsageSnapshot> => {
     const res = await apiFetch('/api/usage/refresh', { method: 'POST' })
-    const data = await res.json()
-    if (!res.ok) throw new Error(data.error || 'Failed to refresh CLI account usage')
-    const snap = data as AccountUsageSnapshot
+    const data = await readJsonSafe(res, 'Failed to refresh CLI account usage')
+    const snap = data as unknown as AccountUsageSnapshot
     setAccountUsage(snap)
     return snap
-  }, [apiFetch])
+  }, [apiFetch, readJsonSafe])
 
   useEffect(() => {
     if (!connected) return
@@ -1362,11 +1393,10 @@ export function useDaemon() {
       const res = await apiFetch(
         `/api/bots/${encodeURIComponent(botId)}/dispatches?limit=${limit}`
       )
-      const data = await res.json()
-      if (!res.ok) throw new Error(data.error || 'Failed to load dispatches')
+      const data = await readJsonSafe(res, 'Failed to load dispatches')
       return (data.dispatches ?? []) as BotDispatchSummary[]
     },
-    [apiFetch]
+    [apiFetch, readJsonSafe]
   )
 
   const sendDispatchFollowUp = useCallback(
@@ -1386,12 +1416,10 @@ export function useDaemon() {
           })
         }
       )
-      const data = await res.json()
-      if (!res.ok)
-        throw new Error(data.error || 'Failed to reuse worker for follow-up')
-      return data as BotDispatchSummary
+      const data = await readJsonSafe(res, 'Failed to reuse worker for follow-up')
+      return data as unknown as BotDispatchSummary
     },
-    [apiFetch]
+    [apiFetch, readJsonSafe]
   )
 
   return {

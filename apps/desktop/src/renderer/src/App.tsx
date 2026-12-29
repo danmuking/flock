@@ -711,6 +711,10 @@ export const App: React.FC = () => {
                   () => undefined
                 )
               }
+              onOpenBotMemorySettings={() => {
+                setSettingsTab('memory')
+                setSettingsOpen(true)
+              }}
             />
             </ErrorBoundary>
           ) : (
@@ -812,6 +816,15 @@ export const App: React.FC = () => {
               onSkillsChanged={setSkills}
               accountUsage={accountUsage}
               onRefreshAccountUsage={refreshAccountUsage}
+              bots={bots}
+              selectedBotId={selectedBot?.id ?? null}
+              memoryRevisions={memoryRevisions}
+              onFetchBotMemory={fetchBotMemory}
+              onSaveBotMemoryFile={saveBotMemoryFile}
+              onDeleteBotMemoryFile={deleteBotMemoryFile}
+              onTriggerBotMemoryTidy={triggerBotMemoryTidy}
+              onFetchBotMemoryHistory={fetchBotMemoryHistory}
+              onUndoBotMemory={undoBotMemory}
               onOpenRoutines={() => {
                 setSettingsOpen(false)
                 setRoutinesOpen(true)

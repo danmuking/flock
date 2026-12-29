@@ -224,6 +224,7 @@ interface BotStageProps {
     historyId?: string
   ) => Promise<BotMemorySnapshot>
   onReuseTask?: (taskId: string, prompt: string) => Promise<void>
+  onOpenBotMemorySettings?: () => void
 }
 
 const STATUS_BADGE: Record<BotStatus, { label: string; dot: string }> = {
@@ -304,7 +305,8 @@ export const BotStage: React.FC<BotStageProps> = ({
   onTriggerBotMemoryTidy,
   onFetchBotMemoryHistory,
   onUndoBotMemory,
-  onReuseTask
+  onReuseTask,
+  onOpenBotMemorySettings
 }) => {
   const [queueExpanded, setQueueExpanded] = useState(true)
   const [editingQueueId, setEditingQueueId] = useState<string | null>(null)
@@ -1625,15 +1627,19 @@ export const BotStage: React.FC<BotStageProps> = ({
 
               <button
                 type="button"
-                onClick={() =>
-                  setRightPane(rightPane === 'memory' ? 'hidden' : 'memory')
-                }
+                onClick={() => {
+                  if (onOpenBotMemorySettings) {
+                    onOpenBotMemorySettings()
+                  } else {
+                    setRightPane(rightPane === 'memory' ? 'hidden' : 'memory')
+                  }
+                }}
                 className={`flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors ${
                   rightPane === 'memory'
                     ? 'bg-black/[0.06] text-neutral-950 dark:bg-white/[0.1] dark:text-neutral-100'
                     : 'text-neutral-500 hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100'
                 }`}
-                title="View & edit this Bot's Markdown memory (SOUL.md, MEMORY.md, topics)"
+                title="Manage this Bot's Markdown memory in Settings (SOUL.md, MEMORY.md, topics)"
               >
                 <Brain className="h-3.5 w-3.5" />
                 Memory
@@ -3327,12 +3333,16 @@ export const BotStage: React.FC<BotStageProps> = ({
                         type="button"
                         onClick={() => {
                           setAddTabMenuOpen(false)
-                          openDynamicTab({
-                            id: 'memory',
-                            kind: 'memory',
-                            label: 'Memory'
-                          })
-                          setRightPane('memory')
+                          if (onOpenBotMemorySettings) {
+                            onOpenBotMemorySettings()
+                          } else {
+                            openDynamicTab({
+                              id: 'memory',
+                              kind: 'memory',
+                              label: 'Memory'
+                            })
+                            setRightPane('memory')
+                          }
                         }}
                         className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-neutral-700 hover:bg-black/[0.045] hover:text-neutral-950 dark:text-neutral-200 dark:hover:bg-white/[0.07] dark:hover:text-white"
                       >

@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Bot,
+  Brain,
   Check,
   Clock,
   Copy,
@@ -31,18 +32,24 @@ import {
   supportsNativeReasoningEffort,
   type AccountUsageSnapshot,
   type AgentRuntime,
+  type BotMemoryHistoryEntry,
+  type BotMemorySnapshot,
+  type BotState,
   type CreateMcpServerRequest,
   type CreateSkillRequest,
   type McpProbeResult,
   type McpServerConfig,
   type RuntimeInfo,
   type SkillConfig,
+  type TidyResponse,
   type UpdateMcpServerRequest
 } from '../types/protocol'
 import type { FlockSettings } from '../hooks/useSettings'
 import { FALLBACK_RUNTIMES, getModelsForRuntime } from '../utils/models'
 import { SettingsUsageSection } from './AccountUsageWidget'
+import { BotMemoryPane } from './BotMemoryPane'
 import { McpSettingsPanel } from './McpSettingsPanel'
+import { RuntimeIcon } from './RuntimeIcon'
 
 interface DaemonSettingsInfo {
   max_concurrency: number
@@ -55,6 +62,7 @@ interface DaemonSettingsInfo {
 export type SettingsTab =
   | 'general'
   | 'agents'
+  | 'memory'
   | 'usage'
   | 'mcp'
   | 'skills'
@@ -97,6 +105,28 @@ interface SettingsPageProps {
   onSkillsChanged: (skills: SkillConfig[]) => void
   accountUsage?: AccountUsageSnapshot | null
   onRefreshAccountUsage?: () => Promise<AccountUsageSnapshot>
+  bots?: BotState[]
+  selectedBotId?: string | null
+  memoryRevisions?: Record<string, { version: number; lastPath: string }>
+  onFetchBotMemory?: (botId: string) => Promise<BotMemorySnapshot>
+  onSaveBotMemoryFile?: (
+    botId: string,
+    path: string,
+    content: string
+  ) => Promise<BotMemorySnapshot>
+  onDeleteBotMemoryFile?: (
+    botId: string,
+    path: string
+  ) => Promise<BotMemorySnapshot>
+  onTriggerBotMemoryTidy?: (botId: string) => Promise<TidyResponse>
+  onFetchBotMemoryHistory?: (
+    botId: string,
+    limit?: number
+  ) => Promise<BotMemoryHistoryEntry[]>
+  onUndoBotMemory?: (
+    botId: string,
+    historyId?: string
+  ) => Promise<BotMemorySnapshot>
   onOpenRoutines: () => void
   onClose: () => void
 }
@@ -141,10 +171,23 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onSkillsChanged,
   accountUsage = null,
   onRefreshAccountUsage,
+  bots = [],
+  selectedBotId = null,
+  memoryRevisions = {},
+  onFetchBotMemory,
+  onSaveBotMemoryFile,
+  onDeleteBotMemoryFile,
+  onTriggerBotMemoryTidy,
+  onFetchBotMemoryHistory,
+  onUndoBotMemory,
   onOpenRoutines,
   onClose
 }) => {
   const [tab, setTab] = useState<SettingsTab>(initialTab)
+  const rootBots = bots.filter((b) => !b.parent_bot_id)
+  const [memoryBotId, setMemoryBotId] = useState<string | null>(
+    selectedBotId ?? rootBots[0]?.id ?? bots[0]?.id ?? null
+  )
   const [daemonInfo, setDaemonInfo] = useState<DaemonSettingsInfo | null>(null)
   const [savingConcurrency, setSavingConcurrency] = useState(false)
   const [refreshingRuntimes, setRefreshingRuntimes] = useState(false)
@@ -192,8 +235,9 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   useEffect(() => {
     if (open) {
       setTab(initialTab)
+      setMemoryBotId((prev) => selectedBotId ?? prev ?? rootBots[0]?.id ?? bots[0]?.id ?? null)
     }
-  }, [open, initialTab])
+  }, [open, initialTab, selectedBotId]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (open) {
@@ -273,6 +317,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       id: 'agents',
       label: 'Agents & Defaults',
       icon: <Bot className="h-3.5 w-3.5" />
+    },
+    {
+      id: 'memory',
+      label: 'Bots & Memory',
+      badge: rootBots.length > 0 ? rootBots.length : undefined,
+      icon: <Brain className="h-3.5 w-3.5" />
     },
     {
       id: 'usage',
@@ -889,6 +939,103 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   </div>
                 </section>
               </>
+            )}
+
+            {tab === 'memory' && (
+              <section className="flex flex-col gap-4">
+                <div>
+                  <h2 className="text-sm font-semibold text-neutral-950 dark:text-neutral-100">
+                    Bots &amp; Memory
+                  </h2>
+                  <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                    Manage each Bot&apos;s persistent Markdown memory (
+                    <code className="font-mono text-[11px]">SOUL.md</code>,{' '}
+                    <code className="font-mono text-[11px]">USER.md</code>,{' '}
+                    <code className="font-mono text-[11px]">MEMORY.md</code>,
+                    and topic notes) stored independently outside Git worktrees.
+                  </p>
+                </div>
+
+                {rootBots.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-black/[0.1] bg-[#FAFAFA] px-6 py-12 text-center dark:border-white/[0.1] dark:bg-white/[0.02]">
+                    <Brain className="mb-2 h-6 w-6 text-neutral-400" />
+                    <div className="text-xs font-medium text-neutral-700 dark:text-neutral-300">
+                      No Bots created yet
+                    </div>
+                    <p className="mt-1 text-[11px] text-neutral-500 dark:text-neutral-400">
+                      Create a Bot first to configure its persona and memory files.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="grid min-h-[520px] grid-cols-1 overflow-hidden rounded-xl border border-black/[0.08] bg-white dark:border-white/[0.09] dark:bg-[#111115] md:grid-cols-[200px_1fr]">
+                    <div className="flex flex-col gap-0.5 border-b border-black/[0.06] bg-[#FAFAFA] p-2 dark:border-white/[0.07] dark:bg-white/[0.02] md:border-b-0 md:border-r">
+                      <div className="px-2 pb-1.5 pt-1 text-[10px] font-medium uppercase tracking-wider text-neutral-400">
+                        Select Bot
+                      </div>
+                      {rootBots.map((b) => {
+                        const activeBotId =
+                          memoryBotId && rootBots.some((x) => x.id === memoryBotId)
+                            ? memoryBotId
+                            : rootBots[0].id
+                        const isActive = b.id === activeBotId
+                        return (
+                          <button
+                            key={b.id}
+                            type="button"
+                            onClick={() => setMemoryBotId(b.id)}
+                            className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left text-[12px] transition-colors ${
+                              isActive
+                                ? 'bg-black/[0.06] font-medium text-neutral-950 dark:bg-white/[0.09] dark:text-white'
+                                : 'text-neutral-600 hover:bg-black/[0.04] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100'
+                            }`}
+                          >
+                            <RuntimeIcon
+                              runtime={b.runtime}
+                              className="h-3.5 w-3.5 shrink-0"
+                            />
+                            <span className="truncate">{b.name}</span>
+                          </button>
+                        )
+                      })}
+                    </div>
+
+                    <div className="flex min-h-0 min-w-0 flex-col">
+                      {(() => {
+                        const activeBot =
+                          rootBots.find((b) => b.id === memoryBotId) ?? rootBots[0]
+                        if (
+                          !activeBot ||
+                          !onFetchBotMemory ||
+                          !onSaveBotMemoryFile ||
+                          !onDeleteBotMemoryFile ||
+                          !onTriggerBotMemoryTidy ||
+                          !onFetchBotMemoryHistory ||
+                          !onUndoBotMemory
+                        ) {
+                          return (
+                            <div className="flex h-full items-center justify-center p-6 text-xs text-neutral-500">
+                              Connect to the Flock daemon to manage Bot memory.
+                            </div>
+                          )
+                        }
+                        return (
+                          <BotMemoryPane
+                            botId={activeBot.id}
+                            botName={activeBot.name}
+                            memoryRevision={memoryRevisions[activeBot.id]?.version ?? 0}
+                            onFetchMemory={onFetchBotMemory}
+                            onSaveFile={onSaveBotMemoryFile}
+                            onDeleteFile={onDeleteBotMemoryFile}
+                            onTriggerTidy={onTriggerBotMemoryTidy}
+                            onFetchHistory={onFetchBotMemoryHistory}
+                            onUndo={onUndoBotMemory}
+                          />
+                        )
+                      })()}
+                    </div>
+                  </div>
+                )}
+              </section>
             )}
 
             {tab === 'orchestration' && (

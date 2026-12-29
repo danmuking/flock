@@ -931,6 +931,23 @@ impl Storage {
         Ok(())
     }
 
+    pub fn has_worker_done_for_dispatch(
+        &self,
+        from_bot_id: &str,
+        dispatch_id: &str,
+    ) -> Result<bool, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let count: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM orchestration_messages
+                 WHERE from_bot_id = ?1 AND kind = 'worker_done' AND dispatch_id = ?2",
+                params![from_bot_id, dispatch_id],
+                |row| row.get(0),
+            )
+            .map_err(|e| format!("Failed to check worker_done dispatch dedup: {e}"))?;
+        Ok(count > 0)
+    }
+
     pub fn get_orchestration_message(
         &self,
         id: &str,

@@ -5,5 +5,7 @@ contextBridge.exposeInMainWorld('flockNative', {
   setHudMode: (enabled: boolean): Promise<void> =>
     ipcRenderer.invoke('flock:set-hud-mode', enabled),
   pickDirectory: (): Promise<string | null> =>
-    ipcRenderer.invoke('flock:pick-directory')
+    ipcRenderer.invoke('flock:pick-directory'),
+  openPath: (targetPath: string): Promise<string> =>
+    ipcRenderer.invoke('flock:open-path', targetPath)
 })

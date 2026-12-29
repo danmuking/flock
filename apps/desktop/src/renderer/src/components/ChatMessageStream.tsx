@@ -131,7 +131,7 @@ const ARTIFACT_EXT_RE =
 function looksLikeArtifactTarget(raw: string): boolean {
   const t = raw.trim()
   if (!t || t.length > 260 || /\s/.test(t)) return false
-  if (/^https?:\/\//i.test(t) || /^file:\/\//i.test(t)) return true
+  if (/^https?:\/\//i.test(t) || /^file:\/\//i.test(t) || t.startsWith('~/')) return true
   if (ARTIFACT_EXT_RE.test(t)) return true
   // Relative path with slash and a filename dot (e.g. src/app.config)
   if (/^(?:\.?\.?\/)?[\w@.-]+(?:\/[\w@.-]+)+(?::\d+)?$/.test(t) && t.includes('.')) {

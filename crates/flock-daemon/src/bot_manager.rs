@@ -163,6 +163,20 @@ impl BotManager {
         Ok(PathBuf::from(&entry.state.workdir))
     }
 
+    pub async fn get_workdir_and_repo(
+        &self,
+        bot_id: &str,
+    ) -> Result<(PathBuf, Option<PathBuf>), String> {
+        let map = self.bots.read().await;
+        let entry = map
+            .get(bot_id)
+            .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+        let workdir = PathBuf::from(&entry.state.workdir);
+        let repo = (!entry.state.repo_path.trim().is_empty())
+            .then(|| PathBuf::from(&entry.state.repo_path));
+        Ok((workdir, repo))
+    }
+
     pub async fn create_bot(&self, req: CreateBotRequest) -> Result<BotState, String> {
         let name = req
             .name
@@ -1431,7 +1445,12 @@ impl BotManager {
                         effective_dispatch_id = Some(entry.dispatch_id.clone());
                     }
 
-                    if entry.notified_parent {
+                    let already_persisted = self
+                        .storage
+                        .has_worker_done_for_dispatch(fid, &entry.dispatch_id)
+                        .unwrap_or(false);
+                    if entry.notified_parent || already_persisted {
+                        entry.notified_parent = true;
                         return Err(format!(
                             "Worker `{}` already reported worker_done for dispatch `{}`.",
                             entry.state.name, entry.dispatch_id
@@ -4282,9 +4301,6 @@ impl BotManager {
                 entry.state.steps.push(step.clone());
                 if let Some(st) = status {
                     entry.state.status = st;
-                    if st.is_active() {
-                        entry.notified_parent = false;
-                    }
                     if st != BotStatus::NeedsInput {
                         entry.state.rate_limited = false;
                     }
@@ -6420,5 +6436,98 @@ mod tests {
         let old = manager.get_bot(&child1.id).await.unwrap();
         assert_eq!(old.status, BotStatus::Cancelled);
         assert!(old.summary.contains("Cancelled"));
+    }
+
+    #[tokio::test]
+    async fn explicit_worker_done_not_duplicated_by_active_step_and_turn_end() {
+        let store = Arc::new(Storage::open_in_memory().unwrap());
+        let manager = BotManager::new(store.clone(), 17420);
+
+        let lead = manager
+            .create_bot(CreateBotRequest {
+                name: Some("Lead-Dedup".into()),
+                goal: String::new(),
+                runtime: Some(AgentRuntime::Simulated),
+                model: None,
+                context_window: None,
+                reasoning_effort: None,
+                sandbox_mode: None,
+                coordinator_mode: None,
+                parent_bot_id: None,
+                depends_on: vec![],
+                repo_path: Some(".".into()),
+                preview_url: None,
+                command: None,
+                enable_cdp: Some(false),
+            })
+            .await
+            .unwrap();
+
+        let worker = manager
+            .create_bot(CreateBotRequest {
+                name: Some("Worker-Dedup".into()),
+                goal: String::new(),
+                runtime: Some(AgentRuntime::Simulated),
+                model: None,
+                context_window: None,
+                reasoning_effort: None,
+                sandbox_mode: None,
+                coordinator_mode: None,
+                parent_bot_id: Some(lead.id.clone()),
+                depends_on: vec![],
+                repo_path: Some(".".into()),
+                preview_url: None,
+                command: None,
+                enable_cdp: Some(false),
+            })
+            .await
+            .unwrap();
+
+        // 1. Worker explicitly calls flock_report_done
+        let msg = manager
+            .send_orchestration_message(OrchestrationSendRequest {
+                to_bot_id: None,
+                from_bot_id: Some(worker.id.clone()),
+                kind: Some("worker_done".into()),
+                outcome: Some("succeeded".into()),
+                subject: Some("Done".into()),
+                body: "Finished cleanly".into(),
+                dispatch_id: None,
+                reply_to_id: None,
+                files_modified: vec![],
+                report_path: None,
+            })
+            .await
+            .unwrap();
+        let dispatch_id = msg.dispatch_id.clone().unwrap();
+
+        // 2. Worker emits one more active step before turn exits (previously reset notified_parent = false!)
+        manager
+            .push_step(
+                &worker.id,
+                "bot",
+                "Reported completion to coordinator.".into(),
+                Some(BotStatus::Coding),
+                None,
+            )
+            .await;
+
+        // 3. Turn-end fallback runs
+        manager.settle_worker_turn_end(&worker.id, true, None).await;
+
+        // Assert ONLY ONE worker_done exists in SQLite for this dispatch
+        assert!(store
+            .has_worker_done_for_dispatch(&worker.id, &dispatch_id)
+            .unwrap());
+        let all_msgs = store.list_mailbox_messages(&lead.id, 50).unwrap();
+        let done_count = all_msgs
+            .iter()
+            .filter(|m| {
+                m.kind == "worker_done"
+                    && m.from_bot_id.as_deref() == Some(worker.id.as_str())
+                    && m.dispatch_id.as_deref() == Some(dispatch_id.as_str())
+            })
+            .count();
+        assert_eq!(done_count, 1, "worker_done must never be duplicated on turn end");
     }
 }

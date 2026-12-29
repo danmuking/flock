@@ -223,27 +223,25 @@ fn detect_preview_mime(path: &Path) -> Option<(&'static str, &'static str)> {
     }
 }
 
-pub fn read_workspace_file(workdir: &Path, rel_path: &str) -> Result<FileContentResponse, String> {
-    let target = resolve_safe_path(workdir, rel_path)?;
+fn read_resolved_file(target: &Path, display_path: String) -> Result<FileContentResponse, String> {
     if !target.is_file() {
-        return Err(format!("Not a readable file: {rel_path}"));
+        return Err(format!("Not a readable file: {display_path}"));
     }
 
-    let meta = std::fs::metadata(&target).map_err(|e| format!("Metadata error: {e}"))?;
-    let clean_path = rel_path.trim_start_matches('/').to_string();
+    let meta = std::fs::metadata(target).map_err(|e| format!("Metadata error: {e}"))?;
 
-    if let Some((kind, mime)) = detect_preview_mime(&target) {
+    if let Some((kind, mime)) = detect_preview_mime(target) {
         if meta.len() > MAX_BINARY_PREVIEW_BYTES {
             return Err(format!(
                 "File is too large for preview ({} bytes > 10 MB limit)",
                 meta.len()
             ));
         }
-        let bytes = std::fs::read(&target).map_err(|e| format!("Failed to read file: {e}"))?;
+        let bytes = std::fs::read(target).map_err(|e| format!("Failed to read file: {e}"))?;
         let size_bytes = bytes.len();
         let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
         return Ok(FileContentResponse {
-            path: clean_path,
+            path: display_path,
             content: encoded,
             size_bytes,
             kind: kind.to_string(),
@@ -259,7 +257,7 @@ pub fn read_workspace_file(workdir: &Path, rel_path: &str) -> Result<FileContent
         ));
     }
 
-    let bytes = std::fs::read(&target).map_err(|e| format!("Failed to read file: {e}"))?;
+    let bytes = std::fs::read(target).map_err(|e| format!("Failed to read file: {e}"))?;
     if bytes.iter().take(512).any(|&b| b == 0) {
         return Err("Binary files cannot be opened in the text editor.".into());
     }
@@ -274,13 +272,103 @@ pub fn read_workspace_file(workdir: &Path, rel_path: &str) -> Result<FileContent
         .map(|_| "image/svg+xml".to_string());
 
     Ok(FileContentResponse {
-        path: clean_path,
+        path: display_path,
         content,
         size_bytes,
         kind: "text".to_string(),
         mime_type: svg_mime,
         encoding: "utf8".to_string(),
     })
+}
+
+pub fn read_workspace_file(workdir: &Path, rel_path: &str) -> Result<FileContentResponse, String> {
+    let target = resolve_safe_path(workdir, rel_path)?;
+    let clean_path = rel_path.trim_start_matches('/').to_string();
+    read_resolved_file(&target, clean_path)
+}
+
+/// Read-only file preview helper (Rows 16, 26, 45):
+/// 1. Expands `~/...` home paths safely (rejecting `..` traversal and symlink escapes outside HOME).
+/// 2. Accepts absolute paths that live inside `workdir`, `repo_path`, or `$HOME/.flock`.
+/// 3. For relative paths, tries `workdir` first and falls back read-only to `repo_path` (still via `resolve_safe_path`).
+///
+/// Write/delete operations remain strictly confined to `workdir`.
+pub fn read_workspace_file_with_fallback(
+    workdir: &Path,
+    repo_path: Option<&Path>,
+    raw_path: &str,
+) -> Result<FileContentResponse, String> {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return Err("Empty file path".into());
+    }
+
+    // 1. Safe `~/` home-relative read-only path (e.g. `~/.flock/hooks.json`)
+    if let Some(rest) = trimmed.strip_prefix("~/") {
+        let home_str = std::env::var("HOME")
+            .or_else(|_| std::env::var("USERPROFILE"))
+            .map_err(|_| "Unable to determine home directory for `~/` path".to_string())?;
+        let home_dir = PathBuf::from(home_str);
+        let target = resolve_safe_path(&home_dir, rest)?;
+        return read_resolved_file(&target, trimmed.to_string());
+    }
+
+    // 2. Absolute path: allow only if canonical target is inside workdir, repo_path, or $HOME/.flock
+    let as_path = Path::new(trimmed);
+    if as_path.is_absolute() {
+        for comp in as_path.components() {
+            if matches!(comp, Component::ParentDir) {
+                return Err("Path traversal (`..`) is forbidden".into());
+            }
+        }
+        if !as_path.exists() {
+            return Err(format!("Not a readable file: {trimmed}"));
+        }
+        let canon = std::fs::canonicalize(as_path)
+            .map_err(|e| format!("Failed to resolve path: {e}"))?;
+        let mut allowed_roots = Vec::new();
+        if let Ok(w) = std::fs::canonicalize(workdir) {
+            allowed_roots.push(w);
+        }
+        if let Some(rp) = repo_path {
+            if let Ok(r) = std::fs::canonicalize(rp) {
+                allowed_roots.push(r);
+            }
+        }
+        if let Ok(home_str) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) {
+            let flock_home = PathBuf::from(home_str).join(".flock");
+            if let Ok(fh) = std::fs::canonicalize(&flock_home) {
+                allowed_roots.push(fh);
+            }
+        }
+        if let Some(root) = allowed_roots.iter().find(|root| canon.starts_with(root)) {
+            let display = canon
+                .strip_prefix(root)
+                .ok()
+                .map(|p| p.to_string_lossy().replace('\\', "/"))
+                .filter(|s| !s.is_empty())
+                .unwrap_or_else(|| trimmed.to_string());
+            return read_resolved_file(&canon, display);
+        }
+        return Err(format!(
+            "Path is outside this Bot's workspace: {trimmed}"
+        ));
+    }
+
+    // 3. Relative path: try workdir first, then read-only fallback to repo_path
+    match read_workspace_file(workdir, trimmed) {
+        Ok(res) => Ok(res),
+        Err(primary_err) => {
+            if let Some(rp) = repo_path {
+                if rp != workdir {
+                    if let Ok(res) = read_workspace_file(rp, trimmed) {
+                        return Ok(res);
+                    }
+                }
+            }
+            Err(primary_err)
+        }
+    }
 }
 
 pub fn write_workspace_file(workdir: &Path, rel_path: &str, content: &str) -> Result<usize, String> {
@@ -358,5 +446,41 @@ mod tests {
         assert!(resolve_safe_path(&tmp, "src/../../outside.txt").is_err());
 
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn read_fallback_supports_repo_path_and_blocks_escapes() {
+        let base = std::env::temp_dir().join(format!("flock-fb-{}", uuid::Uuid::new_v4()));
+        let workdir = base.join("worktree");
+        let repo = base.join("repo");
+        std::fs::create_dir_all(&workdir).unwrap();
+        std::fs::create_dir_all(repo.join("specs")).unwrap();
+        std::fs::write(repo.join("specs/design.md"), "# Spec\n").unwrap();
+
+        // Missing in worktree, falls back read-only to repo_path (Row 26)
+        let res =
+            read_workspace_file_with_fallback(&workdir, Some(&repo), "specs/design.md").unwrap();
+        assert_eq!(res.content, "# Spec\n");
+
+        // Absolute path inside repo_path works; outside workspace is rejected (Row 16)
+        let abs_ok = repo.join("specs/design.md");
+        let res_abs = read_workspace_file_with_fallback(
+            &workdir,
+            Some(&repo),
+            abs_ok.to_str().unwrap(),
+        )
+        .unwrap();
+        assert_eq!(res_abs.content, "# Spec\n");
+        assert!(
+            read_workspace_file_with_fallback(&workdir, Some(&repo), "/etc/hosts").is_err()
+        );
+
+        // Traversal via ~/ is rejected (Row 45)
+        assert!(
+            read_workspace_file_with_fallback(&workdir, Some(&repo), "~/../../etc/passwd")
+                .is_err()
+        );
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }

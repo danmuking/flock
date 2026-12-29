@@ -1412,8 +1412,8 @@ async fn read_file_handler(
     Path(bot_id): Path<String>,
     Query(query): Query<FilePathQuery>,
 ) -> impl IntoResponse {
-    let workdir = match manager.get_workdir(&bot_id).await {
-        Ok(w) => w,
+    let (workdir, repo_path) = match manager.get_workdir_and_repo(&bot_id).await {
+        Ok(pair) => pair,
         Err(err) => {
             return (
                 StatusCode::NOT_FOUND,
@@ -1423,7 +1423,7 @@ async fn read_file_handler(
         }
     };
 
-    match files::read_workspace_file(&workdir, &query.path) {
+    match files::read_workspace_file_with_fallback(&workdir, repo_path.as_deref(), &query.path) {
         Ok(res) => (StatusCode::OK, Json(res)).into_response(),
         Err(err) => (
             StatusCode::BAD_REQUEST,

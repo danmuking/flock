@@ -529,48 +529,50 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
     void loadTree()
   }, [botId, loadTree])
 
-  const openFile = useCallback(
-    async (path: string) => {
-      const seq = ++openSeqRef.current
-      setLoadingFile(true)
-      setFileError(null)
-      setJustSaved(false)
-      setQuickOpen(false)
-      setQuickQuery('')
-      try {
-        const res = await onReadFile(path)
-        if (seq !== openSeqRef.current) return
-        const kind = res.kind ?? 'text'
-        const richKind = detectRichPreviewKind(res.path, kind)
-        setActivePath(res.path)
-        setActiveFileKind(kind)
-        setActiveMimeType(res.mime_type)
-        setActiveSizeBytes(res.size_bytes)
-        setContent(res.content)
-        setSavedContent(res.content)
-        // Binary assets (images/PDF) and rich visual assets (SVG/CSV/Markdown) default to Preview
-        setViewMode(richKind ? 'preview' : 'code')
-        if (containerRef.current && containerRef.current.clientWidth < 520) {
-          setTreeVisible(false)
-        }
-      } catch (err) {
-        if (seq !== openSeqRef.current) return
-        setFileError(
-          err instanceof Error ? err.message : 'Unable to open file'
-        )
-      } finally {
-        if (seq === openSeqRef.current) {
-          setLoadingFile(false)
-        }
+  const onReadFileRef = useRef(onReadFile)
+  onReadFileRef.current = onReadFile
+  const lastHandledSeqRef = useRef<number | null>(null)
+
+  const openFile = useCallback(async (path: string) => {
+    const seq = ++openSeqRef.current
+    setLoadingFile(true)
+    setFileError(null)
+    setJustSaved(false)
+    setQuickOpen(false)
+    setQuickQuery('')
+    try {
+      const res = await onReadFileRef.current(path)
+      if (seq !== openSeqRef.current) return
+      const kind = res.kind ?? 'text'
+      const richKind = detectRichPreviewKind(res.path, kind)
+      setActivePath(res.path)
+      setActiveFileKind(kind)
+      setActiveMimeType(res.mime_type)
+      setActiveSizeBytes(res.size_bytes)
+      setContent(res.content)
+      setSavedContent(res.content)
+      // Binary assets (images/PDF) and rich visual assets (SVG/CSV/Markdown) default to Preview
+      setViewMode(richKind ? 'preview' : 'code')
+      if (containerRef.current && containerRef.current.clientWidth < 520) {
+        setTreeVisible(false)
       }
-    },
-    [onReadFile]
-  )
+    } catch (err) {
+      if (seq !== openSeqRef.current) return
+      setFileError(
+        err instanceof Error ? err.message : 'Unable to open file'
+      )
+    } finally {
+      if (seq === openSeqRef.current) {
+        setLoadingFile(false)
+      }
+    }
+  }, [])
 
   useEffect(() => {
-    if (requestedFile?.path) {
-      void openFile(requestedFile.path)
-    }
+    if (!requestedFile?.path) return
+    if (lastHandledSeqRef.current === requestedFile.seq) return
+    lastHandledSeqRef.current = requestedFile.seq
+    void openFile(requestedFile.path)
   }, [requestedFile, openFile])
 
   const isBinaryPreview = activeFileKind !== 'text'

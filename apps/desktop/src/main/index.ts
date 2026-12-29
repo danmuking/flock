@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import {
   appendFileSync,
   existsSync,
@@ -140,6 +140,13 @@ ipcMain.handle('flock:pick-directory', async () => {
   })
   if (result.canceled || result.filePaths.length === 0) return null
   return result.filePaths[0]
+})
+
+ipcMain.handle('flock:open-path', async (_event, targetPath: string) => {
+  if (typeof targetPath !== 'string' || !targetPath.trim()) {
+    return 'Invalid path'
+  }
+  return shell.openPath(targetPath.trim())
 })
 
 app.whenReady().then(async () => {

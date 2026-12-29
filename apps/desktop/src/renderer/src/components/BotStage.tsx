@@ -392,7 +392,7 @@ export const BotStage: React.FC<BotStageProps> = ({
       return
     }
 
-    // 3. Workspace file path (strip file://, line/col suffixes, and repo/worktree prefix)
+    // 3. Workspace, `~/`, or absolute file path (strip file:// and line/col anchors)
     let cleaned = trimmed.replace(/^file:\/\//i, '')
     try {
       cleaned = decodeURIComponent(cleaned)
@@ -401,19 +401,61 @@ export const BotStage: React.FC<BotStageProps> = ({
     }
     cleaned = cleaned.replace(/#L\d+(?:-L?\d+)?$/i, '').replace(/:\d+(?::\d+)?$/, '')
 
-    const prefixes = [bot.repo_path]
+    if (!cleaned || cleaned.includes('..')) {
+      flashToast(`Cannot preview unsafe path: ${trimmed}`)
+      return
+    }
+
+    // 3a. Home-relative `~/` path (e.g. ~/.flock/hooks.json) -> daemon expands safely read-only
+    if (cleaned.startsWith('~/')) {
+      setRightPane('code')
+      setRequestedCodeFile((prev) => ({
+        path: cleaned,
+        seq: (prev?.seq ?? 0) + 1
+      }))
+      return
+    }
+
+    // 3b. Strip active workdir / repo_path prefixes when an absolute path is inside this Bot's workspace
+    const prefixes = [bot.workdir, bot.repo_path]
       .filter((p): p is string => Boolean(p))
       .map((p) => p.replace(/\/+$/, ''))
+    let matchedWorkspace = false
     for (const prefix of prefixes) {
       if (cleaned === prefix || cleaned.startsWith(`${prefix}/`)) {
         cleaned = cleaned.slice(prefix.length).replace(/^\/+/, '')
+        matchedWorkspace = true
         break
       }
     }
-    cleaned = cleaned.replace(/^\.\//, '').replace(/^\/+/, '')
 
-    if (!cleaned || cleaned.startsWith('..')) {
-      flashToast(`Cannot preview path outside workspace: ${trimmed}`)
+    // 3c. Absolute path OUTSIDE this Bot's workdir & repo_path
+    if (!matchedWorkspace && cleaned.startsWith('/')) {
+      // Allow `~/.flock/...` style absolute paths inside daemon preview; otherwise open in system app
+      if (cleaned.includes('/.flock/')) {
+        setRightPane('code')
+        setRequestedCodeFile((prev) => ({
+          path: cleaned,
+          seq: (prev?.seq ?? 0) + 1
+        }))
+        return
+      }
+      if (window.flockNative?.openPath) {
+        flashToast(`Opening external file in system app: ${cleaned}`)
+        void window.flockNative.openPath(cleaned).then((errMsg) => {
+          if (errMsg) {
+            flashToast(`Unable to open external file: ${errMsg}`)
+          }
+        })
+      } else {
+        flashToast(`File is outside this Bot's workspace: ${cleaned}`)
+      }
+      return
+    }
+
+    cleaned = cleaned.replace(/^\.\//, '').replace(/^\/+/, '')
+    if (!cleaned) {
+      flashToast(`Cannot preview path: ${trimmed}`)
       return
     }
 
@@ -554,11 +596,49 @@ export const BotStage: React.FC<BotStageProps> = ({
   const [checkpointsOpen, setCheckpointsOpen] = useState(false)
   const [rewindingId, setRewindingId] = useState<string | null>(null)
 
+  // Row 17: Per-Bot isolated composer drafts (text + attachments) so switching Bots never leaks drafts
+  const draftsByBotRef = useRef<
+    Record<string, { text: string; attachments: StepAttachment[] }>
+  >({})
+  const activeDraftBotIdRef = useRef<string>(bot.id)
+  const chatInputLatestRef = useRef<string>(chatInput)
+  const pendingAttachmentsLatestRef = useRef<StepAttachment[]>(pendingAttachments)
+  chatInputLatestRef.current = chatInput
+  pendingAttachmentsLatestRef.current = pendingAttachments
+
+  useLayoutEffect(() => {
+    const prevId = activeDraftBotIdRef.current
+    if (prevId !== bot.id) {
+      draftsByBotRef.current[prevId] = {
+        text: chatInputLatestRef.current,
+        attachments: pendingAttachmentsLatestRef.current
+      }
+      activeDraftBotIdRef.current = bot.id
+      const restored = draftsByBotRef.current[bot.id] ?? {
+        text: '',
+        attachments: []
+      }
+      setChatInput(restored.text)
+      setPendingAttachments(restored.attachments)
+      setMentionTrigger(null)
+      setContextPopoverOpen(false)
+      lastSubmitRef.current = { text: '', at: 0 }
+      window.requestAnimationFrame(() => {
+        const el = chatInputRef.current
+        if (el) {
+          el.style.height = 'auto'
+          el.style.height = `${Math.min(el.scrollHeight, 144)}px`
+        }
+      })
+    }
+  }, [bot.id])
+
   const attachImageFiles = async (files: FileList | File[]) => {
     const imageFiles = Array.from(files).filter((f) =>
       f.type.startsWith('image/')
     )
     if (imageFiles.length === 0) return
+    const targetBotId = bot.id
     setUploadingImage(true)
     try {
       for (const file of imageFiles) {
@@ -574,16 +654,25 @@ export const BotStage: React.FC<BotStageProps> = ({
           file.type || 'image/png',
           base64
         )
-        setPendingAttachments((prev) => [
-          ...prev,
-          {
-            id: uploaded.id,
-            filename: uploaded.filename,
-            mime_type: uploaded.mime_type,
-            path: uploaded.path,
-            data_url: dataUrl
+        const nextAtt: StepAttachment = {
+          id: uploaded.id,
+          filename: uploaded.filename,
+          mime_type: uploaded.mime_type,
+          path: uploaded.path,
+          data_url: dataUrl
+        }
+        if (activeDraftBotIdRef.current === targetBotId) {
+          setPendingAttachments((prev) => [...prev, nextAtt])
+        } else {
+          const prevDraft = draftsByBotRef.current[targetBotId] ?? {
+            text: '',
+            attachments: []
           }
-        ])
+          draftsByBotRef.current[targetBotId] = {
+            text: prevDraft.text,
+            attachments: [...prevDraft.attachments, nextAtt]
+          }
+        }
       }
     } catch (err) {
       flashToast(
@@ -621,6 +710,8 @@ export const BotStage: React.FC<BotStageProps> = ({
     }
   }
 
+  const [isMultilineComposer, setIsMultilineComposer] = useState(false)
+
   const submitChat = () => {
     if (!chatInput.trim() && pendingAttachments.length === 0) return
     const msg =
@@ -635,8 +726,10 @@ export const BotStage: React.FC<BotStageProps> = ({
       return
     }
     lastSubmitRef.current = { text: msg, at: now }
+    draftsByBotRef.current[bot.id] = { text: '', attachments: [] }
     setChatInput('')
     setPendingAttachments([])
+    setIsMultilineComposer(false)
     setMentionTrigger(null)
     if (chatInputRef.current) {
       chatInputRef.current.style.height = 'auto'
@@ -1404,8 +1497,8 @@ export const BotStage: React.FC<BotStageProps> = ({
                   )}
 
                   {/* Subtle Folder & Git Branch Strip */}
-                  <div className="mb-1 flex items-center justify-between gap-2 px-1 text-[11px] text-neutral-400 dark:text-neutral-500">
-                    <div className="flex min-w-0 items-center gap-1.5 font-mono">
+                  <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-1 text-[11px] text-neutral-400 dark:text-neutral-500">
+                    <div className="flex min-w-0 max-w-full items-center gap-1.5 font-mono">
                       <span
                         className="inline-flex min-w-0 items-center gap-1 text-neutral-500 dark:text-neutral-400"
                         title={`${bot.workdir}${bot.is_worktree ? ' (worktree)' : ''}`}
@@ -1588,7 +1681,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                       )}
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-2">
+                    <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
                       {(bot.diff_files ?? 0) > 0 && (
                         <span className="shrink-0 font-mono text-[10px]">
                           <span className="text-emerald-600 dark:text-emerald-400">
@@ -1911,7 +2004,13 @@ export const BotStage: React.FC<BotStageProps> = ({
                         void attachImageFiles(e.dataTransfer.files)
                       }
                     }}
-                    className={`relative flex flex-col rounded-[26px] border transition-colors ${
+                    className={`relative flex flex-col border transition-colors ${
+                      isMultilineComposer ||
+                      chatInput.includes('\n') ||
+                      pendingAttachments.length > 0
+                        ? 'rounded-2xl'
+                        : 'rounded-[26px]'
+                    } ${
                       dragOverComposer
                         ? 'border-neutral-900 bg-neutral-50 ring-2 ring-neutral-900/10 dark:border-neutral-100 dark:bg-[#18181B] dark:ring-white/10'
                         : 'border-black/[0.1] bg-white shadow-2xs focus-within:border-neutral-900/25 dark:border-white/[0.1] dark:bg-[#121216] dark:focus-within:border-white/25'
@@ -2025,9 +2124,21 @@ export const BotStage: React.FC<BotStageProps> = ({
                       </div>
                     )}
 
-                    {/* Single sleek Cursor-style pill row: (+) Input ... Model ▾ (🎤) (↑/■) */}
-                    <div className="flex items-end gap-2 px-2 py-1.5">
-                      <div className="relative shrink-0">
+                    {/* Single sleek Cursor-style pill row; expands into top-input + bottom-toolbar on multiline */}
+                    <div
+                      className={
+                        isMultilineComposer || chatInput.includes('\n')
+                          ? 'flex flex-wrap items-center justify-between gap-2 px-2.5 py-2'
+                          : 'flex items-center gap-2 px-2 py-1.5'
+                      }
+                    >
+                      <div
+                        className={`relative shrink-0 ${
+                          isMultilineComposer || chatInput.includes('\n')
+                            ? 'order-2'
+                            : ''
+                        }`}
+                      >
                         <button
                           type="button"
                           onClick={() => setComposerMenuOpen((v) => !v)}
@@ -2160,6 +2271,9 @@ export const BotStage: React.FC<BotStageProps> = ({
                           const el = e.target
                           el.style.height = 'auto'
                           el.style.height = `${Math.min(el.scrollHeight, 144)}px`
+                          setIsMultilineComposer(
+                            e.target.value.includes('\n') || el.scrollHeight > 44
+                          )
                         }}
                         onKeyDown={(e) => {
                           if (
@@ -2221,10 +2335,20 @@ export const BotStage: React.FC<BotStageProps> = ({
                           }
                         }}
                         placeholder={`Message ${bot.name}…`}
-                        className="max-h-36 min-h-[32px] flex-1 resize-none bg-transparent py-1.5 text-sm leading-5 text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:text-neutral-100 dark:placeholder:text-neutral-500"
+                        className={`max-h-36 min-h-[32px] resize-none bg-transparent text-sm leading-5 text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:text-neutral-100 dark:placeholder:text-neutral-500 ${
+                          isMultilineComposer || chatInput.includes('\n')
+                            ? 'order-first basis-full px-1.5 pb-1 pt-0.5'
+                            : 'flex-1 py-1.5'
+                        }`}
                       />
 
-                      <div className="flex shrink-0 items-center gap-1.5">
+                      <div
+                        className={`flex shrink-0 items-center gap-1.5 ${
+                          isMultilineComposer || chatInput.includes('\n')
+                            ? 'order-3 ml-auto'
+                            : ''
+                        }`}
+                      >
                         {bot.runtime !== 'shell' &&
                           bot.runtime !== 'simulated' && (() => {
                             const runtimeModels = getModelsForRuntime(

@@ -32,6 +32,10 @@ const MIN_REFRESH_COOLDOWN_SECS: u64 = 15;
 const CLAUDE_USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 const CODEX_USAGE_URL: &str = "https://chatgpt.com/backend-api/wham/usage";
 const CURSOR_USAGE_SUMMARY_URL: &str = "https://cursor.com/api/usage-summary";
+const CURSOR_OAUTH_REFRESH_URL: &str = "https://api2.cursor.sh/oauth/token";
+const CURSOR_KEYCHAIN_ACCESS_SERVICE: &str = "cursor-access-token";
+const CURSOR_KEYCHAIN_REFRESH_SERVICE: &str = "cursor-refresh-token";
+const CURSOR_KEYCHAIN_ACCOUNT: &str = "cursor-user";
 const GEMINI_QUOTA_URL: &str =
     "https://cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota";
 
@@ -632,34 +636,138 @@ async fn fetch_codex_usage(
 }
 
 // ---------------------------------------------------------------------------
-// 3. Cursor (`~/.config/cursor/auth.json` or `~/.cursor/auth.json`)
+// 3. Cursor (`CURSOR_AUTH_TOKEN`, `auth.json`, or macOS Keychain)
 // ---------------------------------------------------------------------------
 
-fn read_cursor_token() -> Option<String> {
+#[derive(Default)]
+struct CursorCreds {
+    access_token: Option<String>,
+    refresh_token: Option<String>,
+}
+
+fn read_macos_keychain_secret(service: &str, account: &str) -> Option<String> {
+    #[cfg(target_os = "macos")]
+    {
+        let output = std::process::Command::new("security")
+            .args(["find-generic-password", "-w", "-s", service, "-a", account])
+            .output()
+            .ok()?;
+        if !output.status.success() {
+            return None;
+        }
+        let secret = String::from_utf8(output.stdout).ok()?;
+        let trimmed = secret.trim();
+        if trimmed.is_empty() {
+            None
+        } else {
+            Some(trimmed.to_string())
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (service, account);
+        None
+    }
+}
+
+fn parse_cursor_auth_json(raw: &str) -> CursorCreds {
+    let Ok(v) = serde_json::from_str::<Value>(raw.trim_start_matches('\u{feff}')) else {
+        return CursorCreds::default();
+    };
+    let pick = |keys: &[&str]| -> Option<String> {
+        for key in keys {
+            if let Some(tok) = v
+                .get(*key)
+                .and_then(|t| t.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                return Some(tok.to_string());
+            }
+        }
+        None
+    };
+    CursorCreds {
+        access_token: pick(&["accessToken", "access_token", "token", "sessionToken"]),
+        refresh_token: pick(&["refreshToken", "refresh_token"]),
+    }
+}
+
+fn read_cursor_credentials() -> CursorCreds {
+    let mut creds = CursorCreds::default();
+
     if let Ok(tok) = std::env::var("CURSOR_AUTH_TOKEN") {
         let trimmed = tok.trim();
         if !trimmed.is_empty() {
-            return Some(trimmed.to_string());
+            creds.access_token = Some(trimmed.to_string());
         }
     }
-    let home = dirs::home_dir()?;
-    for candidate in [
-        home.join(".config").join("cursor").join("auth.json"),
-        home.join(".cursor").join("auth.json"),
-    ] {
-        if let Ok(raw) = std::fs::read_to_string(&candidate) {
-            if let Ok(v) = serde_json::from_str::<Value>(raw.trim_start_matches('\u{feff}')) {
-                for key in ["accessToken", "access_token", "token", "sessionToken"] {
-                    if let Some(tok) = v
-                        .get(key)
-                        .and_then(|t| t.as_str())
-                        .map(str::trim)
-                        .filter(|s| !s.is_empty())
-                    {
-                        return Some(tok.to_string());
-                    }
+
+    if let Some(home) = dirs::home_dir() {
+        for candidate in [
+            home.join(".config").join("cursor").join("auth.json"),
+            home.join(".cursor").join("auth.json"),
+        ] {
+            if creds.access_token.is_some() && creds.refresh_token.is_some() {
+                break;
+            }
+            if let Ok(raw) = std::fs::read_to_string(&candidate) {
+                let parsed = parse_cursor_auth_json(&raw);
+                if creds.access_token.is_none() {
+                    creds.access_token = parsed.access_token;
+                }
+                if creds.refresh_token.is_none() {
+                    creds.refresh_token = parsed.refresh_token;
                 }
             }
+        }
+    }
+
+    // Newer cursor-agent builds store OAuth tokens in macOS Keychain rather than auth.json.
+    if creds.access_token.is_none() {
+        creds.access_token =
+            read_macos_keychain_secret(CURSOR_KEYCHAIN_ACCESS_SERVICE, CURSOR_KEYCHAIN_ACCOUNT);
+    }
+    if creds.refresh_token.is_none() {
+        creds.refresh_token =
+            read_macos_keychain_secret(CURSOR_KEYCHAIN_REFRESH_SERVICE, CURSOR_KEYCHAIN_ACCOUNT);
+    }
+
+    creds
+}
+
+/// Refreshes a Cursor OAuth access token in memory using `refresh_token`.
+/// Never logs or persists either token.
+async fn refresh_cursor_access_token(
+    client: &reqwest::Client,
+    refresh_token: &str,
+) -> Option<String> {
+    let resp = client
+        .post(CURSOR_OAUTH_REFRESH_URL)
+        .header("Accept", "application/json")
+        .json(&serde_json::json!({
+            "grant_type": "refresh_token",
+            "refresh_token": refresh_token
+        }))
+        .send()
+        .await
+        .ok()?;
+    if !resp.status().is_success() {
+        debug!(
+            "Cursor OAuth token refresh failed with HTTP {}",
+            resp.status().as_u16()
+        );
+        return None;
+    }
+    let body = resp.json::<Value>().await.ok()?;
+    for key in ["access_token", "accessToken"] {
+        if let Some(tok) = body
+            .get(key)
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(tok.to_string());
         }
     }
     None
@@ -718,22 +826,55 @@ pub fn parse_cursor_usage_response(data: &Value) -> ProviderUsageSnapshot {
     snap
 }
 
-async fn fetch_cursor_usage(
+async fn request_cursor_usage(
     client: &reqwest::Client,
-    local: Option<&LocalRuntimeStats>,
-) -> ProviderUsageSnapshot {
-    let Some(token) = read_cursor_token() else {
-        let mut snap = base_provider("cursor_cli", "Cursor", "not_configured");
-        apply_local_stats(&mut snap, local);
-        return snap;
-    };
-
-    let resp = client
+    token: &str,
+) -> Result<reqwest::Response, reqwest::Error> {
+    client
         .get(CURSOR_USAGE_SUMMARY_URL)
         .header("Authorization", format!("Bearer {token}"))
         .header("Accept", "application/json")
         .send()
-        .await;
+        .await
+}
+
+async fn fetch_cursor_usage(
+    client: &reqwest::Client,
+    local: Option<&LocalRuntimeStats>,
+) -> ProviderUsageSnapshot {
+    let creds = read_cursor_credentials();
+    let mut token = creds.access_token;
+
+    if token.is_none() {
+        if let Some(ref rt) = creds.refresh_token {
+            token = refresh_cursor_access_token(client, rt).await;
+        }
+    }
+
+    let Some(active_token) = token else {
+        let mut snap = if creds.refresh_token.is_some() {
+            let mut s = base_provider("cursor_cli", "Cursor", "auth_expired");
+            s.error = Some("Cursor sign-in expired — run `cursor-agent login`".into());
+            s
+        } else {
+            base_provider("cursor_cli", "Cursor", "not_configured")
+        };
+        apply_local_stats(&mut snap, local);
+        return snap;
+    };
+
+    let mut resp = request_cursor_usage(client, &active_token).await;
+
+    // On 401, attempt a single in-memory refresh via cursor-refresh-token and retry.
+    if let Ok(ref r) = resp {
+        if r.status().as_u16() == 401 {
+            if let Some(ref rt) = creds.refresh_token {
+                if let Some(fresh_token) = refresh_cursor_access_token(client, rt).await {
+                    resp = request_cursor_usage(client, &fresh_token).await;
+                }
+            }
+        }
+    }
 
     let mut snap = match resp {
         Ok(r) if r.status().is_success() => match r.json::<Value>().await {
@@ -1036,5 +1177,23 @@ mod tests {
         let snap = parse_claude_usage_response(&json!({}), creds.plan_type);
         let serialized = serde_json::to_string(&snap).unwrap();
         assert!(!serialized.contains("secret-tok-123"));
+    }
+
+    #[test]
+    fn parses_cursor_auth_json_with_refresh_token_and_never_leaks() {
+        let raw = "\u{feff}{\"accessToken\":\"cur-access-xyz\",\"refreshToken\":\"cur-refresh-abc\"}";
+        let creds = parse_cursor_auth_json(raw);
+        assert_eq!(creds.access_token.as_deref(), Some("cur-access-xyz"));
+        assert_eq!(creds.refresh_token.as_deref(), Some("cur-refresh-abc"));
+
+        let snake = "{\"access_token\":\"  tok-a  \",\"refresh_token\":\"\"}";
+        let parsed = parse_cursor_auth_json(snake);
+        assert_eq!(parsed.access_token.as_deref(), Some("tok-a"));
+        assert!(parsed.refresh_token.is_none());
+
+        let snap = parse_cursor_usage_response(&json!({ "membershipType": "pro" }));
+        let serialized = serde_json::to_string(&snap).unwrap();
+        assert!(!serialized.contains("cur-access-xyz"));
+        assert!(!serialized.contains("cur-refresh-abc"));
     }
 }

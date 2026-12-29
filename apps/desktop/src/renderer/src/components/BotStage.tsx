@@ -4,7 +4,6 @@ import {
   ArrowUp,
   AtSign,
   Bot,
-  Brain,
   Check,
   ChevronDown,
   ChevronRight,
@@ -40,6 +39,7 @@ import {
   RefreshCw,
   RotateCcw,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Square,
   Terminal,
@@ -100,8 +100,8 @@ const DiffViewer = React.lazy(() =>
 const TerminalPane = React.lazy(() =>
   import('./TerminalPane').then((m) => ({ default: m.TerminalPane }))
 )
-const BotMemoryPane = React.lazy(() =>
-  import('./BotMemoryPane').then((m) => ({ default: m.BotMemoryPane }))
+const BotSettingsPane = React.lazy(() =>
+  import('./BotSettingsPane').then((m) => ({ default: m.BotSettingsPane }))
 )
 
 const PaneLoadingFallback: React.FC<{ label?: string }> = ({ label }) => (
@@ -531,8 +531,6 @@ export const BotStage: React.FC<BotStageProps> = ({
       openDynamicTab({ id: 'review', kind: 'review', label: 'Review' })
     } else if (rightPane === 'preview') {
       openDynamicTab({ id: 'preview', kind: 'preview', label: 'Preview' })
-    } else if (rightPane === 'memory') {
-      openDynamicTab({ id: 'memory', kind: 'memory', label: 'Memory' })
     } else if (rightPane === 'code' && !activeFileTabPath) {
       openDynamicTab({ id: 'files', kind: 'files', label: 'Files' })
     }
@@ -1625,32 +1623,12 @@ export const BotStage: React.FC<BotStageProps> = ({
                 {verifyBusy ? '…' : 'Verify'}
               </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  if (onOpenBotMemorySettings) {
-                    onOpenBotMemorySettings()
-                  } else {
-                    setRightPane(rightPane === 'memory' ? 'hidden' : 'memory')
-                  }
-                }}
-                className={`flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium transition-colors ${
-                  rightPane === 'memory'
-                    ? 'bg-black/[0.06] text-neutral-950 dark:bg-white/[0.1] dark:text-neutral-100'
-                    : 'text-neutral-500 hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100'
-                }`}
-                title="Manage this Bot's Markdown memory in Settings (SOUL.md, MEMORY.md, topics)"
-              >
-                <Brain className="h-3.5 w-3.5" />
-                Memory
-              </button>
-
               {rightPane === 'hidden' && (
                 <button
                   type="button"
                   onClick={onToggleRightSidebar}
                   className="relative flex h-6 w-6 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
-                  title="Expand Right Sidebar — Tasks / Review / Code / Preview / Memory (⌘\)"
+                  title="Expand Right Sidebar — Tasks / Bot 设置 / Review / Code / Preview (⌘\)"
                   aria-label="Toggle Right Sidebar"
                 >
                   <PanelRight className="h-3.5 w-3.5" />
@@ -3187,6 +3165,21 @@ export const BotStage: React.FC<BotStageProps> = ({
                   )}
                 </button>
 
+                {/* Pinned Tab 2: Bot 设置 (Memory + per-Bot config) */}
+                <button
+                  type="button"
+                  onClick={() => setRightPane('memory')}
+                  title="Bot 设置（记忆与当前 Bot 配置）"
+                  className={`flex shrink-0 items-center gap-1 rounded-md px-2 py-1 transition-colors ${
+                    rightPane === 'memory'
+                      ? 'bg-black/[0.06] font-medium text-neutral-950 dark:bg-white/[0.1] dark:text-neutral-100'
+                      : 'text-neutral-500 hover:bg-black/[0.03] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100'
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3 w-3 shrink-0" />
+                  <span>Bot 设置</span>
+                </button>
+
                 {/* Dynamic per-file & on-demand view tabs */}
                 {dynamicTabs.map((tab) => {
                   const isActive =
@@ -3226,8 +3219,6 @@ export const BotStage: React.FC<BotStageProps> = ({
                         <GitMerge className="h-3 w-3 shrink-0" />
                       ) : tab.kind === 'preview' ? (
                         <Eye className="h-3 w-3 shrink-0" />
-                      ) : tab.kind === 'memory' ? (
-                        <Brain className="h-3 w-3 shrink-0" />
                       ) : tab.kind === 'files' ? (
                         <Code2 className="h-3 w-3 shrink-0" />
                       ) : (
@@ -3329,26 +3320,6 @@ export const BotStage: React.FC<BotStageProps> = ({
                         <Eye className="h-3.5 w-3.5 text-neutral-400" />
                         Live Preview
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAddTabMenuOpen(false)
-                          if (onOpenBotMemorySettings) {
-                            onOpenBotMemorySettings()
-                          } else {
-                            openDynamicTab({
-                              id: 'memory',
-                              kind: 'memory',
-                              label: 'Memory'
-                            })
-                            setRightPane('memory')
-                          }
-                        }}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-neutral-700 hover:bg-black/[0.045] hover:text-neutral-950 dark:text-neutral-200 dark:hover:bg-white/[0.07] dark:hover:text-white"
-                      >
-                        <Brain className="h-3.5 w-3.5 text-neutral-400" />
-                        Bot Memory
-                      </button>
                     </div>
                   )}
                 </div>
@@ -3382,9 +3353,21 @@ export const BotStage: React.FC<BotStageProps> = ({
             <ErrorBoundary label="Inspector" resetKey={`${bot.id}:${rightPane}`}>
             <React.Suspense fallback={<PaneLoadingFallback label={rightPane} />}>
             {rightPane === 'memory' ? (
-              <BotMemoryPane
-                botId={bot.id}
-                botName={bot.name}
+              <BotSettingsPane
+                bot={bot}
+                modelOptions={(() => {
+                  const runtimeModels = getModelsForRuntime(
+                    bot.runtime,
+                    runtimes
+                  )
+                  return [
+                    { value: '', label: 'Default' },
+                    ...(bot.model && !runtimeModels.includes(bot.model)
+                      ? [{ value: bot.model, label: bot.model }]
+                      : []),
+                    ...runtimeModels.map((m) => ({ value: m, label: m }))
+                  ]
+                })()}
                 memoryRevision={memoryRevision}
                 onFetchMemory={onFetchBotMemory}
                 onSaveFile={onSaveBotMemoryFile}
@@ -3392,6 +3375,13 @@ export const BotStage: React.FC<BotStageProps> = ({
                 onTriggerTidy={onTriggerBotMemoryTidy}
                 onFetchHistory={onFetchBotMemoryHistory}
                 onUndo={onUndoBotMemory}
+                onUpdateModel={onUpdateModel}
+                onUpdateModelConfig={onUpdateModelConfig}
+                onUpdateSandbox={onUpdateSandbox}
+                onUpdateCoordinatorMode={onUpdateCoordinatorMode}
+                onSetPreviewUrl={onSetPreviewUrl}
+                onCompact={onCompact}
+                onOpenGlobalMemorySettings={onOpenBotMemorySettings}
               />
             ) : rightPane === 'tasks' ? (
               <TasksInspectorPane

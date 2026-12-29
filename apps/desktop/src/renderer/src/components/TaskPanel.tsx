@@ -25,7 +25,20 @@ import type {
   RuntimeInfo
 } from '../types/protocol'
 import { FALLBACK_RUNTIMES, getModelsForRuntime } from '../utils/models'
+import { RuntimeIcon } from './RuntimeIcon'
 import { UiSelect } from './UiSelect'
+
+function formatRelativeTime(iso?: string | null): string {
+  if (!iso) return ''
+  const diffMs = Date.now() - new Date(iso).getTime()
+  if (Number.isNaN(diffMs) || diffMs < 60_000) return 'now'
+  const mins = Math.floor(diffMs / 60_000)
+  if (mins < 60) return `${mins}m`
+  const hours = Math.floor(mins / 60)
+  if (hours < 24) return `${hours}h`
+  const days = Math.floor(hours / 24)
+  return `${days}d`
+}
 
 function isTaskActive(status: BotStatus): boolean {
   return (
@@ -336,13 +349,14 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
   ) => {
     if (items.length === 0) return null
     const collapsed = collapsedSections[key]
+    const isRunningBucket = key === 'running'
 
     return (
-      <div key={key} className="mb-2.5">
+      <div key={key} className="mb-4 last:mb-1">
         <button
           type="button"
           onClick={() => toggleSection(key)}
-          className="flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-[11.5px] font-medium text-neutral-500 transition-colors hover:bg-black/[0.03] hover:text-neutral-800 dark:text-neutral-400 dark:hover:bg-white/[0.04] dark:hover:text-neutral-200"
+          className="mb-1 flex w-full items-center gap-1.5 rounded-md px-2 py-1 text-left text-[11px] font-medium text-neutral-500 transition-colors hover:bg-black/[0.03] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.04] dark:hover:text-neutral-100"
         >
           {collapsed ? (
             <ChevronRight className="h-3 w-3 shrink-0 opacity-60" />
@@ -350,51 +364,132 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
             <ChevronDown className="h-3 w-3 shrink-0 opacity-60" />
           )}
           {icon}
-          <span>{title}</span>
-          <span className="font-mono text-[11px] font-normal text-neutral-400 dark:text-neutral-500">
+          <span className="tracking-tight">{title}</span>
+          <span className="rounded-full bg-black/[0.05] px-1.5 py-0.25 font-mono text-[10px] font-normal text-neutral-500 dark:bg-white/[0.07] dark:text-neutral-400">
             {items.length}
           </span>
         </button>
 
         {!collapsed && (
-          <div className="mt-0.5 flex flex-col gap-0.5 pl-2">
+          <div
+            className={
+              isRunningBucket
+                ? 'mt-1 flex flex-col gap-1.5 px-1'
+                : 'mt-0.5 flex flex-col gap-0.5 px-1'
+            }
+          >
             {items.map((task) => {
               const isActiveInStage = activeBotId === task.id
               const isDoneRow = key === 'done'
               const isReviewRow = key === 'review'
+              const relTime = formatRelativeTime(task.updated_at || task.created_at)
+
+              if (isRunningBucket) {
+                return (
+                  <div
+                    key={task.id}
+                    onClick={() => onOpenFullTask(task.id)}
+                    title="Open task in full view (pins to left sidebar tree)"
+                    className={`group flex cursor-pointer items-start justify-between gap-2.5 rounded-xl border px-3 py-2.5 transition-all ${
+                      isActiveInStage
+                        ? 'border-neutral-900/20 bg-neutral-950/[0.04] shadow-[0_1px_2px_rgba(0,0,0,0.03)] dark:border-white/20 dark:bg-white/[0.07]'
+                        : 'border-black/[0.07] bg-[#FAFAFA] hover:border-black/[0.14] hover:bg-white dark:border-white/[0.08] dark:bg-[#111114] dark:hover:border-white/[0.16] dark:hover:bg-[#151519]'
+                    }`}
+                  >
+                    <div className="flex min-w-0 flex-1 items-start gap-2">
+                      <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center">
+                        <TaskStatusIcon status={task.status} className="h-3.5 w-3.5" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5">
+                          <RuntimeIcon
+                            runtime={task.runtime}
+                            className="h-3 w-3 shrink-0"
+                          />
+                          <span className="truncate text-[12px] font-semibold text-neutral-950 dark:text-neutral-50">
+                            {task.name}
+                          </span>
+                        </div>
+                        <p className="mt-0.5 line-clamp-1 text-[11px] text-neutral-500 dark:text-neutral-400">
+                          {task.pending_approval?.prompt ||
+                            task.summary ||
+                            task.goal}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="flex shrink-0 items-center gap-1 pt-0.5"
+                    >
+                      {task.model && (
+                        <span className="max-w-[96px] truncate font-mono text-[10px] text-neutral-400 group-hover:hidden dark:text-neutral-500">
+                          {task.model}
+                        </span>
+                      )}
+                      <div className="hidden items-center gap-0.5 group-hover:flex">
+                        <button
+                          type="button"
+                          onClick={() => onStopTask(task.id)}
+                          className="flex h-5 w-5 items-center justify-center rounded-md text-neutral-400 hover:bg-rose-500/10 hover:text-rose-500"
+                          title="Stop task"
+                        >
+                          <Square className="h-2.5 w-2.5 fill-current" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onRemoveTask(task.id)}
+                          className="flex h-5 w-5 items-center justify-center rounded-md text-neutral-400 hover:bg-black/[0.06] hover:text-rose-500 dark:hover:bg-white/[0.08]"
+                          title="Delete task"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )
+              }
 
               return (
                 <div
                   key={task.id}
                   onClick={() => onOpenFullTask(task.id)}
                   title="Open task in full view (pins to left sidebar tree)"
-                  className={`group flex cursor-pointer items-start justify-between gap-2 rounded-lg px-2.5 py-2 transition-colors ${
+                  className={`group flex cursor-pointer items-center justify-between gap-2 rounded-lg px-2.5 transition-colors ${
+                    isDoneRow ? 'py-1.5' : 'py-2'
+                  } ${
                     isActiveInStage
                       ? 'bg-black/[0.06] dark:bg-white/[0.08]'
                       : 'hover:bg-black/[0.035] dark:hover:bg-white/[0.04]'
                   }`}
                 >
-                  <div className="flex min-w-0 flex-1 items-start gap-2">
-                    <div className="mt-0.5">
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <span className="flex h-4 w-4 shrink-0 items-center justify-center">
                       {isReviewRow ? (
-                        <CircleDot className="h-3.5 w-3.5 shrink-0 text-sky-500" />
+                        <CircleDot className="h-3.5 w-3.5 text-sky-500" />
                       ) : isDoneRow ? (
-                        <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-neutral-400 dark:text-neutral-500" />
+                        <CheckCircle2 className="h-3.5 w-3.5 text-neutral-300 dark:text-neutral-600" />
                       ) : (
                         <TaskStatusIcon
                           status={task.status}
                           className="h-3.5 w-3.5"
                         />
                       )}
-                    </div>
+                    </span>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
+                        <RuntimeIcon
+                          runtime={task.runtime}
+                          className={`h-3 w-3 shrink-0 ${
+                            isDoneRow ? 'opacity-65' : ''
+                          }`}
+                        />
                         <span
-                          className={`truncate text-xs ${
+                          className={`truncate text-[12px] ${
                             isActiveInStage
                               ? 'font-semibold text-neutral-950 dark:text-neutral-50'
                               : isDoneRow
-                                ? 'text-neutral-600 dark:text-neutral-400'
+                                ? 'text-neutral-700 group-hover:text-neutral-950 dark:text-neutral-300 dark:group-hover:text-neutral-100'
                                 : 'font-medium text-neutral-900 dark:text-neutral-100'
                           }`}
                         >
@@ -416,10 +511,10 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
                     </div>
                   </div>
 
-                  {/* Right-side status action pill / model chip */}
+                  {/* Right-side metadata (flush right, swaps cleanly to action on hover) */}
                   <div
                     onClick={(e) => e.stopPropagation()}
-                    className="flex shrink-0 items-center gap-1"
+                    className="flex shrink-0 items-center gap-1.5"
                   >
                     {isReviewRow ? (
                       task.pending_approval ? (
@@ -447,25 +542,28 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
                           Done
                         </button>
                       )
-                    ) : isTaskActive(task.status) ? (
-                      <button
-                        type="button"
-                        onClick={() => onStopTask(task.id)}
-                        className="rounded p-1 text-neutral-400 opacity-0 transition-opacity hover:bg-rose-500/10 hover:text-rose-500 group-hover:opacity-100"
-                        title="Stop task"
-                      >
-                        <Square className="h-2.5 w-2.5 fill-current" />
-                      </button>
-                    ) : task.model ? (
-                      <span className="hidden rounded border border-black/[0.07] bg-white px-1.5 py-0.5 font-mono text-[9.5px] text-neutral-500 sm:inline dark:border-white/[0.08] dark:bg-[#141417] dark:text-neutral-400">
-                        {task.model}
-                      </span>
-                    ) : null}
+                    ) : (
+                      <div className="flex items-center gap-2 group-hover:hidden">
+                        {task.model && (
+                          <span
+                            className="hidden max-w-[112px] truncate font-mono text-[10px] text-neutral-400 sm:inline dark:text-neutral-500"
+                            title={task.model}
+                          >
+                            {task.model}
+                          </span>
+                        )}
+                        {relTime && (
+                          <span className="w-7 text-right font-mono text-[10px] text-neutral-300 dark:text-neutral-600">
+                            {relTime}
+                          </span>
+                        )}
+                      </div>
+                    )}
 
                     <button
                       type="button"
                       onClick={() => onRemoveTask(task.id)}
-                      className="rounded p-1 text-neutral-400 opacity-0 transition-opacity hover:bg-black/[0.06] hover:text-rose-500 group-hover:opacity-100 dark:hover:bg-white/[0.08]"
+                      className="hidden h-5 w-5 items-center justify-center rounded-md text-neutral-400 hover:bg-black/[0.06] hover:text-rose-500 group-hover:flex dark:hover:bg-white/[0.08]"
                       title="Delete task"
                     >
                       <Trash2 className="h-3 w-3" />
@@ -484,7 +582,7 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
     <div className="flex h-full flex-col bg-white dark:bg-[#09090B]">
       {/* Search, Filter & Dispatch Strip */}
       <div className="flex shrink-0 items-center gap-1.5 border-b border-black/[0.05] px-3 py-2 dark:border-white/[0.06]">
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-black/[0.08] bg-[#FAFAFA] px-2.5 py-1 dark:border-white/[0.08] dark:bg-[#0F0F12]">
+        <div className="flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-black/[0.07] bg-[#FAFAFA] px-2.5 transition-colors focus-within:border-neutral-900/30 focus-within:bg-white dark:border-white/[0.08] dark:bg-[#0F0F12] dark:focus-within:border-white/25 dark:focus-within:bg-[#141417]">
           <Search className="h-3 w-3 shrink-0 text-neutral-400" />
           <input
             value={searchQuery}
@@ -508,7 +606,7 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
           className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-colors ${
             activeOnly
               ? 'border-neutral-900 bg-neutral-950 text-white dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-950'
-              : 'border-black/[0.08] bg-white text-neutral-500 hover:text-neutral-900 dark:border-white/[0.08] dark:bg-[#0F0F12] dark:text-neutral-400 dark:hover:text-neutral-100'
+              : 'border-black/[0.07] bg-[#FAFAFA] text-neutral-500 hover:bg-white hover:text-neutral-900 dark:border-white/[0.08] dark:bg-[#0F0F12] dark:text-neutral-400 dark:hover:bg-[#18181B] dark:hover:text-neutral-100'
           }`}
           title={activeOnly ? 'Showing open tasks' : 'Filter open tasks only'}
         >
@@ -520,7 +618,7 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
           className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg border transition-colors ${
             showCreate
               ? 'border-neutral-900 bg-neutral-950 text-white dark:border-neutral-100 dark:bg-neutral-100 dark:text-neutral-950'
-              : 'border-black/[0.08] bg-white text-neutral-600 hover:text-neutral-950 dark:border-white/[0.08] dark:bg-[#0F0F12] dark:text-neutral-300 dark:hover:text-neutral-100'
+              : 'border-black/[0.07] bg-[#FAFAFA] text-neutral-600 hover:bg-white hover:text-neutral-950 dark:border-white/[0.08] dark:bg-[#0F0F12] dark:text-neutral-300 dark:hover:bg-[#18181B] dark:hover:text-neutral-100'
           }`}
           title="Dispatch new task under this Bot"
         >

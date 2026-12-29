@@ -435,9 +435,85 @@ pub fn read_workspace_file_with_fallback(
                     }
                 }
             }
+
+            // 4. Bare filename fallback (e.g. clicking `disp-action-chat-open-questions.md` in chat
+            // when the report lives inside `.flock/` or a nested workspace subdirectory).
+            let is_bare_filename = !trimmed.contains('/')
+                && !trimmed.contains('\\')
+                && !trimmed.contains("..")
+                && trimmed != ".";
+            if is_bare_filename {
+                let flock_rel = format!(".flock/{trimmed}");
+                if let Ok(res) = read_workspace_file(workdir, &flock_rel) {
+                    return Ok(res);
+                }
+                if let Some(rp) = repo_path {
+                    if rp != workdir {
+                        if let Ok(res) = read_workspace_file(rp, &flock_rel) {
+                            return Ok(res);
+                        }
+                    }
+                }
+                if let Some(found_rel) = find_unique_file_by_name(workdir, trimmed) {
+                    if let Ok(res) = read_workspace_file(workdir, &found_rel) {
+                        return Ok(res);
+                    }
+                }
+                if let Some(rp) = repo_path {
+                    if rp != workdir {
+                        if let Some(found_rel) = find_unique_file_by_name(rp, trimmed) {
+                            if let Ok(res) = read_workspace_file(rp, &found_rel) {
+                                return Ok(res);
+                            }
+                        }
+                    }
+                }
+            }
+
             Err(primary_err)
         }
     }
+}
+
+/// Bounded recursive search for a file matching `target_name` inside `root` (respecting `IGNORED_DIRS`
+/// and `MAX_TREE_DEPTH` / `MAX_INDEX_FILES`), returning the relative POSIX path if found.
+fn find_unique_file_by_name(root: &Path, target_name: &str) -> Option<String> {
+    let base = std::fs::canonicalize(root).ok()?;
+    let mut visited = 0usize;
+    let mut stack: Vec<(PathBuf, usize)> = vec![(base.clone(), 0)];
+    while let Some((dir, depth)) = stack.pop() {
+        if depth >= MAX_TREE_DEPTH || visited >= MAX_INDEX_FILES {
+            break;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten().take(MAX_ENTRIES_PER_DIR) {
+            if visited >= MAX_INDEX_FILES {
+                break;
+            }
+            visited += 1;
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            let path = entry.path();
+            if ft.is_dir() {
+                if !IGNORED_DIRS.contains(&name.as_str()) {
+                    stack.push((path, depth + 1));
+                }
+            } else if name == target_name {
+                return path
+                    .strip_prefix(&base)
+                    .ok()
+                    .map(|p| p.to_string_lossy().replace('\\', "/"));
+            }
+        }
+    }
+    None
 }
 
 pub fn write_workspace_file(workdir: &Path, rel_path: &str, content: &str) -> Result<usize, String> {
@@ -551,6 +627,28 @@ mod tests {
             read_workspace_file_with_fallback(&workdir, Some(&repo), "~/../../etc/passwd")
                 .is_err()
         );
+
+        // Bare filename stored inside repo/.flock/ resolves cleanly (e.g. clicking `disp-action-chat-open-questions.md`)
+        std::fs::create_dir_all(repo.join(".flock")).unwrap();
+        std::fs::write(
+            repo.join(".flock/disp-action-chat-open-questions.md"),
+            "# Open Questions\n",
+        )
+        .unwrap();
+        let res_flock = read_workspace_file_with_fallback(
+            &workdir,
+            Some(&repo),
+            "disp-action-chat-open-questions.md",
+        )
+        .unwrap();
+        assert_eq!(res_flock.path, ".flock/disp-action-chat-open-questions.md");
+        assert_eq!(res_flock.content, "# Open Questions\n");
+
+        // Bare filename stored in a nested subdir resolves cleanly
+        let res_nested =
+            read_workspace_file_with_fallback(&workdir, Some(&repo), "design.md").unwrap();
+        assert_eq!(res_nested.path, "specs/design.md");
+        assert_eq!(res_nested.content, "# Spec\n");
 
         let _ = std::fs::remove_dir_all(&base);
     }

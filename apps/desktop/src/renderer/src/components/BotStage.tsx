@@ -276,6 +276,7 @@ export const BotStage: React.FC<BotStageProps> = ({
   const imageInputRef = useRef<HTMLInputElement | null>(null)
   const isComposingRef = useRef(false)
   const lastCompositionEndRef = useRef(0)
+  const imeConfirmEnterAtRef = useRef(0)
   const lastSubmitRef = useRef<{ text: string; at: number }>({
     text: '',
     at: 0
@@ -638,54 +639,148 @@ export const BotStage: React.FC<BotStageProps> = ({
     }
   }, [bot.id])
 
+  const previewUrlsRef = useRef<Record<string, string>>({})
+  const pendingUploadIdsRef = useRef<Set<string>>(new Set())
+  const activeUploadCountRef = useRef(0)
+
+  const revokePreviewUrl = (id: string) => {
+    const url = previewUrlsRef.current[id]
+    if (url && url.startsWith('blob:')) {
+      URL.revokeObjectURL(url)
+    }
+    delete previewUrlsRef.current[id]
+  }
+
+  useEffect(() => {
+    return () => {
+      for (const url of Object.values(previewUrlsRef.current)) {
+        if (url.startsWith('blob:')) URL.revokeObjectURL(url)
+      }
+      previewUrlsRef.current = {}
+    }
+  }, [])
+
   const attachImageFiles = async (files: FileList | File[]) => {
     const imageFiles = Array.from(files).filter((f) =>
       f.type.startsWith('image/')
     )
     if (imageFiles.length === 0) return
     const targetBotId = bot.id
-    setUploadingImage(true)
-    try {
-      for (const file of imageFiles) {
-        const dataUrl = await new Promise<string>((resolve, reject) => {
-          const reader = new FileReader()
-          reader.onload = () => resolve(String(reader.result || ''))
-          reader.onerror = () => reject(new Error('Failed to read image'))
-          reader.readAsDataURL(file)
-        })
-        const base64 = dataUrl.includes(',') ? dataUrl.split(',')[1] : dataUrl
-        const uploaded = await onUploadAttachment(
-          file.name || 'pasted-image.png',
-          file.type || 'image/png',
-          base64
-        )
-        const nextAtt: StepAttachment = {
-          id: uploaded.id,
-          filename: uploaded.filename,
-          mime_type: uploaded.mime_type,
-          path: uploaded.path,
-          data_url: dataUrl
-        }
-        if (activeDraftBotIdRef.current === targetBotId) {
-          setPendingAttachments((prev) => [...prev, nextAtt])
-        } else {
-          const prevDraft = draftsByBotRef.current[targetBotId] ?? {
-            text: '',
-            attachments: []
-          }
-          draftsByBotRef.current[targetBotId] = {
-            text: prevDraft.text,
-            attachments: [...prevDraft.attachments, nextAtt]
-          }
-        }
+
+    // Optimistic zero-copy previews via URL.createObjectURL so paste appears instantaneously
+    const tasks = imageFiles.map((file) => {
+      const tempId = `pending-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+      const blobUrl = URL.createObjectURL(file)
+      previewUrlsRef.current[tempId] = blobUrl
+      pendingUploadIdsRef.current.add(tempId)
+      const placeholder: StepAttachment = {
+        id: tempId,
+        filename: file.name || 'pasted-image.png',
+        mime_type: file.type || 'image/png',
+        path: ''
       }
-    } catch (err) {
-      flashToast(
-        err instanceof Error ? err.message : 'Failed to attach image'
-      )
-    } finally {
-      setUploadingImage(false)
+      return { file, tempId, blobUrl, placeholder }
+    })
+
+    if (activeDraftBotIdRef.current === targetBotId) {
+      setPendingAttachments((prev) => [
+        ...prev,
+        ...tasks.map((t) => t.placeholder)
+      ])
+    } else {
+      const prevDraft = draftsByBotRef.current[targetBotId] ?? {
+        text: '',
+        attachments: []
+      }
+      draftsByBotRef.current[targetBotId] = {
+        text: prevDraft.text,
+        attachments: [
+          ...prevDraft.attachments,
+          ...tasks.map((t) => t.placeholder)
+        ]
+      }
     }
+
+    activeUploadCountRef.current += tasks.length
+    setUploadingImage(true)
+
+    const INLINE_DATA_URL_MAX_BYTES = 16 * 1024
+
+    await Promise.all(
+      tasks.map(async ({ file, tempId, blobUrl }) => {
+        try {
+          const dataUrl = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader()
+            reader.onload = () => resolve(String(reader.result || ''))
+            reader.onerror = () => reject(new Error('Failed to read image'))
+            reader.readAsDataURL(file)
+          })
+          const commaIdx = dataUrl.indexOf(',')
+          const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl
+          const uploaded = await onUploadAttachment(
+            file.name || 'pasted-image.png',
+            file.type || 'image/png',
+            base64
+          )
+          // Keep blob preview mapped to the real ID so the thumbnail never flickers or stores multi-MB base64 in state
+          previewUrlsRef.current[uploaded.id] = blobUrl
+          delete previewUrlsRef.current[tempId]
+          pendingUploadIdsRef.current.delete(tempId)
+
+          const nextAtt: StepAttachment = {
+            id: uploaded.id,
+            filename: uploaded.filename,
+            mime_type: uploaded.mime_type,
+            path: uploaded.path,
+            ...(file.size <= INLINE_DATA_URL_MAX_BYTES
+              ? { data_url: dataUrl }
+              : {})
+          }
+          const replaceInList = (list: StepAttachment[]) =>
+            list.map((a) => (a.id === tempId ? nextAtt : a))
+          if (activeDraftBotIdRef.current === targetBotId) {
+            setPendingAttachments(replaceInList)
+          } else {
+            const prevDraft = draftsByBotRef.current[targetBotId] ?? {
+              text: '',
+              attachments: []
+            }
+            draftsByBotRef.current[targetBotId] = {
+              text: prevDraft.text,
+              attachments: replaceInList(prevDraft.attachments)
+            }
+          }
+        } catch (err) {
+          pendingUploadIdsRef.current.delete(tempId)
+          revokePreviewUrl(tempId)
+          const removeFromList = (list: StepAttachment[]) =>
+            list.filter((a) => a.id !== tempId)
+          if (activeDraftBotIdRef.current === targetBotId) {
+            setPendingAttachments(removeFromList)
+          } else {
+            const prevDraft = draftsByBotRef.current[targetBotId] ?? {
+              text: '',
+              attachments: []
+            }
+            draftsByBotRef.current[targetBotId] = {
+              text: prevDraft.text,
+              attachments: removeFromList(prevDraft.attachments)
+            }
+          }
+          flashToast(
+            err instanceof Error ? err.message : 'Failed to attach image'
+          )
+        } finally {
+          activeUploadCountRef.current = Math.max(
+            0,
+            activeUploadCountRef.current - 1
+          )
+          if (activeUploadCountRef.current === 0) {
+            setUploadingImage(false)
+          }
+        }
+      })
+    )
   }
 
   const handleComposerPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
@@ -808,6 +903,12 @@ export const BotStage: React.FC<BotStageProps> = ({
 
   const submitChat = () => {
     if (!chatInput.trim() && pendingAttachments.length === 0) return
+    if (
+      pendingAttachments.some((a) => pendingUploadIdsRef.current.has(a.id))
+    ) {
+      flashToast('Uploading image, please wait a moment…')
+      return
+    }
     const msg =
       chatInput.trim() ||
       `Please inspect the attached image${pendingAttachments.length > 1 ? 's' : ''}.`
@@ -820,16 +921,20 @@ export const BotStage: React.FC<BotStageProps> = ({
       return
     }
     lastSubmitRef.current = { text: msg, at: now }
+    const sentAttachments = pendingAttachments
     draftsByBotRef.current[bot.id] = { text: '', attachments: [] }
     setChatInput('')
     setPendingAttachments([])
+    for (const att of sentAttachments) {
+      revokePreviewUrl(att.id)
+    }
     setIsMultilineComposer(false)
     setMentionTrigger(null)
     if (chatInputRef.current) {
       chatInputRef.current.style.height = 'auto'
     }
     if (
-      pendingAttachments.length === 0 &&
+      sentAttachments.length === 0 &&
       msg.toLowerCase() === '/compact' &&
       bot.runtime !== 'shell'
     ) {
@@ -840,7 +945,7 @@ export const BotStage: React.FC<BotStageProps> = ({
         )
       return
     }
-    onSendMessage(msg, pendingAttachments)
+    onSendMessage(msg, sentAttachments)
   }
 
   const handleUrlSubmit = (e: React.FormEvent) => {
@@ -2269,36 +2374,55 @@ export const BotStage: React.FC<BotStageProps> = ({
                     {/* Pending attached image thumbnails */}
                     {pendingAttachments.length > 0 && (
                       <div className="flex flex-wrap items-center gap-2 px-4 pt-2.5">
-                        {pendingAttachments.map((att) => (
-                          <div
-                            key={att.id}
-                            className="group/att relative overflow-hidden rounded-lg border border-black/[0.08] bg-white dark:border-white/[0.1] dark:bg-[#0F0F12]"
-                          >
-                            {att.data_url ? (
-                              <img
-                                src={att.data_url}
-                                alt={att.filename}
-                                className="h-12 w-14 object-cover"
-                              />
-                            ) : (
-                              <div className="flex h-12 items-center px-2 font-mono text-[10px] text-neutral-500">
-                                {att.filename}
-                              </div>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPendingAttachments((prev) =>
-                                  prev.filter((a) => a.id !== att.id)
-                                )
-                              }
-                              className="absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-black/70 text-white opacity-0 transition-opacity hover:bg-black group-hover/att:opacity-100"
-                              title="Remove image"
+                        {pendingAttachments.map((att) => {
+                          const thumbSrc =
+                            previewUrlsRef.current[att.id] || att.data_url
+                          const isPendingUpload =
+                            pendingUploadIdsRef.current.has(att.id)
+                          return (
+                            <div
+                              key={att.id}
+                              className="group/att relative overflow-hidden rounded-lg border border-black/[0.08] bg-white dark:border-white/[0.1] dark:bg-[#0F0F12]"
                             >
-                              <X className="h-2.5 w-2.5" />
-                            </button>
-                          </div>
-                        ))}
+                              {thumbSrc ? (
+                                <img
+                                  src={thumbSrc}
+                                  alt={att.filename}
+                                  decoding="async"
+                                  className={`h-12 w-14 object-cover transition-opacity ${
+                                    isPendingUpload ? 'opacity-65' : 'opacity-100'
+                                  }`}
+                                />
+                              ) : (
+                                <div className="flex h-12 items-center px-2 font-mono text-[10px] text-neutral-500">
+                                  {att.filename}
+                                </div>
+                              )}
+                              {isPendingUpload && (
+                                <div
+                                  className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/20"
+                                  title="Uploading…"
+                                >
+                                  <RefreshCw className="h-3.5 w-3.5 animate-spin text-white drop-shadow" />
+                                </div>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  pendingUploadIdsRef.current.delete(att.id)
+                                  revokePreviewUrl(att.id)
+                                  setPendingAttachments((prev) =>
+                                    prev.filter((a) => a.id !== att.id)
+                                  )
+                                }}
+                                className="absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-black/70 text-white opacity-0 transition-opacity hover:bg-black group-hover/att:opacity-100"
+                                title="Remove image"
+                              >
+                                <X className="h-2.5 w-2.5" />
+                              </button>
+                            </div>
+                          )
+                        })}
                       </div>
                     )}
 
@@ -2436,6 +2560,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                         onPaste={handleComposerPaste}
                         onCompositionStart={() => {
                           isComposingRef.current = true
+                          imeConfirmEnterAtRef.current = 0
                         }}
                         onCompositionEnd={() => {
                           isComposingRef.current = false
@@ -2463,6 +2588,12 @@ export const BotStage: React.FC<BotStageProps> = ({
                             e.keyCode === 229 ||
                             e.repeat
                           ) {
+                            if (
+                              (e.key === 'Enter' || e.code === 'Enter') &&
+                              !e.repeat
+                            ) {
+                              imeConfirmEnterAtRef.current = performance.now()
+                            }
                             return
                           }
                           if (mentionTrigger && mentionOptions.length > 0) {
@@ -2506,12 +2637,16 @@ export const BotStage: React.FC<BotStageProps> = ({
                             return
                           }
                           if (e.key === 'Enter' && !e.shiftKey) {
+                            e.preventDefault()
+                            // Only guard the rare macOS follow-up Enter emitted immediately after an IME Enter confirm
                             if (
-                              Date.now() - lastCompositionEndRef.current < 80
+                              imeConfirmEnterAtRef.current > 0 &&
+                              performance.now() - imeConfirmEnterAtRef.current < 30
                             ) {
+                              imeConfirmEnterAtRef.current = 0
                               return
                             }
-                            e.preventDefault()
+                            imeConfirmEnterAtRef.current = 0
                             submitChat()
                           }
                         }}

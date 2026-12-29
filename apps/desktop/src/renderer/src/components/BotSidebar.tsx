@@ -750,51 +750,73 @@ export const BotSidebar: React.FC<BotSidebarProps> = React.memo(({
         </button>
       </div>
 
-      {/* Connected Device Nodes filter strip (Server Hub + MacBook / Remote Nodes) */}
+      {/* Connected Device Nodes filter (Server Hub + MacBook / Remote Nodes) */}
       {nodes.length > 1 && onSelectNodeFilter && (
-        <div className="border-t border-black/[0.05] px-2.5 py-2 dark:border-white/[0.06]">
-          <div className="mb-1.5 flex items-center justify-between text-[10px] font-medium uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
+        <div className="px-2 pb-1.5 pt-2">
+          <div className="mb-1 flex items-center justify-between px-2 text-[10px] font-medium uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
             <span>Devices</span>
-            <span className="font-mono text-[9.5px] text-emerald-600 dark:text-emerald-400">
-              {nodes.filter((n) => n.online).length} online
+            <span className="inline-flex items-center gap-1 font-mono text-[9.5px] font-normal lowercase tracking-normal text-neutral-400 dark:text-neutral-500">
+              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              {nodes.filter((n) => n.online).length}/{nodes.length} online
             </span>
           </div>
-          <div className="flex flex-wrap gap-1">
+          <div className="flex flex-col gap-0.5">
             <button
               type="button"
               onClick={() => onSelectNodeFilter('all')}
-              className={`rounded-md px-2 py-0.5 text-[10.5px] font-medium transition-colors ${
+              className={`flex h-7 w-full items-center justify-between gap-2 rounded-lg px-2 text-left text-[11.5px] transition-colors ${
                 selectedNodeFilter === 'all'
-                  ? 'bg-neutral-950 text-white dark:bg-neutral-100 dark:text-neutral-950'
-                  : 'bg-black/[0.04] text-neutral-600 hover:bg-black/[0.08] dark:bg-white/[0.06] dark:text-neutral-300 dark:hover:bg-white/[0.1]'
+                  ? 'bg-black/[0.06] font-medium text-neutral-950 dark:bg-white/[0.09] dark:text-neutral-50'
+                  : 'text-neutral-600 hover:bg-black/[0.035] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100'
               }`}
             >
-              All ({bots.length})
+              <span className="flex min-w-0 items-center gap-2">
+                <span className="flex h-3 w-3 shrink-0 items-center justify-center">
+                  <span className="h-1.5 w-1.5 rounded-full bg-neutral-400 dark:bg-neutral-500" />
+                </span>
+                <span className="truncate">All Devices</span>
+              </span>
+              <span className="shrink-0 font-mono text-[10px] tabular-nums text-neutral-400 dark:text-neutral-500">
+                {bots.length}
+              </span>
             </button>
             {nodes.map((node) => {
               const active = selectedNodeFilter === node.id
+              const nodeBotCount = bots.filter(
+                (b) => (b.node_id || 'hub') === node.id
+              ).length
               return (
                 <button
                   key={node.id}
                   type="button"
                   onClick={() => onSelectNodeFilter(node.id)}
                   title={`${node.name} (${node.os}/${node.arch})`}
-                  className={`inline-flex max-w-full items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-medium transition-colors ${
+                  className={`flex h-7 w-full items-center justify-between gap-2 rounded-lg px-2 text-left text-[11.5px] transition-colors ${
                     active
-                      ? 'bg-neutral-950 text-white dark:bg-neutral-100 dark:text-neutral-950'
-                      : 'bg-black/[0.04] text-neutral-600 hover:bg-black/[0.08] dark:bg-white/[0.06] dark:text-neutral-300 dark:hover:bg-white/[0.1]'
+                      ? 'bg-black/[0.06] font-medium text-neutral-950 dark:bg-white/[0.09] dark:text-neutral-50'
+                      : 'text-neutral-600 hover:bg-black/[0.035] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100'
                   }`}
                 >
-                  <span
-                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
-                      node.online ? 'bg-emerald-500' : 'bg-neutral-400'
-                    }`}
-                  />
-                  <span className="truncate">{node.name}</span>
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="flex h-3 w-3 shrink-0 items-center justify-center">
+                      <span
+                        className={`h-1.5 w-1.5 rounded-full ${
+                          node.online
+                            ? 'bg-emerald-500'
+                            : 'bg-neutral-300 dark:bg-neutral-600'
+                        }`}
+                      />
+                    </span>
+                    <span className="truncate">{node.name}</span>
+                  </span>
+                  <span className="shrink-0 font-mono text-[10px] tabular-nums text-neutral-400 dark:text-neutral-500">
+                    {nodeBotCount}
+                  </span>
                 </button>
               )
             })}
           </div>
+          <div className="mx-2 mt-2 border-b border-black/[0.05] dark:border-white/[0.06]" />
         </div>
       )}
 

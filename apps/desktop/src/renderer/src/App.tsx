@@ -21,6 +21,11 @@ const RoutinesDrawer = React.lazy(() =>
     default: m.RoutinesDrawer
   }))
 )
+const JobsDrawer = React.lazy(() =>
+  import('./components/JobsDrawer').then((m) => ({
+    default: m.JobsDrawer
+  }))
+)
 const CommandPalette = React.lazy(() =>
   import('./components/CommandPalette').then((m) => ({
     default: m.CommandPalette
@@ -95,6 +100,14 @@ export const App: React.FC = () => {
     fetchVisualTrace,
     clearHighlights,
     fetchRoutines,
+    fetchJobs,
+    createJob,
+    updateJob,
+    deleteJob,
+    dispatchJob,
+    createJobSource,
+    updateJobSource,
+    deleteJobSource,
     createRoutine,
     updateRoutine,
     toggleRoutine,
@@ -144,6 +157,7 @@ export const App: React.FC = () => {
   const [settingsTab, setSettingsTab] = useState<SettingsTab>('general')
   const [hudMode, setHudMode] = useState(false)
   const [routinesOpen, setRoutinesOpen] = useState(false)
+  const [jobsOpen, setJobsOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [isMobile, setIsMobile] = useState<boolean>(() =>
     typeof window !== 'undefined'
@@ -575,6 +589,7 @@ export const App: React.FC = () => {
                 onNewBot={handleOpenNewBot}
                 onRemoveBot={handleRemoveBot}
                 onRespondApproval={respondApproval}
+                onOpenJobs={() => setJobsOpen(true)}
                 onOpenRoutines={handleOpenRoutines}
                 accountUsage={accountUsage}
                 onRefreshAccountUsage={refreshAccountUsage}
@@ -855,6 +870,31 @@ export const App: React.FC = () => {
               onRunRoutineNow={runRoutineNow}
               onFetchRoutineRuns={fetchRoutineRuns}
               onDeleteRoutine={deleteRoutine}
+            />
+          </React.Suspense>
+        </ErrorBoundary>
+      )}
+
+      {jobsOpen && (
+        <ErrorBoundary label="Jobs">
+          <React.Suspense fallback={null}>
+            <JobsDrawer
+              open={jobsOpen}
+              activeBotId={selectedBot?.id ?? null}
+              activeRepoPath={activeRepoPath}
+              onFetchJobs={fetchJobs}
+              onCreateJob={createJob}
+              onUpdateJob={updateJob}
+              onDeleteJob={deleteJob}
+              onDispatchJob={dispatchJob}
+              onCreateJobSource={createJobSource}
+              onUpdateJobSource={updateJobSource}
+              onDeleteJobSource={deleteJobSource}
+              onSelectBot={(id) => {
+                setSettingsOpen(false)
+                setSelectedBotId(id)
+              }}
+              onClose={() => setJobsOpen(false)}
             />
           </React.Suspense>
         </ErrorBoundary>

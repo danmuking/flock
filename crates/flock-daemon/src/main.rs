@@ -8,6 +8,7 @@ mod extensions;
 mod files;
 mod guard;
 mod hooks;
+mod jobs;
 mod mcp;
 mod node_client;
 mod node_hub;
@@ -46,6 +47,7 @@ use tower_http::{
 use tracing::{info, warn};
 
 use crate::bot_manager::BotManager;
+use crate::jobs::JobService;
 use crate::mcp::{handle_mcp_request, McpRequest};
 use crate::node_hub::NodeHub;
 use crate::protocol::{
@@ -63,6 +65,7 @@ pub struct AppState {
     pub scheduler: RoutineScheduler,
     pub hub: NodeHub,
     pub usage: UsageService,
+    pub jobs: JobService,
     pub auth_token: Option<String>,
     pub web_dir: Option<PathBuf>,
 }
@@ -88,6 +91,12 @@ impl FromRef<AppState> for NodeHub {
 impl FromRef<AppState> for UsageService {
     fn from_ref(state: &AppState) -> Self {
         state.usage.clone()
+    }
+}
+
+impl FromRef<AppState> for JobService {
+    fn from_ref(state: &AppState) -> Self {
+        state.jobs.clone()
     }
 }
 
@@ -259,6 +268,7 @@ async fn main() {
         });
     }
 
+    let jobs = JobService::new(storage.clone());
     let scheduler = RoutineScheduler::new(storage, manager.clone());
     scheduler.clone().spawn_background_loop();
     manager.spawn_memory_tidy_scheduler();
@@ -272,6 +282,7 @@ async fn main() {
         scheduler,
         hub,
         usage,
+        jobs,
         auth_token: auth_token.clone(),
         web_dir: resolved_web_dir.clone(),
     });
@@ -437,6 +448,23 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/api/routines/{id}/run", post(run_routine_handler))
         .route("/api/routines/{id}/runs", get(list_routine_runs_handler))
+        .route(
+            "/api/jobs",
+            get(list_jobs_handler).post(create_job_handler),
+        )
+        .route(
+            "/api/jobs/{id}",
+            patch(update_job_handler).delete(delete_job_handler),
+        )
+        .route("/api/jobs/{id}/dispatch", post(dispatch_job_handler))
+        .route(
+            "/api/job-sources",
+            get(list_job_sources_handler).post(create_job_source_handler),
+        )
+        .route(
+            "/api/job-sources/{id}",
+            patch(update_job_source_handler).delete(delete_job_source_handler),
+        )
         .route(
             "/api/mcp-servers",
             get(list_mcp_servers_handler).post(create_mcp_server_handler),
@@ -2226,6 +2254,216 @@ async fn send_dispatch_follow_up_handler(
     }
 }
 
+async fn list_jobs_handler(State(jobs): State<JobService>) -> impl IntoResponse {
+    match jobs.list_all().await {
+        Ok(resp) => (StatusCode::OK, Json(serde_json::json!(resp))).into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn create_job_handler(
+    State(jobs): State<JobService>,
+    Json(req): Json<crate::jobs::CreateJobRequest>,
+) -> impl IntoResponse {
+    match jobs.create_local_job(req) {
+        Ok(job) => (StatusCode::CREATED, Json(serde_json::json!(job))).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn update_job_handler(
+    State(jobs): State<JobService>,
+    Path(id): Path<String>,
+    Json(req): Json<crate::jobs::UpdateJobRequest>,
+) -> impl IntoResponse {
+    match jobs.update_local_job(&id, req) {
+        Ok(job) => (StatusCode::OK, Json(serde_json::json!(job))).into_response(),
+        Err(err) if err.contains("not found") => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn delete_job_handler(
+    State(jobs): State<JobService>,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    match jobs.delete_local_job(&id) {
+        Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "deleted": id }))).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct DispatchJobRequest {
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default)]
+    parent_bot_id: Option<String>,
+    #[serde(default)]
+    repo_path: Option<String>,
+    #[serde(default)]
+    runtime: Option<crate::protocol::AgentRuntime>,
+    #[serde(default)]
+    model: Option<String>,
+}
+
+async fn dispatch_job_handler(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    body: Option<Json<DispatchJobRequest>>,
+) -> impl IntoResponse {
+    let req = body.map(|Json(b)| b).unwrap_or_default();
+    let local_job = state.jobs.get_local_job(&id).ok().flatten();
+    let title = local_job
+        .as_ref()
+        .map(|j| j.title.clone())
+        .or(req.title)
+        .unwrap_or_else(|| format!("Job {id}"));
+    let description = local_job
+        .as_ref()
+        .map(|j| j.description.clone())
+        .or(req.description)
+        .unwrap_or_default();
+    let goal = if description.trim().is_empty() {
+        title.clone()
+    } else {
+        format!("{title}\n\n{description}")
+    };
+
+    match state
+        .manager
+        .create_bot(CreateBotRequest {
+            name: Some(title.chars().take(48).collect()),
+            goal,
+            runtime: req.runtime,
+            model: req.model,
+            parent_bot_id: req.parent_bot_id,
+            repo_path: req.repo_path,
+            ..Default::default()
+        })
+        .await
+    {
+        Ok(bot) => {
+            let updated_job = if local_job.is_some() {
+                state
+                    .jobs
+                    .update_local_job(
+                        &id,
+                        crate::jobs::UpdateJobRequest {
+                            title: None,
+                            description: None,
+                            status: Some("in_progress".into()),
+                            priority: None,
+                            labels: None,
+                            linked_bot_id: Some(bot.id.clone()),
+                        },
+                    )
+                    .ok()
+            } else {
+                None
+            };
+            (
+                StatusCode::CREATED,
+                Json(serde_json::json!({ "bot": bot, "job": updated_job })),
+            )
+                .into_response()
+        }
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn list_job_sources_handler(State(jobs): State<JobService>) -> impl IntoResponse {
+    match jobs.list_sources() {
+        Ok(sources) => (
+            StatusCode::OK,
+            Json(serde_json::json!({
+                "sources": sources,
+                "providers": crate::jobs::provider_catalog(),
+            })),
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn create_job_source_handler(
+    State(jobs): State<JobService>,
+    Json(req): Json<crate::jobs::CreateJobSourceRequest>,
+) -> impl IntoResponse {
+    match jobs.create_source(req) {
+        Ok(src) => (StatusCode::CREATED, Json(serde_json::json!(src))).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn update_job_source_handler(
+    State(jobs): State<JobService>,
+    Path(id): Path<String>,
+    Json(req): Json<crate::jobs::UpdateJobSourceRequest>,
+) -> impl IntoResponse {
+    match jobs.update_source(&id, req) {
+        Ok(src) => (StatusCode::OK, Json(serde_json::json!(src))).into_response(),
+        Err(err) if err.contains("not found") => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn delete_job_source_handler(
+    State(jobs): State<JobService>,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    match jobs.delete_source(&id) {
+        Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "deleted": id }))).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2234,6 +2472,7 @@ mod tests {
     async fn server_auth_protects_api_and_allows_bearer_and_query_token() {
         let storage = Arc::new(Storage::open_in_memory().unwrap());
         let manager = BotManager::new(storage.clone(), 0);
+        let jobs = JobService::new(storage.clone());
         let scheduler = RoutineScheduler::new(storage, manager.clone());
         let usage = UsageService::new(manager.clone(), manager.events_sender());
         let app = build_router(AppState {
@@ -2241,6 +2480,7 @@ mod tests {
             scheduler,
             hub: NodeHub::new(Some("Test Hub".into())),
             usage,
+            jobs,
             auth_token: Some("super-secret-token".into()),
             web_dir: None,
         });
@@ -2298,7 +2538,7 @@ mod tests {
         // 1. Start Cloud Server Hub
         let hub_storage = Arc::new(Storage::open_in_memory().unwrap());
         let hub_manager = BotManager::new(hub_storage.clone(), 0);
-        let hub_scheduler = RoutineScheduler::new(hub_storage, hub_manager.clone());
+        let hub_scheduler = RoutineScheduler::new(hub_storage.clone(), hub_manager.clone());
         let hub_usage = UsageService::new(hub_manager.clone(), hub_manager.events_sender());
         let hub = NodeHub::new(Some("Cloud Server".into()));
         let app = build_router(AppState {
@@ -2306,6 +2546,7 @@ mod tests {
             scheduler: hub_scheduler,
             hub: hub.clone(),
             usage: hub_usage,
+            jobs: JobService::new(hub_storage.clone()),
             auth_token: Some("hub-secret".into()),
             web_dir: None,
         });
@@ -2451,6 +2692,7 @@ mod tests {
             scheduler,
             hub,
             usage,
+            jobs: JobService::new(Arc::new(Storage::open_in_memory().unwrap())),
             auth_token: Some("contract-secret".into()),
             web_dir: None,
         });

@@ -567,6 +567,61 @@ export type ServerEvent =
   | { type: 'dispatch_updated'; dispatch: BotDispatchSummary }
   | { type: 'error'; message: string }
 
+export type JobStatus = 'todo' | 'in_progress' | 'done'
+export type JobPriority = 'low' | 'normal' | 'high'
+
+export interface JobItem {
+  id: string
+  source_id: string
+  source_kind: string
+  source_name: string
+  external_id?: string | null
+  title: string
+  description: string
+  status: JobStatus
+  priority: JobPriority
+  labels: string[]
+  url?: string | null
+  linked_bot_id?: string | null
+  writable: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface JobSourceConfig {
+  id: string
+  kind: string
+  name: string
+  enabled: boolean
+  config: Record<string, unknown>
+  built_in: boolean
+  writable: boolean
+  created_at: string
+  updated_at: string
+}
+
+export interface JobProviderDescriptor {
+  kind: string
+  name: string
+  description: string
+  available: boolean
+  writable: boolean
+  config_hint: string
+}
+
+export interface JobSourceError {
+  source_id: string
+  source_name: string
+  message: string
+}
+
+export interface JobsListResponse {
+  jobs: JobItem[]
+  sources: JobSourceConfig[]
+  providers: JobProviderDescriptor[]
+  errors: JobSourceError[]
+}
+
 declare global {
   interface Window {
     flockNative?: {

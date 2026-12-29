@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Bot,
   Check,
+  CheckSquare,
   ChevronDown,
   ChevronRight,
   Clock,
@@ -99,6 +100,7 @@ interface BotSidebarProps {
   onNewBot: () => void
   onRemoveBot: (botId: string) => void
   onRespondApproval: (botId: string, approve: boolean) => void
+  onOpenJobs?: () => void
   onOpenRoutines: () => void
   accountUsage?: AccountUsageSnapshot | null
   onRefreshAccountUsage?: () => Promise<AccountUsageSnapshot>
@@ -187,6 +189,7 @@ export const BotSidebar: React.FC<BotSidebarProps> = React.memo(({
   onNewBot,
   onRemoveBot,
   onRespondApproval,
+  onOpenJobs,
   onOpenRoutines,
   accountUsage = null,
   onRefreshAccountUsage,
@@ -738,6 +741,18 @@ export const BotSidebar: React.FC<BotSidebarProps> = React.memo(({
             ⌘N
           </kbd>
         </button>
+
+        {onOpenJobs && (
+          <button
+            type="button"
+            onClick={onOpenJobs}
+            className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs font-medium text-neutral-600 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+            title="Jobs — Pluggable Todo & External Issue Providers"
+          >
+            <CheckSquare className="h-3.5 w-3.5 opacity-75" />
+            Jobs
+          </button>
+        )}
 
         <button
           type="button"

@@ -310,9 +310,37 @@ impl Storage {
 
             CREATE INDEX IF NOT EXISTS idx_bot_dispatches_parent_created
                 ON bot_dispatches (parent_bot_id, created_at DESC);
+
+            CREATE TABLE IF NOT EXISTS job_sources (
+                id TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                name TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                config_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS jobs (
+                id TEXT PRIMARY KEY,
+                source_id TEXT NOT NULL DEFAULT 'local',
+                external_id TEXT,
+                title TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'todo',
+                priority TEXT NOT NULL DEFAULT 'normal',
+                labels_json TEXT NOT NULL DEFAULT '[]',
+                url TEXT,
+                linked_bot_id TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_jobs_source_status_updated
+                ON jobs (source_id, status, updated_at DESC);
             ",
         )
-        .map_err(|e| format!("Failed to create bot_checkpoints/orchestration_messages/bot_memory_history/bot_dispatches tables: {e}"))?;
+        .map_err(|e| format!("Failed to create bot_checkpoints/orchestration_messages/bot_memory_history/bot_dispatches/jobs tables: {e}"))?;
 
         let skill_count: i64 = conn
             .query_row("SELECT COUNT(*) FROM skills", [], |r| r.get(0))
@@ -1632,6 +1660,248 @@ fn parse_dt(s: &str) -> DateTime<Utc> {
     DateTime::parse_from_rfc3339(s)
         .map(|dt| dt.with_timezone(&Utc))
         .unwrap_or_else(|_| Utc::now())
+}
+
+impl Storage {
+    // -----------------------------------------------------------------------
+    // Pluggable Jobs & Job Sources
+    // -----------------------------------------------------------------------
+
+    pub fn list_job_sources(&self) -> Result<Vec<crate::jobs::JobSourceConfig>, String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, kind, name, enabled, config_json, created_at, updated_at
+                 FROM job_sources ORDER BY created_at ASC",
+            )
+            .map_err(|e| format!("Failed to prepare list_job_sources: {e}"))?;
+        let rows = stmt
+            .query_map([], |r| {
+                let cfg_raw: String = r.get(4)?;
+                let config = serde_json::from_str(&cfg_raw).unwrap_or_else(|_| serde_json::json!({}));
+                Ok(crate::jobs::JobSourceConfig {
+                    id: r.get(0)?,
+                    kind: r.get(1)?,
+                    name: r.get(2)?,
+                    enabled: r.get::<_, i64>(3)? != 0,
+                    config,
+                    built_in: false,
+                    writable: false,
+                    created_at: r.get(5)?,
+                    updated_at: r.get(6)?,
+                })
+            })
+            .map_err(|e| format!("Failed to query job_sources: {e}"))?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("Failed to read job_source row: {e}"))
+    }
+
+    pub fn get_job_source(&self, id: &str) -> Result<Option<crate::jobs::JobSourceConfig>, String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, kind, name, enabled, config_json, created_at, updated_at
+                 FROM job_sources WHERE id = ?1",
+            )
+            .map_err(|e| format!("Failed to prepare get_job_source: {e}"))?;
+        let mut rows = stmt
+            .query_map(params![id], |r| {
+                let cfg_raw: String = r.get(4)?;
+                let config = serde_json::from_str(&cfg_raw).unwrap_or_else(|_| serde_json::json!({}));
+                Ok(crate::jobs::JobSourceConfig {
+                    id: r.get(0)?,
+                    kind: r.get(1)?,
+                    name: r.get(2)?,
+                    enabled: r.get::<_, i64>(3)? != 0,
+                    config,
+                    built_in: false,
+                    writable: false,
+                    created_at: r.get(5)?,
+                    updated_at: r.get(6)?,
+                })
+            })
+            .map_err(|e| format!("Failed to query job_source: {e}"))?;
+        match rows.next() {
+            Some(Ok(item)) => Ok(Some(item)),
+            Some(Err(e)) => Err(format!("Failed to read job_source: {e}")),
+            None => Ok(None),
+        }
+    }
+
+    pub fn insert_job_source(&self, src: &crate::jobs::JobSourceConfig) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let cfg_json = serde_json::to_string(&src.config).unwrap_or_else(|_| "{}".into());
+        conn.execute(
+            "INSERT INTO job_sources (id, kind, name, enabled, config_json, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                src.id,
+                src.kind,
+                src.name,
+                if src.enabled { 1 } else { 0 },
+                cfg_json,
+                src.created_at,
+                src.updated_at
+            ],
+        )
+        .map_err(|e| format!("Failed to insert job_source: {e}"))?;
+        Ok(())
+    }
+
+    pub fn update_job_source(&self, src: &crate::jobs::JobSourceConfig) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let cfg_json = serde_json::to_string(&src.config).unwrap_or_else(|_| "{}".into());
+        conn.execute(
+            "UPDATE job_sources SET name = ?2, enabled = ?3, config_json = ?4, updated_at = ?5 WHERE id = ?1",
+            params![
+                src.id,
+                src.name,
+                if src.enabled { 1 } else { 0 },
+                cfg_json,
+                src.updated_at
+            ],
+        )
+        .map_err(|e| format!("Failed to update job_source: {e}"))?;
+        Ok(())
+    }
+
+    pub fn delete_job_source(&self, id: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        conn.execute("DELETE FROM job_sources WHERE id = ?1", params![id])
+            .map_err(|e| format!("Failed to delete job_source: {e}"))?;
+        Ok(())
+    }
+
+    pub fn list_local_jobs(&self) -> Result<Vec<crate::jobs::JobItem>, String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, source_id, external_id, title, description, status, priority,
+                        labels_json, url, linked_bot_id, created_at, updated_at
+                 FROM jobs ORDER BY updated_at DESC",
+            )
+            .map_err(|e| format!("Failed to prepare list_local_jobs: {e}"))?;
+        let rows = stmt
+            .query_map([], |r| {
+                let status_raw: String = r.get(5)?;
+                let priority_raw: String = r.get(6)?;
+                let labels_raw: String = r.get(7)?;
+                let labels: Vec<String> = serde_json::from_str(&labels_raw).unwrap_or_default();
+                Ok(crate::jobs::JobItem {
+                    id: r.get(0)?,
+                    source_id: r.get(1)?,
+                    source_kind: "local".into(),
+                    source_name: "Local Todo".into(),
+                    external_id: r.get(2)?,
+                    title: r.get(3)?,
+                    description: r.get(4)?,
+                    status: crate::jobs::JobStatus::from_lossy(&status_raw),
+                    priority: crate::jobs::JobPriority::from_lossy(&priority_raw),
+                    labels,
+                    url: r.get(8)?,
+                    linked_bot_id: r.get(9)?,
+                    writable: true,
+                    created_at: r.get(10)?,
+                    updated_at: r.get(11)?,
+                })
+            })
+            .map_err(|e| format!("Failed to query jobs: {e}"))?;
+        rows.collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("Failed to read job row: {e}"))
+    }
+
+    pub fn get_job(&self, id: &str) -> Result<Option<crate::jobs::JobItem>, String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, source_id, external_id, title, description, status, priority,
+                        labels_json, url, linked_bot_id, created_at, updated_at
+                 FROM jobs WHERE id = ?1",
+            )
+            .map_err(|e| format!("Failed to prepare get_job: {e}"))?;
+        let mut rows = stmt
+            .query_map(params![id], |r| {
+                let status_raw: String = r.get(5)?;
+                let priority_raw: String = r.get(6)?;
+                let labels_raw: String = r.get(7)?;
+                let labels: Vec<String> = serde_json::from_str(&labels_raw).unwrap_or_default();
+                Ok(crate::jobs::JobItem {
+                    id: r.get(0)?,
+                    source_id: r.get(1)?,
+                    source_kind: "local".into(),
+                    source_name: "Local Todo".into(),
+                    external_id: r.get(2)?,
+                    title: r.get(3)?,
+                    description: r.get(4)?,
+                    status: crate::jobs::JobStatus::from_lossy(&status_raw),
+                    priority: crate::jobs::JobPriority::from_lossy(&priority_raw),
+                    labels,
+                    url: r.get(8)?,
+                    linked_bot_id: r.get(9)?,
+                    writable: true,
+                    created_at: r.get(10)?,
+                    updated_at: r.get(11)?,
+                })
+            })
+            .map_err(|e| format!("Failed to query job: {e}"))?;
+        match rows.next() {
+            Some(Ok(item)) => Ok(Some(item)),
+            Some(Err(e)) => Err(format!("Failed to read job: {e}")),
+            None => Ok(None),
+        }
+    }
+
+    pub fn insert_job(&self, job: &crate::jobs::JobItem) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let labels_json = serde_json::to_string(&job.labels).unwrap_or_else(|_| "[]".into());
+        conn.execute(
+            "INSERT INTO jobs (id, source_id, external_id, title, description, status, priority, labels_json, url, linked_bot_id, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            params![
+                job.id,
+                job.source_id,
+                job.external_id,
+                job.title,
+                job.description,
+                job.status.as_str(),
+                job.priority.as_str(),
+                labels_json,
+                job.url,
+                job.linked_bot_id,
+                job.created_at,
+                job.updated_at
+            ],
+        )
+        .map_err(|e| format!("Failed to insert job: {e}"))?;
+        Ok(())
+    }
+
+    pub fn update_job(&self, job: &crate::jobs::JobItem) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let labels_json = serde_json::to_string(&job.labels).unwrap_or_else(|_| "[]".into());
+        conn.execute(
+            "UPDATE jobs SET title = ?2, description = ?3, status = ?4, priority = ?5, labels_json = ?6, linked_bot_id = ?7, updated_at = ?8 WHERE id = ?1",
+            params![
+                job.id,
+                job.title,
+                job.description,
+                job.status.as_str(),
+                job.priority.as_str(),
+                labels_json,
+                job.linked_bot_id,
+                job.updated_at
+            ],
+        )
+        .map_err(|e| format!("Failed to update job: {e}"))?;
+        Ok(())
+    }
+
+    pub fn delete_job(&self, id: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        conn.execute("DELETE FROM jobs WHERE id = ?1", params![id])
+            .map_err(|e| format!("Failed to delete job: {e}"))?;
+        Ok(())
+    }
 }
 
 #[cfg(test)]

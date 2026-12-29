@@ -10,6 +10,11 @@ import type {
   BrowserAction,
   CreateBotRequest,
   DeviceNode,
+  JobItem,
+  JobPriority,
+  JobSourceConfig,
+  JobsListResponse,
+  JobStatus,
   MergeResult,
   NormalizedRect,
   ServerEvent,
@@ -1428,6 +1433,124 @@ export function useDaemon() {
     [apiFetch, readJsonSafe]
   )
 
+  const fetchJobs = useCallback(async (): Promise<JobsListResponse> => {
+    const res = await apiFetch('/api/jobs')
+    const data = await readJsonSafe(res, 'Failed to load jobs')
+    return data as unknown as JobsListResponse
+  }, [apiFetch, readJsonSafe])
+
+  const createJob = useCallback(
+    async (req: {
+      title: string
+      description?: string
+      priority?: JobPriority
+    }): Promise<JobItem> => {
+      const res = await apiFetch('/api/jobs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(req)
+      })
+      const data = await readJsonSafe(res, 'Failed to create job')
+      return data as unknown as JobItem
+    },
+    [apiFetch, readJsonSafe]
+  )
+
+  const updateJob = useCallback(
+    async (
+      id: string,
+      req: { status?: JobStatus; priority?: JobPriority; title?: string }
+    ): Promise<JobItem> => {
+      const res = await apiFetch(`/api/jobs/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(req)
+      })
+      const data = await readJsonSafe(res, 'Failed to update job')
+      return data as unknown as JobItem
+    },
+    [apiFetch, readJsonSafe]
+  )
+
+  const deleteJob = useCallback(
+    async (id: string): Promise<void> => {
+      const res = await apiFetch(`/api/jobs/${encodeURIComponent(id)}`, {
+        method: 'DELETE'
+      })
+      await readJsonSafe(res, 'Failed to delete job')
+    },
+    [apiFetch, readJsonSafe]
+  )
+
+  const dispatchJob = useCallback(
+    async (
+      job: JobItem,
+      opts?: { parent_bot_id?: string | null; repo_path?: string | null }
+    ): Promise<{ botId?: string }> => {
+      const res = await apiFetch(
+        `/api/jobs/${encodeURIComponent(job.id)}/dispatch`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            title: job.title,
+            description: job.description,
+            parent_bot_id: opts?.parent_bot_id ?? null,
+            repo_path: opts?.repo_path ?? null
+          })
+        }
+      )
+      const data = await readJsonSafe(res, 'Failed to dispatch job')
+      const bot = data?.bot as { id?: string } | undefined
+      return { botId: bot?.id }
+    },
+    [apiFetch, readJsonSafe]
+  )
+
+  const createJobSource = useCallback(
+    async (req: {
+      kind: string
+      name: string
+      enabled?: boolean
+      config: Record<string, unknown>
+    }): Promise<JobSourceConfig> => {
+      const res = await apiFetch('/api/job-sources', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(req)
+      })
+      const data = await readJsonSafe(res, 'Failed to connect job provider')
+      return data as unknown as JobSourceConfig
+    },
+    [apiFetch, readJsonSafe]
+  )
+
+  const updateJobSource = useCallback(
+    async (
+      id: string,
+      req: { enabled?: boolean; name?: string }
+    ): Promise<JobSourceConfig> => {
+      const res = await apiFetch(`/api/job-sources/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(req)
+      })
+      const data = await readJsonSafe(res, 'Failed to update job provider')
+      return data as unknown as JobSourceConfig
+    },
+    [apiFetch, readJsonSafe]
+  )
+
+  const deleteJobSource = useCallback(
+    async (id: string): Promise<void> => {
+      const res = await apiFetch(`/api/job-sources/${encodeURIComponent(id)}`, {
+        method: 'DELETE'
+      })
+      await readJsonSafe(res, 'Failed to delete job provider')
+    },
+    [apiFetch, readJsonSafe]
+  )
+
   return {
     connected,
     snapshotLoaded,
@@ -1448,6 +1571,14 @@ export function useDaemon() {
     refreshAccountUsage,
     fetchBotDispatches,
     sendDispatchFollowUp,
+    fetchJobs,
+    createJob,
+    updateJob,
+    deleteJob,
+    dispatchJob,
+    createJobSource,
+    updateJobSource,
+    deleteJobSource,
     fetchBotMemory,
     saveBotMemoryFile,
     deleteBotMemoryFile,

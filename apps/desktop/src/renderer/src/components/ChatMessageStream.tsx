@@ -155,11 +155,37 @@ function annotateArtifactCodeHtml(html: string): string {
   })
 }
 
+const MARKDOWN_HTML_CACHE_MAX = 512
+const markdownHtmlCache = new Map<string, string>()
+
+function renderCachedMarkdownHtml(content: string, annotateArtifacts: boolean): string {
+  const key = `${annotateArtifacts ? '1' : '0'}:${content}`
+  const hit = markdownHtmlCache.get(key)
+  if (hit !== undefined) {
+    // Refresh insertion order for LRU behavior
+    markdownHtmlCache.delete(key)
+    markdownHtmlCache.set(key, hit)
+    return hit
+  }
+  const rawHtml = marked.parse(content, { gfm: true, breaks: true })
+  const safe = sanitizeHtml(typeof rawHtml === 'string' ? rawHtml : '')
+  const rendered = annotateArtifacts ? annotateArtifactCodeHtml(safe) : safe
+  markdownHtmlCache.set(key, rendered)
+  if (markdownHtmlCache.size > MARKDOWN_HTML_CACHE_MAX) {
+    const oldestKey = markdownHtmlCache.keys().next().value
+    if (oldestKey !== undefined) {
+      markdownHtmlCache.delete(oldestKey)
+    }
+  }
+  return rendered
+}
+
 const MarkdownContent: React.FC<{
   text: string
   onOpenArtifact?: (target: string) => void
-}> = ({ text, onOpenArtifact }) => {
+}> = React.memo(({ text, onOpenArtifact }) => {
   const blocks = useMemo(() => splitMarkdownBlocks(text), [text])
+  const annotateArtifacts = Boolean(onOpenArtifact)
 
   const handleContainerClick = (e: React.MouseEvent<HTMLDivElement>) => {
     if (!onOpenArtifact) return
@@ -209,9 +235,7 @@ const MarkdownContent: React.FC<{
             />
           )
         }
-        const rawHtml = marked.parse(block.content, { gfm: true, breaks: true })
-        const safe = sanitizeHtml(typeof rawHtml === 'string' ? rawHtml : '')
-        const annotated = onOpenArtifact ? annotateArtifactCodeHtml(safe) : safe
+        const annotated = renderCachedMarkdownHtml(block.content, annotateArtifacts)
         return (
           <div
             key={idx}
@@ -222,7 +246,8 @@ const MarkdownContent: React.FC<{
       })}
     </div>
   )
-}
+})
+MarkdownContent.displayName = 'MarkdownContent'
 
 /**
  * Classifies whether a non-user step is a compact tool/activity trace (collapsible card)
@@ -850,6 +875,7 @@ interface ChatMessageStreamProps {
   stepsTotal?: number
   stepsHasMore?: boolean
   loadingOlderSteps?: boolean
+  olderStepsError?: boolean
   onLoadOlderSteps?: () => Promise<void>
   onFetchStep?: (stepId: string) => Promise<BotTimelineStep | null>
   streamingThought?: string | null
@@ -869,6 +895,7 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = ({
   stepsTotal,
   stepsHasMore,
   loadingOlderSteps,
+  olderStepsError,
   onLoadOlderSteps,
   onFetchStep,
   streamingThought,
@@ -949,25 +976,25 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = ({
 
   return (
     <>
-      {stepsHasMore && onLoadOlderSteps && (
+      {stepsHasMore && loadingOlderSteps && (
+        <div className="flex justify-center py-1 text-[11px] text-neutral-400 dark:text-neutral-500">
+          <span className="inline-flex items-center gap-1.5">
+            <Loader2 className="h-3 w-3 animate-spin" />
+            Loading earlier messages…
+          </span>
+        </div>
+      )}
+
+      {stepsHasMore && olderStepsError && !loadingOlderSteps && onLoadOlderSteps && (
         <div className="flex justify-center py-1">
           <button
             type="button"
-            disabled={loadingOlderSteps}
             onClick={() => void onLoadOlderSteps()}
-            className="inline-flex items-center gap-1.5 rounded-full border border-black/[0.08] bg-[#FAFAFA] px-3 py-1 text-[11px] font-medium text-neutral-600 transition-colors hover:bg-black/[0.04] hover:text-neutral-950 disabled:opacity-50 dark:border-white/[0.1] dark:bg-[#141417] dark:text-neutral-300 dark:hover:bg-white/[0.08] dark:hover:text-white"
+            className="inline-flex items-center gap-1.5 rounded-full border border-rose-200/80 bg-rose-50/80 px-3 py-1 text-[11px] font-medium text-rose-700 transition-colors hover:bg-rose-100 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300 dark:hover:bg-rose-500/20"
           >
-            {loadingOlderSteps ? (
-              <>
-                <Loader2 className="h-3 w-3 animate-spin" />
-                Loading earlier messages…
-              </>
-            ) : (
-              <>
-                Load earlier messages
-                {remainingOlderCount ? ` (${remainingOlderCount} more)` : ''}
-              </>
-            )}
+            <RotateCcw className="h-3 w-3" />
+            Retry loading earlier messages
+            {remainingOlderCount ? ` (${remainingOlderCount} more)` : ''}
           </button>
         </div>
       )}
@@ -994,7 +1021,15 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = ({
           const isRewinding = ckpt && rewindingId === ckpt.id
 
           return (
-            <div key={step.id} className="group flex min-w-0 flex-col items-end gap-1">
+            <div
+              key={step.id}
+              style={
+                !isLastItem
+                  ? { contentVisibility: 'auto', containIntrinsicSize: '0 72px' }
+                  : undefined
+              }
+              className="group flex min-w-0 flex-col items-end gap-1"
+            >
               <div className="flex max-w-[84%] min-w-0 flex-col gap-2 overflow-hidden rounded-2xl rounded-tr-sm bg-neutral-950 px-4 py-2.5 text-sm text-white shadow-xs selection:bg-white/30 selection:text-white dark:bg-neutral-100 dark:text-neutral-950 dark:selection:bg-neutral-900/25 dark:selection:text-neutral-950">
                 {step.attachments && step.attachments.length > 0 && (
                   <div className="flex flex-wrap gap-1.5">
@@ -1102,7 +1137,15 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = ({
         const isError = step.kind === 'error'
 
         return (
-          <div key={step.id} className="flex min-w-0 items-start gap-3">
+          <div
+            key={step.id}
+            style={
+              !isLastItem
+                ? { contentVisibility: 'auto', containIntrinsicSize: '0 96px' }
+                : undefined
+            }
+            className="flex min-w-0 items-start gap-3"
+          >
             <div
               className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border ${
                 isError

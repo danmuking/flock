@@ -716,15 +716,32 @@ export const BotStage: React.FC<BotStageProps> = ({
   }
 
   const [loadingOlderSteps, setLoadingOlderSteps] = useState(false)
-  const handleLoadOlderSteps = async () => {
+  const [olderStepsError, setOlderStepsError] = useState(false)
+  const [showJumpToBottom, setShowJumpToBottom] = useState(false)
+  const autoLoadCountByBotRef = useRef<Record<string, number>>({})
+  const MAX_AUTO_LOAD_PAGES = 5
+  const isBotActive =
+    bot.status === 'thinking' ||
+    bot.status === 'coding' ||
+    bot.status === 'inspecting_ui'
+
+  const handleLoadOlderSteps = async (isManualRetry = false) => {
     if (!onLoadOlderSteps || loadingOlderSteps || !bot.steps_has_more) return
     const el = chatScrollRef.current
     const prevScrollHeight = el?.scrollHeight ?? 0
     const prevScrollTop = el?.scrollTop ?? 0
     setLoadingOlderSteps(true)
+    if (isManualRetry) {
+      setOlderStepsError(false)
+    }
     try {
       const loaded = await onLoadOlderSteps()
-      if (loaded && el) {
+      if (!loaded) {
+        setOlderStepsError(true)
+        return
+      }
+      setOlderStepsError(false)
+      if (el) {
         window.requestAnimationFrame(() => {
           const delta = el.scrollHeight - prevScrollHeight
           if (delta > 0) {
@@ -733,9 +750,58 @@ export const BotStage: React.FC<BotStageProps> = ({
           }
         })
       }
+    } catch {
+      setOlderStepsError(true)
     } finally {
       setLoadingOlderSteps(false)
     }
+  }
+
+  // Reset error flag and update jump-to-bottom visibility when switching bots
+  useEffect(() => {
+    setOlderStepsError(false)
+    const el = chatScrollRef.current
+    if (!el) {
+      setShowJumpToBottom(false)
+      return
+    }
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight
+    setShowJumpToBottom(distFromBottom > 240)
+  }, [bot.id, centerTab])
+
+  // Row 47: Bounded auto-load of earlier steps on Bot open/switch when idle
+  useEffect(() => {
+    if (centerTab !== 'chat') return
+    if (!onLoadOlderSteps || !bot.steps_has_more || loadingOlderSteps || olderStepsError) return
+    if (isBotActive) return
+    const count = autoLoadCountByBotRef.current[bot.id] ?? 0
+    if (count >= MAX_AUTO_LOAD_PAGES) return
+    autoLoadCountByBotRef.current[bot.id] = count + 1
+    void handleLoadOlderSteps(false)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bot.id, centerTab, bot.steps_has_more, bot.steps.length, isBotActive, olderStepsError, loadingOlderSteps])
+
+  // Row 54: Cmd+ArrowDown / Ctrl+End jumps smoothly to the bottom of the chat stream
+  useEffect(() => {
+    if (centerTab !== 'chat') return
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey && e.key === 'ArrowDown') || (e.ctrlKey && e.key === 'End')) {
+        const el = chatScrollRef.current
+        if (!el) return
+        e.preventDefault()
+        el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+        setShowJumpToBottom(false)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [centerTab])
+
+  const scrollToChatBottom = () => {
+    const el = chatScrollRef.current
+    if (!el) return
+    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
+    setShowJumpToBottom(false)
   }
 
   const [isMultilineComposer, setIsMultilineComposer] = useState(false)
@@ -1199,9 +1265,23 @@ export const BotStage: React.FC<BotStageProps> = ({
               <div
                 ref={chatScrollRef}
                 onScroll={(e) => {
-                  scrollTopByBotRef.current[bot.id] = e.currentTarget.scrollTop
+                  const el = e.currentTarget
+                  scrollTopByBotRef.current[bot.id] = el.scrollTop
+                  const distFromBottom =
+                    el.scrollHeight - el.scrollTop - el.clientHeight
+                  setShowJumpToBottom(distFromBottom > 240)
+                  if (
+                    el.scrollTop < 160 &&
+                    !isBotActive &&
+                    bot.steps_has_more &&
+                    !loadingOlderSteps &&
+                    !olderStepsError &&
+                    onLoadOlderSteps
+                  ) {
+                    void handleLoadOlderSteps(false)
+                  }
                 }}
-                className="flex-1 overflow-x-hidden overflow-y-auto px-6 py-6"
+                className="relative flex-1 overflow-x-hidden overflow-y-auto px-6 py-6"
               >
                 <div className="mx-auto flex w-full max-w-3xl min-w-0 flex-col gap-4">
                   {/* Goal Context Header Card (hidden for newly created Idle Bots until first message) */}
@@ -1255,7 +1335,8 @@ export const BotStage: React.FC<BotStageProps> = ({
                     stepsTotal={bot.steps_total}
                     stepsHasMore={Boolean(bot.steps_has_more)}
                     loadingOlderSteps={loadingOlderSteps}
-                    onLoadOlderSteps={handleLoadOlderSteps}
+                    olderStepsError={olderStepsError}
+                    onLoadOlderSteps={() => handleLoadOlderSteps(true)}
                     onFetchStep={onFetchStep}
                     streamingThought={bot.streaming_thought}
                     streamingReply={bot.streaming_reply}
@@ -1305,7 +1386,18 @@ export const BotStage: React.FC<BotStageProps> = ({
               </div>
 
               {/* Anchored Center AI Composer */}
-              <div className="shrink-0 border-t border-black/[0.06] bg-white px-6 pb-5 pt-3 dark:border-white/[0.06] dark:bg-[#09090B]">
+              <div className="relative shrink-0 border-t border-black/[0.06] bg-white px-6 pb-5 pt-3 dark:border-white/[0.06] dark:bg-[#09090B]">
+                {showJumpToBottom && (
+                  <button
+                    type="button"
+                    onClick={scrollToChatBottom}
+                    title="Jump to bottom (⌘↓ / Ctrl+End)"
+                    className="absolute -top-9 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1 rounded-full border border-black/[0.1] bg-white/95 px-3 py-1 text-[11px] font-medium text-neutral-700 shadow-sm backdrop-blur-sm transition-colors hover:bg-neutral-50 hover:text-neutral-950 dark:border-white/[0.12] dark:bg-[#18181B]/95 dark:text-neutral-200 dark:hover:bg-[#222226] dark:hover:text-white"
+                  >
+                    <ChevronDown className="h-3.5 w-3.5" />
+                    Jump to bottom
+                  </button>
+                )}
                 <div className="mx-auto w-full max-w-3xl">
                   {/* Cursor-style Pinned Delegated Tasks Bar */}
                   <PinnedTasksBar
@@ -1530,7 +1622,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                   )}
 
                   {/* Subtle Folder & Git Branch Strip */}
-                  <div className="mb-1 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 px-1 text-[11px] text-neutral-400 dark:text-neutral-500">
+                  <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5 px-2 text-[11px] leading-none text-neutral-400 dark:text-neutral-500">
                     <div className="flex min-w-0 max-w-full items-center gap-1.5 font-mono">
                       <span
                         className="inline-flex min-w-0 items-center gap-1 text-neutral-500 dark:text-neutral-400"
@@ -1714,19 +1806,19 @@ export const BotStage: React.FC<BotStageProps> = ({
                       )}
                     </div>
 
-                    <div className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       {(bot.diff_files ?? 0) > 0 && (
-                        <span className="shrink-0 font-mono text-[10px]">
+                        <span className="inline-flex shrink-0 items-center gap-1 rounded-md px-1 py-0.5 font-mono text-[10px]">
                           <span className="text-emerald-600 dark:text-emerald-400">
                             +{bot.diff_additions ?? 0}
-                          </span>{' '}
+                          </span>
                           <span className="text-rose-600 dark:text-rose-400">
                             -{bot.diff_deletions ?? 0}
                           </span>
                         </span>
                       )}
 
-                      {/* Interactive Context Usage Indicator & Context Window / Reasoning Effort Popover */}
+                      {/* Interactive Context Usage Ring Indicator & Context Window / Reasoning Effort Popover */}
                       {bot.runtime !== 'shell' && (() => {
                         const reported = bot.context_tokens ?? 0
                         const cap = bot.context_window ?? 200000
@@ -1745,10 +1837,20 @@ export const BotStage: React.FC<BotStageProps> = ({
                                 ) / 4
                               )
                         const isEstimated = reported === 0 && estimated > 0
-                        const pct = Math.min(
-                          100,
-                          Math.round((estimated / Math.max(1, cap)) * 100)
+                        const rawPct = Math.round(
+                          (estimated / Math.max(1, cap)) * 100
                         )
+                        const pct = Math.min(100, rawPct)
+                        const radius = 5.5
+                        const circumference = 2 * Math.PI * radius
+                        const strokeDashoffset =
+                          circumference * (1 - pct / 100)
+                        const ringColor =
+                          pct >= 95
+                            ? 'text-rose-500'
+                            : pct >= 80
+                              ? 'text-amber-500'
+                              : 'text-neutral-700 dark:text-neutral-200'
                         const fmt = (n: number) =>
                           n >= 1_000_000
                             ? `${(n / 1_000_000).toFixed(n % 1_000_000 === 0 ? 0 : 1)}M`
@@ -1757,36 +1859,53 @@ export const BotStage: React.FC<BotStageProps> = ({
                               : String(n)
                         const prefix = isEstimated ? '~' : ''
                         return (
-                          <div className="relative">
+                          <div className="relative flex items-center gap-1">
                             <button
                               type="button"
                               onClick={() =>
                                 setContextPopoverOpen((open) => !open)
                               }
-                              className={`inline-flex items-center gap-1.5 rounded-md px-1.5 py-0.5 font-mono text-[10px] font-medium transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08] ${
-                                pct >= 80
-                                  ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                                  : 'text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-100'
+                              className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 font-mono text-[10px] font-medium transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08] ${
+                                pct >= 95
+                                  ? 'bg-rose-500/12 text-rose-700 dark:text-rose-300'
+                                  : pct >= 80
+                                    ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                    : 'text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-100'
                               }`}
                               title={
                                 isEstimated
-                                  ? `Estimated context usage: ~${estimated.toLocaleString()} / ${cap.toLocaleString()} tokens (${pct}%). Click to adjust context window or reasoning effort.`
-                                  : `Context usage: ${estimated.toLocaleString()} / ${cap.toLocaleString()} tokens (${pct}%). Click to adjust context window or reasoning effort.`
+                                  ? `Estimated context usage: ~${estimated.toLocaleString()} / ${cap.toLocaleString()} tokens (${pct}%). Click to adjust context window or compact.`
+                                  : `Context usage: ${estimated.toLocaleString()} / ${cap.toLocaleString()} tokens (${pct}%). Click to adjust context window or compact.`
                               }
                             >
-                              <span className="h-1 w-7 overflow-hidden rounded-full bg-black/[0.08] dark:bg-white/[0.12]">
-                                <span
-                                  className={`block h-full rounded-full transition-all ${
-                                    pct >= 80
-                                      ? 'bg-amber-500'
-                                      : 'bg-neutral-600 dark:bg-neutral-300'
-                                  }`}
-                                  style={{
-                                    width: `${Math.max(pct, estimated > 0 ? 4 : 0)}%`
-                                  }}
+                              <svg
+                                viewBox="0 0 16 16"
+                                className="h-3.5 w-3.5 shrink-0 -rotate-90"
+                                aria-hidden="true"
+                              >
+                                <circle
+                                  cx="8"
+                                  cy="8"
+                                  r={radius}
+                                  fill="none"
+                                  stroke="currentColor"
+                                  strokeWidth="2"
+                                  className="text-black/[0.12] dark:text-white/[0.16]"
                                 />
-                              </span>
-                              <span>
+                                <circle
+                                  cx="8"
+                                  cy="8"
+                                  r={radius}
+                                  fill="none"
+                                  stroke="currentColor"
+                                  strokeWidth="2"
+                                  strokeLinecap="round"
+                                  strokeDasharray={circumference}
+                                  strokeDashoffset={strokeDashoffset}
+                                  className={`transition-all duration-300 ${ringColor}`}
+                                />
+                              </svg>
+                              <span className="whitespace-nowrap">
                                 {prefix}
                                 {fmt(estimated)}/{fmt(cap)} · {pct}%
                               </span>
@@ -1796,6 +1915,32 @@ export const BotStage: React.FC<BotStageProps> = ({
                                 </span>
                               )}
                             </button>
+
+                            {pct >= 90 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  void onCompact()
+                                    .then(() =>
+                                      flashToast(
+                                        'Context compacted into a fresh session'
+                                      )
+                                    )
+                                    .catch((err) =>
+                                      flashToast(
+                                        err instanceof Error
+                                          ? err.message
+                                          : 'Compact failed'
+                                      )
+                                    )
+                                }}
+                                className="inline-flex shrink-0 items-center gap-1 rounded-md bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-medium text-rose-700 transition-colors hover:bg-rose-500/25 dark:text-rose-300"
+                                title="Context limit reached — click to compact now"
+                              >
+                                <Sparkles className="h-2.5 w-2.5" />
+                                Compact
+                              </button>
+                            )}
 
                             {contextPopoverOpen && (
                               <>
@@ -2303,9 +2448,12 @@ export const BotStage: React.FC<BotStageProps> = ({
                           )
                           const el = e.target
                           el.style.height = 'auto'
-                          el.style.height = `${Math.min(el.scrollHeight, 144)}px`
+                          const capped = Math.min(el.scrollHeight, 160)
+                          el.style.height = `${capped}px`
+                          el.style.overflowY =
+                            el.scrollHeight > 160 ? 'auto' : 'hidden'
                           setIsMultilineComposer(
-                            e.target.value.includes('\n') || el.scrollHeight > 44
+                            e.target.value.includes('\n') || el.scrollHeight > 40
                           )
                         }}
                         onKeyDown={(e) => {
@@ -2368,10 +2516,10 @@ export const BotStage: React.FC<BotStageProps> = ({
                           }
                         }}
                         placeholder={`Message ${bot.name}…`}
-                        className={`max-h-36 min-h-[32px] resize-none bg-transparent text-sm leading-5 text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:text-neutral-100 dark:placeholder:text-neutral-500 ${
+                        className={`max-h-40 min-h-[34px] resize-none overflow-x-hidden break-words bg-transparent text-sm leading-5 text-neutral-900 placeholder:text-neutral-400 focus:outline-none [overflow-wrap:anywhere] dark:text-neutral-100 dark:placeholder:text-neutral-500 ${
                           isMultilineComposer || chatInput.includes('\n')
-                            ? 'order-first basis-full px-1.5 pb-1 pt-0.5'
-                            : 'flex-1 py-1.5'
+                            ? 'order-first w-full basis-full px-2 pb-2.5 pt-1'
+                            : 'min-w-0 flex-1 py-1.5'
                         }`}
                       />
 

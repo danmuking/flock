@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex};
 
 use base64::Engine;
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use portable_pty::{native_pty_system, MasterPty, PtySize};
 use tokio::sync::{broadcast, RwLock};
 use tracing::{error, info, warn};
@@ -54,6 +54,8 @@ struct LiveBotEntry {
     notified_parent: bool,
     /// Tracks whether the Lead Coordinator preamble has already been injected for the current mode.
     lead_preamble_injected: bool,
+    /// Cooldown timestamp for automatic context compaction when reaching >=100% capacity (Row 62).
+    last_auto_compact_at: Option<DateTime<Utc>>,
     /// Digest of the MCP server set delivered to the active ACP session (for targeted hot-reconnect).
     mcp_digest: Option<String>,
 }
@@ -112,6 +114,7 @@ impl BotManager {
                             dispatch_id: format!("disp-{}", &Uuid::new_v4().to_string()[..8]),
                             notified_parent: already_done,
                             lead_preamble_injected: had_steps,
+                            last_auto_compact_at: None,
                             mcp_digest: None,
                         },
                     );
@@ -502,6 +505,7 @@ impl BotManager {
                     dispatch_id: format!("disp-{}", &Uuid::new_v4().to_string()[..8]),
                     notified_parent: false,
                     lead_preamble_injected: false,
+                    last_auto_compact_at: None,
                     mcp_digest: None,
                 },
             );
@@ -2466,6 +2470,9 @@ impl BotManager {
                 entry.state.streaming_thought.clone(),
                 entry.state.streaming_reply.clone(),
                 entry.state.context_tokens,
+                entry.state.runtime != AgentRuntime::Shell
+                    && entry.state.context_window > 0
+                    && entry.state.context_tokens >= entry.state.context_window,
             )
         };
         let _ = self.events.send(ServerEvent::BotStreamDraft {
@@ -2474,6 +2481,43 @@ impl BotManager {
             streaming_reply: payload.1,
             context_tokens: payload.2,
         });
+        if payload.3 {
+            let mgr = self.clone();
+            let id = bot_id.to_string();
+            tokio::spawn(async move {
+                let _ = mgr.maybe_auto_compact(&id).await;
+            });
+        }
+    }
+
+    /// Triggers automatic context compaction when `context_tokens >= context_window`
+    /// with a 60-second per-Bot cooldown to avoid compaction loops (Row 62).
+    pub async fn maybe_auto_compact(&self, bot_id: &str) -> bool {
+        let should_compact = {
+            let mut map = self.bots.write().await;
+            let Some(entry) = map.get_mut(bot_id) else {
+                return false;
+            };
+            if entry.state.runtime == AgentRuntime::Shell
+                || entry.state.context_window == 0
+                || entry.state.context_tokens < entry.state.context_window
+            {
+                return false;
+            }
+            let now = Utc::now();
+            if entry
+                .last_auto_compact_at
+                .is_some_and(|prev| (now - prev).num_seconds() < 60)
+            {
+                return false;
+            }
+            entry.last_auto_compact_at = Some(now);
+            true
+        };
+        if !should_compact {
+            return false;
+        }
+        self.compact_bot(bot_id).await.is_ok()
     }
 
     /// Drains the next queued user prompt (FIFO) if any; otherwise drains parked orchestration mail.
@@ -4225,6 +4269,7 @@ impl BotManager {
                         dispatch_id: format!("disp-{}", &Uuid::new_v4().to_string()[..8]),
                         notified_parent: true,
                         lead_preamble_injected: true,
+                        last_auto_compact_at: None,
                         mcp_digest: None,
                     },
                 );
@@ -6731,6 +6776,87 @@ mod tests {
             normalize_requested_bot_name("Auth Reviewer", "Investigate WS flicker"),
             "Auth Reviewer"
         );
+    }
+
+    #[tokio::test]
+    async fn row62_maybe_auto_compact_triggers_at_threshold_respects_cooldown_and_skips_shell() {
+        let store = Arc::new(Storage::open_in_memory().unwrap());
+        let manager = BotManager::new(store, 17420);
+
+        let bot = manager
+            .create_bot(CreateBotRequest {
+                name: Some("Compact-Test".into()),
+                goal: String::new(),
+                runtime: Some(AgentRuntime::Simulated),
+                model: None,
+                context_window: Some(1000),
+                reasoning_effort: None,
+                sandbox_mode: None,
+                coordinator_mode: None,
+                parent_bot_id: None,
+                depends_on: vec![],
+                repo_path: Some(".".into()),
+                preview_url: None,
+                command: None,
+                enable_cdp: Some(false),
+                node_id: None,
+            })
+            .await
+            .unwrap();
+
+        // Below threshold -> does not compact
+        {
+            let mut map = manager.bots.write().await;
+            let entry = map.get_mut(&bot.id).unwrap();
+            entry.state.context_tokens = 800;
+            entry.state.context_window = 1000;
+        }
+        assert!(!manager.maybe_auto_compact(&bot.id).await);
+
+        // At/above threshold -> compacts once
+        {
+            let mut map = manager.bots.write().await;
+            let entry = map.get_mut(&bot.id).unwrap();
+            entry.state.context_tokens = 1000;
+        }
+        assert!(manager.maybe_auto_compact(&bot.id).await);
+
+        // Within 60s cooldown -> skipped even if tokens rise again
+        {
+            let mut map = manager.bots.write().await;
+            let entry = map.get_mut(&bot.id).unwrap();
+            entry.state.context_tokens = 1200;
+        }
+        assert!(!manager.maybe_auto_compact(&bot.id).await);
+
+        // Shell runtime -> always skipped
+        let shell_bot = manager
+            .create_bot(CreateBotRequest {
+                name: Some("Shell-NoCompact".into()),
+                goal: String::new(),
+                runtime: Some(AgentRuntime::Shell),
+                model: None,
+                context_window: Some(1000),
+                reasoning_effort: None,
+                sandbox_mode: None,
+                coordinator_mode: None,
+                parent_bot_id: None,
+                depends_on: vec![],
+                repo_path: Some(".".into()),
+                preview_url: None,
+                command: None,
+                enable_cdp: Some(false),
+                node_id: None,
+            })
+            .await
+            .unwrap();
+        {
+            let mut map = manager.bots.write().await;
+            let entry = map.get_mut(&shell_bot.id).unwrap();
+            entry.state.context_tokens = 1000;
+            entry.state.context_window = 1000;
+        }
+        assert!(!manager.maybe_auto_compact(&shell_bot.id).await);
     }
 }
 

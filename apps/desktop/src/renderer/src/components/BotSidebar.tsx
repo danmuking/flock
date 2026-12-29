@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useMemo, useState } from 'react'
 import {
   AlertTriangle,
   Bot,
@@ -6,21 +6,100 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
-  GitFork,
+  Code2,
+  Cpu,
   Minimize2,
   Moon,
+  MousePointer2,
   PanelLeft,
   Plus,
   Radio,
   Search,
   Settings,
-  Shield,
+  Sparkles,
   Sun,
+  Terminal,
   Trash2,
+  Wrench,
   X
 } from 'lucide-react'
-import type { BotState, BotStatus, DeviceNode } from '../types/protocol'
+import type { AgentRuntime, BotState, BotStatus, DeviceNode } from '../types/protocol'
 import { TaskStatusIcon } from './TaskPanel'
+
+const MAX_VISIBLE_CHILD_TASKS = 5
+const BOT_ORDER_STORAGE_KEY = 'flock:bot_manual_order'
+
+const RuntimeCliIcon: React.FC<{ runtime: AgentRuntime; className?: string }> = ({
+  runtime,
+  className = 'h-3 w-3 shrink-0 text-neutral-500 dark:text-neutral-400'
+}) => {
+  switch (runtime) {
+    case 'claude_code':
+      return <Sparkles className={className} />
+    case 'codebuddy':
+      return <Bot className={className} />
+    case 'codex':
+      return <Code2 className={className} />
+    case 'cursor_cli':
+      return <MousePointer2 className={className} />
+    case 'gemini_cli':
+    case 'antigravity':
+      return <Cpu className={className} />
+    case 'open_code':
+    case 'aider':
+      return <Wrench className={className} />
+    case 'shell':
+      return <Terminal className={className} />
+    default:
+      return <Bot className={className} />
+  }
+}
+
+function childTaskSortWeight(status: BotStatus): number {
+  if (
+    status === 'thinking' ||
+    status === 'coding' ||
+    status === 'inspecting_ui'
+  ) {
+    return 0
+  }
+  if (status === 'needs_input' || status === 'queued') {
+    return 1
+  }
+  return 2
+}
+
+function deriveBotStatus(
+  ownStatus: BotStatus,
+  directChildren: BotState[]
+): BotStatus {
+  if (
+    directChildren.some(
+      (c) =>
+        c.status === 'thinking' ||
+        c.status === 'coding' ||
+        c.status === 'inspecting_ui'
+    )
+  ) {
+    return 'coding'
+  }
+  if (directChildren.some((c) => c.status === 'needs_input')) {
+    return 'needs_input'
+  }
+  return ownStatus
+}
+
+function loadManualOrder(): string[] {
+  try {
+    const raw = window.localStorage.getItem(BOT_ORDER_STORAGE_KEY)
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === 'string')
+      : []
+  } catch {
+    return []
+  }
+}
 
 interface BotSidebarProps {
   bots: BotState[]
@@ -107,24 +186,6 @@ const STATUS_DOT: Record<
   }
 }
 
-function formatDuration(
-  createdAt: string,
-  updatedAt: string,
-  active: boolean,
-  nowMs: number
-): string {
-  const start = Date.parse(createdAt)
-  if (Number.isNaN(start)) return ''
-  const end = active ? nowMs : Date.parse(updatedAt) || nowMs
-  const secs = Math.max(0, Math.floor((end - start) / 1000))
-  if (secs < 60) return `${secs}s`
-  const mins = Math.floor(secs / 60)
-  const rem = secs % 60
-  if (mins < 60) return `${mins}m ${rem}s`
-  const hrs = Math.floor(mins / 60)
-  return `${hrs}h ${mins % 60}m`
-}
-
 export const BotSidebar: React.FC<BotSidebarProps> = ({
   bots,
   nodes = [],
@@ -149,8 +210,28 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
   onRespondApproval,
   onOpenRoutines
 }) => {
-  const [nowMs, setNowMs] = useState(() => Date.now())
   const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({})
+  const [expandedAllChildrenIds, setExpandedAllChildrenIds] = useState<
+    Record<string, boolean>
+  >({})
+  const [manualOrder, setManualOrder] = useState<string[]>(loadManualOrder)
+  const [draggingId, setDraggingId] = useState<string | null>(null)
+  const [dragOverId, setDragOverId] = useState<string | null>(null)
+
+  const persistManualOrder = (next: string[]) => {
+    setManualOrder(next)
+    try {
+      window.localStorage.setItem(BOT_ORDER_STORAGE_KEY, JSON.stringify(next))
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+
+  const orderIndexMap = useMemo(() => {
+    const map = new Map<string, number>()
+    manualOrder.forEach((id, idx) => map.set(id, idx))
+    return map
+  }, [manualOrder])
 
   const nodeNameById = useMemo(() => {
     const map = new Map<string, string>()
@@ -164,18 +245,6 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
     if (!selectedNodeFilter || selectedNodeFilter === 'all') return bots
     return bots.filter((b) => (b.node_id || 'hub') === selectedNodeFilter)
   }, [bots, selectedNodeFilter])
-
-  useEffect(() => {
-    const hasActive = bots.some(
-      (b) =>
-        b.status === 'thinking' ||
-        b.status === 'coding' ||
-        b.status === 'inspecting_ui'
-    )
-    if (!hasActive) return
-    const t = window.setInterval(() => setNowMs(Date.now()), 1000)
-    return () => window.clearInterval(t)
-  }, [bots])
 
   const { rootBots, allChildrenByParent, visibleChildrenByParent, totalTasks } =
     useMemo(() => {
@@ -202,8 +271,25 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
         }
       }
 
+      // Root Bots strictly respect manual order (never jumping on status change)
+      roots.sort((a, b) => {
+        const ia = orderIndexMap.get(a.id) ?? Number.MAX_SAFE_INTEGER
+        const ib = orderIndexMap.get(b.id) ?? Number.MAX_SAFE_INTEGER
+        if (ia !== ib) return ia - ib
+        return 0
+      })
+
+      // Sibling child tasks sort: active -> queued/needs_input -> settled (manual order tie-breaker)
       for (const [, list] of allChildren) {
-        list.sort((a, b) => Date.parse(a.created_at) - Date.parse(b.created_at))
+        list.sort((a, b) => {
+          const wa = childTaskSortWeight(a.status)
+          const wb = childTaskSortWeight(b.status)
+          if (wa !== wb) return wa - wb
+          const ia = orderIndexMap.get(a.id) ?? Number.MAX_SAFE_INTEGER
+          const ib = orderIndexMap.get(b.id) ?? Number.MAX_SAFE_INTEGER
+          if (ia !== ib) return ia - ib
+          return Date.parse(b.created_at) - Date.parse(a.created_at)
+        })
       }
 
       // Only tasks that the user explicitly clicked into (or ancestors of such tasks)
@@ -228,7 +314,32 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
         visibleChildrenByParent: visibleChildren,
         totalTasks: taskCount
       }
-    }, [filteredBots, openedTaskIds, selectedBotId])
+    }, [filteredBots, openedTaskIds, selectedBotId, orderIndexMap])
+
+  const handleDropSibling = (sourceId: string, targetId: string) => {
+    if (sourceId === targetId) return
+    const srcBot = bots.find((b) => b.id === sourceId)
+    const dstBot = bots.find((b) => b.id === targetId)
+    if (!srcBot || !dstBot) return
+    // Reject cross-level or cross-parent drops
+    if ((srcBot.parent_bot_id ?? null) !== (dstBot.parent_bot_id ?? null)) {
+      return
+    }
+    const siblingList = (srcBot.parent_bot_id
+      ? allChildrenByParent.get(srcBot.parent_bot_id)
+      : rootBots) ?? []
+    const ids = siblingList.map((b) => b.id)
+    const fromIdx = ids.indexOf(sourceId)
+    const toIdx = ids.indexOf(targetId)
+    if (fromIdx === -1 || toIdx === -1) return
+    const nextSiblings = [...ids]
+    const [moved] = nextSiblings.splice(fromIdx, 1)
+    nextSiblings.splice(toIdx, 0, moved)
+
+    const siblingSet = new Set(nextSiblings)
+    const preserved = manualOrder.filter((id) => !siblingSet.has(id))
+    persistManualOrder([...preserved, ...nextSiblings])
+  }
 
   const toggleCollapse = (id: string) => {
     setCollapsedIds((prev) => ({ ...prev, [id]: !prev[id] }))
@@ -262,31 +373,63 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
   const renderNode = (bot: BotState, depth: number): React.ReactNode => {
     const isTask = depth > 0
     const selected = bot.id === selectedBotId
-    const status = STATUS_DOT[bot.status]
-    const isActive =
-      bot.status === 'thinking' ||
-      bot.status === 'coding' ||
-      bot.status === 'inspecting_ui'
-    const elapsed = formatDuration(
-      bot.created_at,
-      bot.updated_at,
-      isActive,
-      nowMs
-    )
-    const hasDiff = (bot.diff_files ?? 0) > 0
     const allChildren = allChildrenByParent.get(bot.id) ?? []
     const visibleChildren = visibleChildrenByParent.get(bot.id) ?? []
     const hasVisibleChildren = visibleChildren.length > 0
+    const effectiveStatus = isTask
+      ? bot.status
+      : deriveBotStatus(bot.status, allChildren)
+    const status = STATUS_DOT[effectiveStatus]
+    const isActive =
+      effectiveStatus === 'thinking' ||
+      effectiveStatus === 'coding' ||
+      effectiveStatus === 'inspecting_ui'
     const isCollapsed = !!collapsedIds[bot.id]
-    const subtree = allChildren.length > 0 ? countSubtree(bot.id) : null
+    const isExpandedAll = !!expandedAllChildrenIds[bot.id]
+    const displayedChildren =
+      isExpandedAll || visibleChildren.length <= MAX_VISIBLE_CHILD_TASKS
+        ? visibleChildren
+        : visibleChildren.slice(0, MAX_VISIBLE_CHILD_TASKS)
+    const hiddenCount = visibleChildren.length - displayedChildren.length
+    const isDragTarget = dragOverId === bot.id && draggingId !== bot.id
+
+    const dragProps = {
+      draggable: true,
+      onDragStart: (e: React.DragEvent) => {
+        setDraggingId(bot.id)
+        e.dataTransfer.effectAllowed = 'move'
+        e.dataTransfer.setData('text/plain', bot.id)
+      },
+      onDragOver: (e: React.DragEvent) => {
+        e.preventDefault()
+        if (dragOverId !== bot.id) setDragOverId(bot.id)
+      },
+      onDragLeave: () => {
+        if (dragOverId === bot.id) setDragOverId(null)
+      },
+      onDrop: (e: React.DragEvent) => {
+        e.preventDefault()
+        const srcId = e.dataTransfer.getData('text/plain') || draggingId
+        if (srcId) handleDropSibling(srcId, bot.id)
+        setDraggingId(null)
+        setDragOverId(null)
+      },
+      onDragEnd: () => {
+        setDraggingId(null)
+        setDragOverId(null)
+      }
+    }
 
     if (isTask) {
       return (
         <div key={bot.id} className="flex flex-col">
           <div
+            {...dragProps}
             onClick={() => onSelectBot(bot.id)}
             title={`${bot.name} · ${status.label}${bot.model ? ` · ${bot.model}` : ''}${bot.goal ? `\n${bot.goal}` : ''}`}
             className={`group relative flex h-7 cursor-pointer items-center justify-between gap-1.5 rounded-md px-2 transition-colors ${
+              isDragTarget ? 'ring-1 ring-neutral-900/40 dark:ring-white/40' : ''
+            } ${
               selected
                 ? 'bg-black/[0.06] text-neutral-950 dark:bg-white/[0.08] dark:text-neutral-50'
                 : 'text-neutral-600 hover:bg-black/[0.035] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100'
@@ -404,9 +547,12 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
     return (
       <div key={bot.id} className="flex flex-col">
         <div
+          {...dragProps}
           onClick={() => onSelectBot(bot.id)}
           title={`${bot.name} · ${bot.runtime.replace('_', ' ')}${bot.model ? ` · ${bot.model}` : ''}`}
-          className={`group relative flex cursor-pointer flex-col gap-0.5 rounded-lg px-2.5 py-1.5 transition-colors ${
+          className={`group relative flex cursor-pointer flex-col gap-0.5 rounded-lg px-2 py-1.5 transition-colors ${
+            isDragTarget ? 'ring-1 ring-neutral-900/40 dark:ring-white/40' : ''
+          } ${
             selected
               ? 'bg-black/[0.06] dark:bg-white/[0.08]'
               : 'hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
@@ -414,6 +560,7 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
         >
           <div className="flex h-5 items-center justify-between gap-1.5">
             <div className="flex min-w-0 items-center gap-1.5">
+              {/* Fixed-width chevron slot so all top-level Bots align cleanly */}
               {hasVisibleChildren ? (
                 <button
                   type="button"
@@ -421,7 +568,7 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
                     e.stopPropagation()
                     toggleCollapse(bot.id)
                   }}
-                  className="-ml-1 flex h-4 w-4 shrink-0 items-center justify-center rounded text-neutral-400 hover:bg-black/[0.06] hover:text-neutral-700 dark:text-neutral-500 dark:hover:bg-white/[0.08] dark:hover:text-neutral-200"
+                  className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-neutral-400 hover:bg-black/[0.06] hover:text-neutral-700 dark:text-neutral-500 dark:hover:bg-white/[0.08] dark:hover:text-neutral-200"
                   title={isCollapsed ? 'Expand tasks' : 'Collapse tasks'}
                 >
                   {isCollapsed ? (
@@ -430,11 +577,14 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
                     <ChevronDown className="h-3 w-3" />
                   )}
                 </button>
-              ) : null}
+              ) : (
+                <span className="h-4 w-4 shrink-0" aria-hidden="true" />
+              )}
               <span
                 className={`h-1.5 w-1.5 shrink-0 rounded-full ${status.dot}`}
                 title={status.label}
               />
+              <RuntimeCliIcon runtime={bot.runtime} />
               <span
                 className={`truncate text-xs leading-5 ${
                   selected
@@ -452,28 +602,10 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
                   {nodeNameById.get(bot.node_id) ?? bot.node_id}
                 </span>
               )}
-              {subtree && (
-                <span
-                  className={`inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-0.25 font-mono text-[9px] font-medium ${
-                    subtree.active > 0
-                      ? 'bg-emerald-500/12 text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300'
-                      : 'bg-black/[0.05] text-neutral-500 dark:bg-white/[0.07] dark:text-neutral-400'
-                  }`}
-                  title={`${subtree.done}/${subtree.total} delegated tasks done`}
-                >
-                  <GitFork className="h-2.5 w-2.5 opacity-75" />
-                  {subtree.done}/{subtree.total}
-                </span>
-              )}
-              {bot.sandbox_mode === 'auto_approve' && (
-                <span title="Auto-Approve enabled">
-                  <Shield className="h-3 w-3 shrink-0 text-neutral-400 dark:text-neutral-500" />
-                </span>
-              )}
               {bot.rate_limited && (
                 <span
                   title="API Rate Limited (429)"
-                  className="inline-flex items-center gap-0.5 rounded bg-amber-500/15 px-1 text-[9px] font-medium text-amber-700 dark:text-amber-300"
+                  className="inline-flex shrink-0 items-center gap-0.5 rounded bg-amber-500/15 px-1 text-[9px] font-medium text-amber-700 dark:text-amber-300"
                 >
                   <AlertTriangle className="h-2.5 w-2.5" />
                   429
@@ -481,12 +613,7 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
               )}
             </div>
 
-            <div className="flex h-5 shrink-0 items-center gap-1">
-              {elapsed && (
-                <span className="font-mono text-[10px] leading-none text-neutral-400 group-hover:hidden dark:text-neutral-500">
-                  {elapsed}
-                </span>
-              )}
+            <div className="flex h-5 shrink-0 items-center">
               <button
                 type="button"
                 onClick={(e) => {
@@ -501,24 +628,8 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
             </div>
           </div>
 
-          <div
-            className={`flex items-center justify-between gap-2 text-[10.5px] text-neutral-400 dark:text-neutral-500 ${
-              hasVisibleChildren ? 'pl-5' : 'pl-3'
-            }`}
-          >
-            <span className="truncate">
-              {bot.goal || bot.summary}
-            </span>
-            {hasDiff && (
-              <span className="shrink-0 font-mono text-[10px]">
-                <span className="text-emerald-600 dark:text-emerald-400">
-                  +{bot.diff_additions ?? 0}
-                </span>
-                <span className="text-rose-600 dark:text-rose-400">
-                  /{-(bot.diff_deletions ?? 0)}
-                </span>
-              </span>
-            )}
+          <div className="flex items-center justify-between gap-2 pl-[46px] text-[10.5px] text-neutral-400 dark:text-neutral-500">
+            <span className="truncate">{bot.goal || bot.summary}</span>
           </div>
 
           {/* Inline approval directly in sidebar */}
@@ -552,10 +663,25 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
           )}
         </div>
 
-        {/* Nested Task Tree Branch (ultra-compact Cursor-style single-line rows) */}
+        {/* Nested Task Tree Branch (collapsed after 5 items) */}
         {hasVisibleChildren && !isCollapsed && (
-          <div className="ml-3.5 mt-0.5 flex flex-col gap-0.5 border-l border-black/[0.06] pl-2 dark:border-white/[0.07]">
-            {visibleChildren.map((child) => renderNode(child, depth + 1))}
+          <div className="ml-4 mt-0.5 flex flex-col gap-0.5 border-l border-black/[0.08] pl-2 dark:border-white/[0.08]">
+            {displayedChildren.map((child) => renderNode(child, depth + 1))}
+            {visibleChildren.length > MAX_VISIBLE_CHILD_TASKS && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setExpandedAllChildrenIds((prev) => ({
+                    ...prev,
+                    [bot.id]: !prev[bot.id]
+                  }))
+                }}
+                className="rounded px-2 py-0.5 text-left text-[10.5px] text-neutral-500 transition-colors hover:bg-black/[0.04] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+              >
+                {isExpandedAll ? '收起' : `展开剩余 ${hiddenCount} 个`}
+              </button>
+            )}
           </div>
         )}
       </div>

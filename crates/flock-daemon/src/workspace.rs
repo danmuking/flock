@@ -25,7 +25,8 @@ pub fn provision_workspace(repo_path: &Path, bot_id: &str) -> IsolatedWorkspace 
     }
 
     let short_id = &bot_id[..bot_id.len().min(8)];
-    let branch_name = format!("flock/bot-{short_id}");
+    let date = chrono::Utc::now().format("%Y-%m-%d");
+    let branch_name = format!("flock/{date}-bot-{short_id}");
     let worktrees_root = repo_path.join(".flock").join("worktrees");
     let worktree_dir = worktrees_root.join(format!("bot-{short_id}"));
 
@@ -915,7 +916,11 @@ mod tests {
         // Provision worktree for a bot
         let ws = provision_workspace(&tmp, "12345678-test");
         assert!(ws.is_worktree);
-        assert!(ws.branch.is_some());
+        let expected_branch = format!(
+            "flock/{}-bot-12345678",
+            chrono::Utc::now().format("%Y-%m-%d")
+        );
+        assert_eq!(ws.branch.as_deref(), Some(expected_branch.as_str()));
 
         // Bot writes a new file inside its isolated worktree
         std::fs::write(ws.workdir.join("feature.txt"), "line1\nline2\n").unwrap();

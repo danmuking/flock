@@ -164,6 +164,13 @@ ipcMain.handle('flock:open-path', async (_event, targetPath: string) => {
 })
 
 app.whenReady().then(async () => {
+  app.setName('Flock')
+  if (process.platform === 'darwin') {
+    const iconPath = join(__dirname, '../../build/icon.png')
+    if (existsSync(iconPath)) {
+      app.dock?.setIcon(iconPath)
+    }
+  }
   await ensureRustDaemon()
   createWindow()
 

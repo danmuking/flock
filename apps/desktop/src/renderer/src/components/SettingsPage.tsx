@@ -35,6 +35,9 @@ import {
   type BotMemoryHistoryEntry,
   type BotMemorySnapshot,
   type BotState,
+  type ChannelBinding,
+  type ChannelConfig,
+  type CreateChannelRequest,
   type CreateMcpServerRequest,
   type CreateSkillRequest,
   type McpProbeResult,
@@ -42,12 +45,14 @@ import {
   type RuntimeInfo,
   type SkillConfig,
   type TidyResponse,
+  type UpdateChannelRequest,
   type UpdateMcpServerRequest
 } from '../types/protocol'
 import type { FlockSettings } from '../hooks/useSettings'
 import { FALLBACK_RUNTIMES, getModelsForRuntime } from '../utils/models'
 import { SettingsUsageSection } from './AccountUsageWidget'
 import { BotMemoryPane } from './BotMemoryPane'
+import { ChannelsSettingsPanel } from './ChannelsSettingsPanel'
 import { McpSettingsPanel } from './McpSettingsPanel'
 import { RuntimeIcon } from './RuntimeIcon'
 
@@ -66,6 +71,7 @@ export type SettingsTab =
   | 'usage'
   | 'mcp'
   | 'skills'
+  | 'channels'
   | 'orchestration'
   | 'shortcuts'
 
@@ -127,6 +133,15 @@ interface SettingsPageProps {
     botId: string,
     historyId?: string
   ) => Promise<BotMemorySnapshot>
+  onFetchChannels?: () => Promise<ChannelConfig[]>
+  onCreateChannel?: (req: CreateChannelRequest) => Promise<ChannelConfig>
+  onUpdateChannel?: (
+    id: string,
+    req: UpdateChannelRequest
+  ) => Promise<ChannelConfig>
+  onDeleteChannel?: (id: string) => Promise<void>
+  onFetchChannelBindings?: (channelId: string) => Promise<ChannelBinding[]>
+  onDeleteChannelBinding?: (channelId: string, chatId: string) => Promise<void>
   onOpenRoutines: () => void
   onClose: () => void
 }
@@ -181,6 +196,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
   onTriggerBotMemoryTidy,
   onFetchBotMemoryHistory,
   onUndoBotMemory,
+  onFetchChannels,
+  onCreateChannel,
+  onUpdateChannel,
+  onDeleteChannel,
+  onFetchChannelBindings,
+  onDeleteChannelBinding,
   onOpenRoutines,
   onClose
 }) => {
@@ -341,6 +362,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
       label: 'Skills',
       badge: skills.length,
       icon: <Sparkles className="h-3.5 w-3.5" />
+    },
+    {
+      id: 'channels',
+      label: 'Channels',
+      icon: <Radio className="h-3.5 w-3.5" />
     },
     {
       id: 'orchestration',
@@ -1397,6 +1423,24 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                 </div>
               </section>
             )}
+
+            {tab === 'channels' &&
+              onFetchChannels &&
+              onCreateChannel &&
+              onUpdateChannel &&
+              onDeleteChannel &&
+              onFetchChannelBindings &&
+              onDeleteChannelBinding && (
+                <ChannelsSettingsPanel
+                  serverUrl={serverUrl}
+                  onFetchChannels={onFetchChannels}
+                  onCreateChannel={onCreateChannel}
+                  onUpdateChannel={onUpdateChannel}
+                  onDeleteChannel={onDeleteChannel}
+                  onFetchBindings={onFetchChannelBindings}
+                  onDeleteBinding={onDeleteChannelBinding}
+                />
+              )}
 
             {tab === 'shortcuts' && (
               <section className="flex flex-col gap-3">

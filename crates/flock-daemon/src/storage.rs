@@ -343,9 +343,36 @@ impl Storage {
 
             CREATE INDEX IF NOT EXISTS idx_jobs_source_status_updated
                 ON jobs (source_id, status, updated_at DESC);
+
+            CREATE TABLE IF NOT EXISTS channels (
+                id TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                name TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                config_json TEXT NOT NULL DEFAULT '{}',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS channel_bindings (
+                channel_id TEXT NOT NULL,
+                external_chat_id TEXT NOT NULL,
+                bot_id TEXT NOT NULL,
+                last_user_id TEXT,
+                last_message_id TEXT,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (channel_id, external_chat_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS channel_seen_messages (
+                channel_id TEXT NOT NULL,
+                external_msg_id TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                PRIMARY KEY (channel_id, external_msg_id)
+            );
             ",
         )
-        .map_err(|e| format!("Failed to create bot_checkpoints/orchestration_messages/bot_memory_history/bot_dispatches/jobs tables: {e}"))?;
+        .map_err(|e| format!("Failed to create bot_checkpoints/orchestration_messages/bot_memory_history/bot_dispatches/jobs/channels tables: {e}"))?;
 
         let skill_count: i64 = conn
             .query_row("SELECT COUNT(*) FROM skills", [], |r| r.get(0))
@@ -1911,6 +1938,266 @@ impl Storage {
         conn.execute("DELETE FROM jobs WHERE id = ?1", params![id])
             .map_err(|e| format!("Failed to delete job: {e}"))?;
         Ok(())
+    }
+
+    // ─── Multi-source Inbound Channels ───────────────────────────────────────
+
+    pub fn list_channels(&self) -> Result<Vec<crate::channels::ChannelConfig>, String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, kind, name, enabled, config_json, created_at, updated_at
+                 FROM channels ORDER BY created_at ASC",
+            )
+            .map_err(|e| format!("Failed to prepare list_channels: {e}"))?;
+        let rows = stmt
+            .query_map([], |row| {
+                let config_json: String = row.get(4)?;
+                let config = serde_json::from_str(&config_json).unwrap_or_else(|_| serde_json::json!({}));
+                Ok(crate::channels::ChannelConfig {
+                    id: row.get(0)?,
+                    kind: row.get(1)?,
+                    name: row.get(2)?,
+                    enabled: row.get::<_, i64>(3)? != 0,
+                    config,
+                    created_at: row.get(5)?,
+                    updated_at: row.get(6)?,
+                })
+            })
+            .map_err(|e| format!("Failed to query channels: {e}"))?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| format!("Failed to read channel row: {e}"))?);
+        }
+        Ok(out)
+    }
+
+    pub fn get_channel(&self, id: &str) -> Result<Option<crate::channels::ChannelConfig>, String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, kind, name, enabled, config_json, created_at, updated_at
+                 FROM channels WHERE id = ?1",
+            )
+            .map_err(|e| format!("Failed to prepare get_channel: {e}"))?;
+        let mut rows = stmt
+            .query_map(params![id], |row| {
+                let config_json: String = row.get(4)?;
+                let config = serde_json::from_str(&config_json).unwrap_or_else(|_| serde_json::json!({}));
+                Ok(crate::channels::ChannelConfig {
+                    id: row.get(0)?,
+                    kind: row.get(1)?,
+                    name: row.get(2)?,
+                    enabled: row.get::<_, i64>(3)? != 0,
+                    config,
+                    created_at: row.get(5)?,
+                    updated_at: row.get(6)?,
+                })
+            })
+            .map_err(|e| format!("Failed to query channel: {e}"))?;
+        match rows.next() {
+            Some(Ok(c)) => Ok(Some(c)),
+            Some(Err(e)) => Err(format!("Failed to read channel: {e}")),
+            None => Ok(None),
+        }
+    }
+
+    pub fn insert_channel(&self, ch: &crate::channels::ChannelConfig) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let cfg = serde_json::to_string(&ch.config).unwrap_or_else(|_| "{}".into());
+        conn.execute(
+            "INSERT INTO channels (id, kind, name, enabled, config_json, created_at, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                ch.id,
+                ch.kind,
+                ch.name,
+                if ch.enabled { 1 } else { 0 },
+                cfg,
+                ch.created_at,
+                ch.updated_at,
+            ],
+        )
+        .map_err(|e| format!("Failed to insert channel: {e}"))?;
+        Ok(())
+    }
+
+    pub fn update_channel(&self, ch: &crate::channels::ChannelConfig) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let cfg = serde_json::to_string(&ch.config).unwrap_or_else(|_| "{}".into());
+        conn.execute(
+            "UPDATE channels SET kind = ?2, name = ?3, enabled = ?4, config_json = ?5, updated_at = ?6
+             WHERE id = ?1",
+            params![
+                ch.id,
+                ch.kind,
+                ch.name,
+                if ch.enabled { 1 } else { 0 },
+                cfg,
+                ch.updated_at,
+            ],
+        )
+        .map_err(|e| format!("Failed to update channel: {e}"))?;
+        Ok(())
+    }
+
+    pub fn delete_channel(&self, id: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let _ = conn.execute("DELETE FROM channel_bindings WHERE channel_id = ?1", params![id]);
+        let _ = conn.execute("DELETE FROM channel_seen_messages WHERE channel_id = ?1", params![id]);
+        conn.execute("DELETE FROM channels WHERE id = ?1", params![id])
+            .map_err(|e| format!("Failed to delete channel: {e}"))?;
+        Ok(())
+    }
+
+    pub fn list_channel_bindings(
+        &self,
+        channel_id: &str,
+    ) -> Result<Vec<crate::channels::ChannelBinding>, String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT channel_id, external_chat_id, bot_id, last_user_id, last_message_id, updated_at
+                 FROM channel_bindings WHERE channel_id = ?1 ORDER BY updated_at DESC",
+            )
+            .map_err(|e| format!("Failed to prepare list_channel_bindings: {e}"))?;
+        let rows = stmt
+            .query_map(params![channel_id], |row| {
+                Ok(crate::channels::ChannelBinding {
+                    channel_id: row.get(0)?,
+                    external_chat_id: row.get(1)?,
+                    bot_id: row.get(2)?,
+                    last_user_id: row.get(3)?,
+                    last_message_id: row.get(4)?,
+                    updated_at: row.get(5)?,
+                })
+            })
+            .map_err(|e| format!("Failed to query channel_bindings: {e}"))?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| format!("Failed to read channel_binding row: {e}"))?);
+        }
+        Ok(out)
+    }
+
+    pub fn list_channel_bindings_for_bot(
+        &self,
+        bot_id: &str,
+    ) -> Result<Vec<crate::channels::ChannelBinding>, String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT channel_id, external_chat_id, bot_id, last_user_id, last_message_id, updated_at
+                 FROM channel_bindings WHERE bot_id = ?1 ORDER BY updated_at DESC",
+            )
+            .map_err(|e| format!("Failed to prepare list_channel_bindings_for_bot: {e}"))?;
+        let rows = stmt
+            .query_map(params![bot_id], |row| {
+                Ok(crate::channels::ChannelBinding {
+                    channel_id: row.get(0)?,
+                    external_chat_id: row.get(1)?,
+                    bot_id: row.get(2)?,
+                    last_user_id: row.get(3)?,
+                    last_message_id: row.get(4)?,
+                    updated_at: row.get(5)?,
+                })
+            })
+            .map_err(|e| format!("Failed to query channel_bindings_for_bot: {e}"))?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| format!("Failed to read channel_binding row: {e}"))?);
+        }
+        Ok(out)
+    }
+
+    pub fn get_channel_binding(
+        &self,
+        channel_id: &str,
+        external_chat_id: &str,
+    ) -> Result<Option<crate::channels::ChannelBinding>, String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT channel_id, external_chat_id, bot_id, last_user_id, last_message_id, updated_at
+                 FROM channel_bindings WHERE channel_id = ?1 AND external_chat_id = ?2",
+            )
+            .map_err(|e| format!("Failed to prepare get_channel_binding: {e}"))?;
+        let mut rows = stmt
+            .query_map(params![channel_id, external_chat_id], |row| {
+                Ok(crate::channels::ChannelBinding {
+                    channel_id: row.get(0)?,
+                    external_chat_id: row.get(1)?,
+                    bot_id: row.get(2)?,
+                    last_user_id: row.get(3)?,
+                    last_message_id: row.get(4)?,
+                    updated_at: row.get(5)?,
+                })
+            })
+            .map_err(|e| format!("Failed to query channel_binding: {e}"))?;
+        match rows.next() {
+            Some(Ok(b)) => Ok(Some(b)),
+            Some(Err(e)) => Err(format!("Failed to read channel_binding: {e}")),
+            None => Ok(None),
+        }
+    }
+
+    pub fn upsert_channel_binding(
+        &self,
+        binding: &crate::channels::ChannelBinding,
+    ) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        conn.execute(
+            "INSERT INTO channel_bindings (channel_id, external_chat_id, bot_id, last_user_id, last_message_id, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(channel_id, external_chat_id) DO UPDATE SET
+                bot_id = excluded.bot_id,
+                last_user_id = excluded.last_user_id,
+                last_message_id = excluded.last_message_id,
+                updated_at = excluded.updated_at",
+            params![
+                binding.channel_id,
+                binding.external_chat_id,
+                binding.bot_id,
+                binding.last_user_id,
+                binding.last_message_id,
+                binding.updated_at,
+            ],
+        )
+        .map_err(|e| format!("Failed to upsert channel_binding: {e}"))?;
+        Ok(())
+    }
+
+    pub fn delete_channel_binding(
+        &self,
+        channel_id: &str,
+        external_chat_id: &str,
+    ) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        conn.execute(
+            "DELETE FROM channel_bindings WHERE channel_id = ?1 AND external_chat_id = ?2",
+            params![channel_id, external_chat_id],
+        )
+        .map_err(|e| format!("Failed to delete channel_binding: {e}"))?;
+        Ok(())
+    }
+
+    /// Inserts `(channel_id, external_msg_id)` into `channel_seen_messages`.
+    /// Returns `Ok(true)` if this message is new, or `Ok(false)` if it was already processed.
+    pub fn mark_channel_message_seen(
+        &self,
+        channel_id: &str,
+        external_msg_id: &str,
+    ) -> Result<bool, String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let now = Utc::now().to_rfc3339();
+        let inserted = conn
+            .execute(
+                "INSERT OR IGNORE INTO channel_seen_messages (channel_id, external_msg_id, created_at)
+                 VALUES (?1, ?2, ?3)",
+                params![channel_id, external_msg_id, now],
+            )
+            .map_err(|e| format!("Failed to record seen channel message: {e}"))?;
+        Ok(inserted > 0)
     }
 }
 

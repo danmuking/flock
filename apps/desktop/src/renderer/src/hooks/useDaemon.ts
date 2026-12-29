@@ -1655,6 +1655,61 @@ export function useDaemon() {
     fetchDaemonSettings,
     updateDaemonSettings,
     fetchRuntimes,
-    fetchWorkspaceInfo
+    fetchWorkspaceInfo,
+    fetchChannels: async () => {
+      const res = await apiFetch('/api/channels')
+      const data = await readJsonSafe(res, 'Failed to load channels')
+      return Array.isArray(data?.channels) ? data.channels : []
+    },
+    createChannel: async (req: {
+      kind: 'webhook' | 'wecom' | 'imessage'
+      name: string
+      enabled?: boolean
+      config: Record<string, unknown>
+    }) => {
+      const res = await apiFetch('/api/channels', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(req)
+      })
+      const data = await readJsonSafe(res, 'Failed to create channel')
+      return data as unknown as import('../types/protocol').ChannelConfig
+    },
+    updateChannel: async (
+      id: string,
+      req: { name?: string; enabled?: boolean; config?: Record<string, unknown> }
+    ) => {
+      const res = await apiFetch(`/api/channels/${encodeURIComponent(id)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(req)
+      })
+      const data = await readJsonSafe(res, 'Failed to update channel')
+      return data as unknown as import('../types/protocol').ChannelConfig
+    },
+    deleteChannel: async (id: string) => {
+      const res = await apiFetch(`/api/channels/${encodeURIComponent(id)}`, {
+        method: 'DELETE'
+      })
+      if (!res.ok) {
+        const text = await res.text().catch(() => '')
+        throw new Error(text || 'Failed to delete channel')
+      }
+    },
+    fetchChannelBindings: async (id: string) => {
+      const res = await apiFetch(`/api/channels/${encodeURIComponent(id)}/bindings`)
+      const data = await readJsonSafe(res, 'Failed to load bindings')
+      return Array.isArray(data?.bindings) ? data.bindings : []
+    },
+    deleteChannelBinding: async (id: string, chatId: string) => {
+      const res = await apiFetch(
+        `/api/channels/${encodeURIComponent(id)}/bindings/${encodeURIComponent(chatId)}`,
+        { method: 'DELETE' }
+      )
+      if (!res.ok) {
+        const text = await res.text().catch(() => '')
+        throw new Error(text || 'Failed to remove binding')
+      }
+    }
   }
 }

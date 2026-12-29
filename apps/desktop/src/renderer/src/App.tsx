@@ -108,6 +108,12 @@ export const App: React.FC = () => {
     createJobSource,
     updateJobSource,
     deleteJobSource,
+    fetchChannels,
+    createChannel,
+    updateChannel,
+    deleteChannel,
+    fetchChannelBindings,
+    deleteChannelBinding,
     createRoutine,
     updateRoutine,
     toggleRoutine,
@@ -840,6 +846,12 @@ export const App: React.FC = () => {
               onTriggerBotMemoryTidy={triggerBotMemoryTidy}
               onFetchBotMemoryHistory={fetchBotMemoryHistory}
               onUndoBotMemory={undoBotMemory}
+              onFetchChannels={fetchChannels}
+              onCreateChannel={createChannel}
+              onUpdateChannel={updateChannel}
+              onDeleteChannel={deleteChannel}
+              onFetchChannelBindings={fetchChannelBindings}
+              onDeleteChannelBinding={deleteChannelBinding}
               onOpenRoutines={() => {
                 setSettingsOpen(false)
                 setRoutinesOpen(true)

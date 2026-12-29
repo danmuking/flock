@@ -625,6 +625,40 @@ export interface JobsListResponse {
   errors: JobSourceError[]
 }
 
+export type ChannelKind = 'webhook' | 'wecom' | 'imessage'
+
+export interface ChannelConfig {
+  id: string
+  kind: ChannelKind | string
+  name: string
+  enabled: boolean
+  config: Record<string, unknown>
+  created_at: string
+  updated_at: string
+}
+
+export interface ChannelBinding {
+  channel_id: string
+  external_chat_id: string
+  bot_id: string
+  last_user_id?: string | null
+  last_message_id?: string | null
+  updated_at: string
+}
+
+export interface CreateChannelRequest {
+  kind: ChannelKind
+  name: string
+  enabled?: boolean
+  config: Record<string, unknown>
+}
+
+export interface UpdateChannelRequest {
+  name?: string
+  enabled?: boolean
+  config?: Record<string, unknown>
+}
+
 declare global {
   interface Window {
     flockNative?: {

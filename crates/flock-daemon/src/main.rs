@@ -8,6 +8,8 @@ mod extensions;
 mod files;
 mod guard;
 mod hooks;
+mod channels;
+mod imessage;
 mod jobs;
 mod mcp;
 mod node_client;
@@ -49,6 +51,7 @@ use tower_http::{
 use tracing::{info, warn};
 
 use crate::bot_manager::BotManager;
+use crate::channels::ChannelService;
 use crate::jobs::JobService;
 use crate::mcp::{handle_mcp_request, McpRequest};
 use crate::node_hub::NodeHub;
@@ -68,8 +71,15 @@ pub struct AppState {
     pub hub: NodeHub,
     pub usage: UsageService,
     pub jobs: JobService,
+    pub channels: ChannelService,
     pub auth_token: Option<String>,
     pub web_dir: Option<PathBuf>,
+}
+
+impl FromRef<AppState> for ChannelService {
+    fn from_ref(state: &AppState) -> Self {
+        state.channels.clone()
+    }
 }
 
 impl FromRef<AppState> for BotManager {
@@ -271,6 +281,9 @@ async fn main() {
     }
 
     let jobs = JobService::new(storage.clone());
+    let channels = ChannelService::new(storage.clone(), manager.clone());
+    channels.spawn_outbound_relay();
+    imessage::spawn_imessage_bridge_loop(channels.clone());
     let scheduler = RoutineScheduler::new(storage, manager.clone());
     scheduler.clone().spawn_background_loop();
     manager.spawn_memory_tidy_scheduler();
@@ -285,6 +298,7 @@ async fn main() {
         hub,
         usage,
         jobs,
+        channels,
         auth_token: auth_token.clone(),
         web_dir: resolved_web_dir.clone(),
     });
@@ -496,6 +510,22 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/usage", get(get_usage_handler))
         .route("/api/usage/refresh", post(refresh_usage_handler))
         .route("/api/nodes", get(list_nodes_handler))
+        .route(
+            "/api/channels",
+            get(list_channels_handler).post(create_channel_handler),
+        )
+        .route(
+            "/api/channels/{id}",
+            patch(update_channel_handler).delete(delete_channel_handler),
+        )
+        .route(
+            "/api/channels/{id}/bindings",
+            get(list_channel_bindings_handler),
+        )
+        .route(
+            "/api/channels/{id}/bindings/{chat_id}",
+            axum::routing::delete(delete_channel_binding_handler),
+        )
         .route("/api/workspace/info", get(workspace_info_handler))
         .route("/ws", get(ws_handler))
         .route("/ws/node", get(ws_node_handler))
@@ -507,6 +537,11 @@ pub fn build_router(state: AppState) -> Router {
     let mut router = Router::new()
         .route("/health", get(health_handler))
         .route("/api/health", get(health_handler))
+        .route("/api/channels/{id}/inbound", post(webhook_inbound_handler))
+        .route(
+            "/api/channels/{id}/wecom",
+            get(wecom_verify_handler).post(wecom_inbound_handler),
+        )
         .merge(protected);
 
     if let Some(dir) = web_dir {
@@ -1818,11 +1853,12 @@ mod tests {
         let scheduler = RoutineScheduler::new(storage, manager.clone());
         let usage = UsageService::new(manager.clone(), manager.events_sender());
         let app = build_router(AppState {
-            manager,
+            manager: manager.clone(),
             scheduler,
             hub: NodeHub::new(Some("Test Hub".into())),
             usage,
             jobs,
+            channels: ChannelService::new(Arc::new(Storage::open_in_memory().unwrap()), manager.clone()),
             auth_token: Some("super-secret-token".into()),
             web_dir: None,
         });
@@ -1889,6 +1925,7 @@ mod tests {
             hub: hub.clone(),
             usage: hub_usage,
             jobs: JobService::new(hub_storage.clone()),
+            channels: ChannelService::new(hub_storage.clone(), hub_manager.clone()),
             auth_token: Some("hub-secret".into()),
             web_dir: None,
         });
@@ -2030,11 +2067,12 @@ mod tests {
         let usage = UsageService::new(manager.clone(), manager.events_sender());
         let hub = NodeHub::new(Some("Contract Hub".into()));
         let app = build_router(AppState {
-            manager,
+            manager: manager.clone(),
             scheduler,
             hub,
             usage,
             jobs: JobService::new(Arc::new(Storage::open_in_memory().unwrap())),
+            channels: ChannelService::new(Arc::new(Storage::open_in_memory().unwrap()), manager.clone()),
             auth_token: Some("contract-secret".into()),
             web_dir: None,
         });
@@ -2139,6 +2177,7 @@ mod tests {
             hub: hub.clone(),
             usage: hub_usage,
             jobs: hub_jobs.clone(),
+            channels: ChannelService::new(hub_storage.clone(), hub_manager.clone()),
             auth_token: Some("hub-secret".into()),
             web_dir: None,
         });

@@ -90,12 +90,14 @@ async function ensureRustDaemon(): Promise<void> {
 }
 
 function createWindow(): void {
+  const iconPath = join(__dirname, '../../build/icon.png')
   mainWindow = new BrowserWindow({
     width: normalBounds.width,
     height: normalBounds.height,
     minWidth: 360,
     minHeight: 68,
     show: false,
+    icon: existsSync(iconPath) ? iconPath : undefined,
     backgroundColor: '#ffffff',
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
     trafficLightPosition:

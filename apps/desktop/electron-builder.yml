@@ -1,6 +1,7 @@
 appId: dev.flock.desktop
 productName: Flock
 directories:
+  buildResources: build
   output: release
 files:
   - out/**/*
@@ -11,15 +12,18 @@ extraResources:
     filter:
       - "**/*"
 mac:
+  icon: build/icon.png
   category: public.app-category.developer-tools
   target:
     - dmg
     - zip
 linux:
+  icon: build/icon.png
   target:
     - AppImage
     - tar.gz
   category: Development
 win:
+  icon: build/icon.png
   target:
     - nsis

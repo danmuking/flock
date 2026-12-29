@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { marked } from 'marked'
 import { MermaidDiagram } from './MermaidDiagram'
 import { Download, Minus, Plus, RotateCcw, Search } from 'lucide-react'
@@ -127,6 +127,14 @@ export const FilePreview: React.FC<FilePreviewProps> = React.memo(({
   const [visibleRowLimit, setVisibleRowLimit] = useState(CSV_PAGE_SIZE)
   const [renderFullMarkdown, setRenderFullMarkdown] = useState(false)
   const [pdfUrl, setPdfUrl] = useState<string | null>(null)
+  const imageCanvasRef = useRef<HTMLDivElement | null>(null)
+  const dragRef = useRef<{
+    active: boolean
+    startX: number
+    startY: number
+    scrollLeft: number
+    scrollTop: number
+  }>({ active: false, startX: 0, startY: 0, scrollLeft: 0, scrollTop: 0 })
 
   useEffect(() => {
     setZoom('fit')
@@ -135,6 +143,72 @@ export const FilePreview: React.FC<FilePreviewProps> = React.memo(({
     setVisibleRowLimit(CSV_PAGE_SIZE)
     setRenderFullMarkdown(false)
   }, [path])
+
+  useEffect(() => {
+    if (previewKind !== 'image' && previewKind !== 'svg') return
+    const el = imageCanvasRef.current
+    if (!el) return
+    const onWheel = (e: WheelEvent) => {
+      if (!e.ctrlKey && !e.metaKey) return
+      e.preventDefault()
+      e.stopPropagation()
+      const factor = Math.exp(-e.deltaY * 0.01)
+      setZoom((prev) => {
+        const base = typeof prev === 'number' ? prev : 100
+        return Math.max(20, Math.min(500, Math.round(base * factor)))
+      })
+    }
+    el.addEventListener('wheel', onWheel, { passive: false })
+    return () => el.removeEventListener('wheel', onWheel)
+  }, [previewKind, path])
+
+  const handleImagePointerDown = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (e.button !== 0) return
+      const el = imageCanvasRef.current
+      if (!el) return
+      if (
+        el.scrollWidth <= el.clientWidth + 2 &&
+        el.scrollHeight <= el.clientHeight + 2
+      ) {
+        return
+      }
+      dragRef.current = {
+        active: true,
+        startX: e.clientX,
+        startY: e.clientY,
+        scrollLeft: el.scrollLeft,
+        scrollTop: el.scrollTop
+      }
+      e.currentTarget.setPointerCapture?.(e.pointerId)
+    },
+    []
+  )
+
+  const handleImagePointerMove = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      if (!dragRef.current.active) return
+      const el = imageCanvasRef.current
+      if (!el) return
+      el.scrollLeft =
+        dragRef.current.scrollLeft - (e.clientX - dragRef.current.startX)
+      el.scrollTop =
+        dragRef.current.scrollTop - (e.clientY - dragRef.current.startY)
+    },
+    []
+  )
+
+  const handleImagePointerUp = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      dragRef.current.active = false
+      try {
+        e.currentTarget.releasePointerCapture?.(e.pointerId)
+      } catch {
+        // ignore if not captured
+      }
+    },
+    []
+  )
 
   useEffect(() => {
     setVisibleRowLimit(CSV_PAGE_SIZE)
@@ -306,7 +380,18 @@ export const FilePreview: React.FC<FilePreviewProps> = React.memo(({
 
         {/* Checkerboard image canvas */}
         <div
-          className="flex min-h-0 flex-1 items-center justify-center overflow-auto p-6"
+          ref={imageCanvasRef}
+          onPointerDown={handleImagePointerDown}
+          onPointerMove={handleImagePointerMove}
+          onPointerUp={handleImagePointerUp}
+          onPointerCancel={handleImagePointerUp}
+          onDoubleClick={() => setZoom((z) => (z === 'fit' ? 100 : 'fit'))}
+          title="Pinch to zoom · Drag to pan · Double-click to toggle Fit/100%"
+          className={`flex min-h-0 flex-1 overflow-auto p-6 ${
+            zoom === 'fit'
+              ? 'items-center justify-center'
+              : 'cursor-grab items-start justify-start active:cursor-grabbing'
+          }`}
           style={{
             backgroundImage:
               'linear-gradient(45deg, rgba(128,128,128,0.08) 25%, transparent 25%), linear-gradient(-45deg, rgba(128,128,128,0.08) 25%, transparent 25%), linear-gradient(45deg, transparent 75%, rgba(128,128,128,0.08) 75%), linear-gradient(-45deg, transparent 75%, rgba(128,128,128,0.08) 75%)',
@@ -317,6 +402,7 @@ export const FilePreview: React.FC<FilePreviewProps> = React.memo(({
           <img
             src={src}
             alt={path}
+            draggable={false}
             onLoad={(e) => {
               const el = e.currentTarget
               if (el.naturalWidth > 0) {
@@ -330,8 +416,8 @@ export const FilePreview: React.FC<FilePreviewProps> = React.memo(({
             }
             className={
               zoom === 'fit'
-                ? 'max-h-full max-w-full rounded-md object-contain shadow-xs'
-                : 'max-w-none rounded-md shadow-xs'
+                ? 'max-h-full max-w-full select-none rounded-md object-contain shadow-xs'
+                : 'max-w-none select-none rounded-md shadow-xs'
             }
           />
         </div>

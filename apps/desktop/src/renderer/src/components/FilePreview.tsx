@@ -3,7 +3,7 @@ import { marked } from 'marked'
 import { MermaidDiagram } from './MermaidDiagram'
 import { Download, Minus, Plus, RotateCcw, Search } from 'lucide-react'
 
-export type PreviewModeKind = 'markdown' | 'image' | 'svg' | 'pdf' | 'csv'
+export type PreviewModeKind = 'markdown' | 'image' | 'svg' | 'pdf' | 'csv' | 'html'
 
 export function detectRichPreviewKind(
   path: string,
@@ -13,6 +13,7 @@ export function detectRichPreviewKind(
   if (fileKind === 'pdf') return 'pdf'
   const ext = path.split('.').pop()?.toLowerCase() ?? ''
   if (ext === 'md' || ext === 'mdx') return 'markdown'
+  if (ext === 'html' || ext === 'htm') return 'html'
   if (ext === 'svg') return 'svg'
   if (ext === 'csv' || ext === 'tsv') return 'csv'
   if (ext === 'pdf') return 'pdf'
@@ -127,6 +128,7 @@ export const FilePreview: React.FC<FilePreviewProps> = React.memo(({
   const [visibleRowLimit, setVisibleRowLimit] = useState(CSV_PAGE_SIZE)
   const [renderFullMarkdown, setRenderFullMarkdown] = useState(false)
   const [pdfUrl, setPdfUrl] = useState<string | null>(null)
+  const [htmlReloadKey, setHtmlReloadKey] = useState(0)
   const imageCanvasRef = useRef<HTMLDivElement | null>(null)
   const dragRef = useRef<{
     active: boolean
@@ -315,6 +317,39 @@ export const FilePreview: React.FC<FilePreviewProps> = React.memo(({
             )
           )}
         </article>
+      </div>
+    )
+  }
+
+  // 1b. Sandboxed HTML Preview
+  if (previewKind === 'html') {
+    return (
+      <div className="flex h-full flex-col bg-white dark:bg-[#09090B]">
+        <div className="flex h-8 shrink-0 items-center justify-between border-b border-black/[0.06] bg-[#FAFAFA] px-3 text-[11px] text-neutral-500 dark:border-white/[0.06] dark:bg-[#0F0F12] dark:text-neutral-400">
+          <div className="flex items-center gap-2 font-mono text-[10px]">
+            <span>text/html</span>
+            <span>{formatFileSize(sizeBytes)}</span>
+            <span className="rounded bg-black/[0.05] px-1.5 py-0.5 text-[9.5px] text-neutral-500 dark:bg-white/[0.07] dark:text-neutral-400">
+              sandbox
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setHtmlReloadKey((k) => k + 1)}
+            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] transition-colors hover:bg-black/[0.06] hover:text-neutral-900 dark:hover:bg-white/[0.08] dark:hover:text-neutral-100"
+            title="Reload HTML preview"
+          >
+            <RotateCcw className="h-3 w-3" />
+            Reload
+          </button>
+        </div>
+        <iframe
+          key={`${path}:${htmlReloadKey}`}
+          title={`HTML preview: ${path}`}
+          srcDoc={content}
+          sandbox="allow-scripts"
+          className="min-h-0 w-full flex-1 border-0 bg-white"
+        />
       </div>
     )
   }

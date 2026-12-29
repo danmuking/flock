@@ -2037,7 +2037,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                         void attachImageFiles(e.dataTransfer.files)
                       }
                     }}
-                    className={`relative flex flex-col border transition-colors ${
+                    className={`relative mb-[env(safe-area-inset-bottom)] flex flex-col border transition-colors ${
                       isMultilineComposer ||
                       chatInput.includes('\n') ||
                       pendingAttachments.length > 0

@@ -5,6 +5,7 @@ import type {
   BotTimelineStep,
   BrowserAction,
   CreateBotRequest,
+  DeviceNode,
   MergeResult,
   NormalizedRect,
   ServerEvent,
@@ -89,6 +90,7 @@ export function useDaemon() {
   const [connected, setConnected] = useState(false)
   const [snapshotLoaded, setSnapshotLoaded] = useState(false)
   const [bots, setBots] = useState<BotState[]>([])
+  const [nodes, setNodes] = useState<DeviceNode[]>([])
   const botsRef = useRef<BotState[]>([])
   botsRef.current = bots
   const [terminalLogs, setTerminalLogs] = useState<Record<string, string>>({})
@@ -210,7 +212,13 @@ export function useDaemon() {
         switch (msg.type) {
           case 'snapshot':
             setBots(msg.bots)
+            if (Array.isArray(msg.nodes)) {
+              setNodes(msg.nodes)
+            }
             setSnapshotLoaded(true)
+            break
+          case 'nodes_updated':
+            setNodes(msg.nodes)
             break
           case 'bot_updated':
             setBots((prev) => {
@@ -1072,6 +1080,14 @@ export function useDaemon() {
     [apiFetch]
   )
 
+  const fetchNodes = useCallback(async (): Promise<DeviceNode[]> => {
+    const res = await apiFetch('/api/nodes')
+    if (!res.ok) return []
+    const list = (await res.json()) as DeviceNode[]
+    setNodes(list)
+    return list
+  }, [apiFetch])
+
   return {
     connected,
     snapshotLoaded,
@@ -1082,6 +1098,8 @@ export function useDaemon() {
     authError,
     setConnectionConfig,
     bots,
+    nodes,
+    fetchNodes,
     terminalLogs,
     viewportFrames,
     createBot,

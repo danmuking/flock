@@ -347,6 +347,7 @@ impl RoutineScheduler {
             .create_bot(CreateBotRequest {
                 name: Some(format!("{} (Auto)", routine.name)),
                 goal: routine.goal.clone(),
+                node_id: None,
                 runtime: Some(routine.runtime.clone()),
                 model: routine.model.clone(),
                 context_window: None,

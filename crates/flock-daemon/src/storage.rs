@@ -494,6 +494,7 @@ impl Storage {
 
                 Ok(BotState {
                     id,
+                    node_id: None,
                     name: row.get(1)?,
                     goal: row.get(2)?,
                     runtime,
@@ -1188,6 +1189,7 @@ mod tests {
         let now = Utc::now();
         let bot = BotState {
             id: "bot-1".into(),
+            node_id: None,
             name: "UI-Polisher".into(),
             goal: "Fix header alignment".into(),
             runtime: AgentRuntime::ClaudeCode,

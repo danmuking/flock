@@ -63,12 +63,34 @@ Every Bot receives `FLOCK_BOT_ID` and `FLOCK_MCP_URL=http://127.0.0.1:17420/mcp`
 - `flock_browser_screenshot`
 - `flock_browser_console_errors`
 
-### 4. Package & Verify
+### 4. Multi-Device Mode (Cloud Server Hub + Mac Node + iPhone PWA)
+
+Run your cloud Linux server as the central **Flock Hub**, connect your **Mac** outbound over a reverse WebSocket tunnel (no public IP or port-forwarding needed on your Mac), and control both devices from **iPhone Safari** (Add to Home Screen for standalone PWA mode):
+
+1. **Cloud Server (Hub + Web UI + Server-side Agents)**:
+   ```bash
+   pnpm --filter @flock/desktop build:web
+   flock-daemon serve --host 0.0.0.0 --port 17420 --token "<strong-secret>" --web-dir apps/desktop/dist-web --name "Cloud Server"
+   ```
+2. **Mac (Remote DeviceNode running local Mac Agents)**:
+   ```bash
+   # Headless remote node:
+   flock-daemon node --hub "https://your-server-domain" --token "<strong-secret>" --name "MacBook Pro" --workdir ~/projects
+
+   # Or hybrid mode (run local Flock Desktop AND connect to the Cloud Hub simultaneously):
+   flock-daemon serve --hub "https://your-server-domain" --token "<strong-secret>" --name "MacBook Pro"
+   ```
+3. **iPhone (Remote Control)**:
+   - Open `https://your-server-domain` in iPhone Safari, enter your `<strong-secret>` token, and tap **Share → Add to Home Screen**.
+   - Switch between **Cloud Server** and **MacBook Pro** in the Devices bar, create Bots on either machine, or ask the Lead Bot to orchestrate across devices automatically via `flock_list_nodes` and `flock_spawn_bot(node_id=...)`.
+
+### 5. Package & Verify
 
 ```bash
 pnpm test:daemon
 pnpm --filter @flock/desktop typecheck
 pnpm --filter @flock/desktop build
+pnpm --filter @flock/desktop build:web
 pnpm package:desktop
 ```
 

@@ -213,6 +213,7 @@ export function supportsNativeReasoningEffort(runtime: AgentRuntime): boolean {
 
 export interface BotState {
   id: string
+  node_id?: string | null
   name: string
   goal: string
   runtime: AgentRuntime
@@ -261,6 +262,7 @@ export interface StepsPageResponse {
 export interface CreateBotRequest {
   name?: string
   goal: string
+  node_id?: string
   runtime?: AgentRuntime
   model?: string
   context_window?: number
@@ -432,9 +434,24 @@ export type BrowserAction =
   | { action: 'reload' }
   | { action: 'capture' }
 
+export interface DeviceNode {
+  id: string
+  name: string
+  os: string
+  arch: string
+  online: boolean
+  is_local: boolean
+  runtimes: RuntimeInfo[]
+  default_workdir?: string | null
+  bot_count: number
+  connected_at: string
+  last_seen_at: string
+}
+
 export type ServerEvent =
   | { type: 'pong' }
-  | { type: 'snapshot'; bots: BotState[] }
+  | { type: 'snapshot'; bots: BotState[]; nodes?: DeviceNode[] }
+  | { type: 'nodes_updated'; nodes: DeviceNode[] }
   | { type: 'bot_updated'; bot: BotState }
   | {
       type: 'bot_stream_draft'

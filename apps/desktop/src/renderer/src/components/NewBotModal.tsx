@@ -8,8 +8,10 @@ import {
   FolderGit2,
   GitBranch,
   Globe,
+  Laptop,
   Link2,
   RefreshCw,
+  Server,
   Shield,
   X
 } from 'lucide-react'
@@ -21,6 +23,7 @@ import {
   type BotState,
   type CoordinatorMode,
   type CreateBotRequest,
+  type DeviceNode,
   type ReasoningEffort,
   type RuntimeInfo,
   type SandboxMode,
@@ -35,6 +38,8 @@ interface NewBotModalProps {
   isFirstBot?: boolean
   disabled: boolean
   bots: BotState[]
+  nodes?: DeviceNode[]
+  defaultNodeId?: string
   runtimes: RuntimeInfo[]
   settings: FlockSettings
   onRefreshRuntimes: () => Promise<void>
@@ -51,6 +56,8 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
   isFirstBot = false,
   disabled,
   bots,
+  nodes = [],
+  defaultNodeId,
   runtimes,
   settings,
   onRefreshRuntimes,
@@ -62,6 +69,9 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
   const nameInputRef = useRef<HTMLInputElement | null>(null)
   const [name, setName] = useState('')
   const [nameError, setNameError] = useState(false)
+  const [selectedNodeId, setSelectedNodeId] = useState<string>(
+    defaultNodeId && defaultNodeId !== 'all' ? defaultNodeId : 'hub'
+  )
   const [runtime, setRuntime] = useState<AgentRuntime>(settings.defaultRuntime)
   const [model, setModel] = useState(settings.defaultModel || '')
   const [contextWindow, setContextWindow] = useState<number>(
@@ -96,6 +106,9 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
     if (!open) return
     setName('')
     setNameError(false)
+    setSelectedNodeId(
+      defaultNodeId && defaultNodeId !== 'all' ? defaultNodeId : 'hub'
+    )
     setRuntime(settings.defaultRuntime)
     setModel(settings.defaultModel || '')
     setContextWindow(settings.defaultContextWindow ?? 0)
@@ -114,6 +127,7 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
     window.setTimeout(() => nameInputRef.current?.focus(), 20)
   }, [
     open,
+    defaultNodeId,
     settings.defaultRuntime,
     settings.defaultModel,
     settings.defaultContextWindow,
@@ -138,9 +152,15 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
 
   if (!open) return null
 
-  const installedRuntimes = runtimes.filter((r) => r.installed)
-  const uninstalledRuntimes = runtimes.filter((r) => !r.installed)
-  const selectedRuntimeInfo = runtimes.find((r) => r.id === runtime) ?? null
+  const selectedNode = nodes.find((n) => n.id === selectedNodeId) ?? null
+  const effectiveRuntimes =
+    selectedNode && selectedNode.runtimes.length > 0
+      ? selectedNode.runtimes
+      : runtimes
+  const installedRuntimes = effectiveRuntimes.filter((r) => r.installed)
+  const uninstalledRuntimes = effectiveRuntimes.filter((r) => !r.installed)
+  const selectedRuntimeInfo =
+    effectiveRuntimes.find((r) => r.id === runtime) ?? null
 
   const updateRepoPath = (next: string) => {
     setRepoPath(next)
@@ -168,9 +188,13 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
       nameInputRef.current?.focus()
       return
     }
+    const isRemoteNode = Boolean(
+      selectedNode && !selectedNode.is_local && selectedNode.id !== 'hub'
+    )
     onCreate({
       name: name.trim(),
       goal: initialGoal.trim(),
+      node_id: isRemoteNode ? selectedNode!.id : undefined,
       runtime,
       model: runtime === 'shell' ? undefined : model.trim() || undefined,
       context_window:
@@ -187,7 +211,7 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
     onClose()
   }
 
-  const availableModels = getModelsForRuntime(runtime, runtimes)
+  const availableModels = getModelsForRuntime(runtime, effectiveRuntimes)
   const isPresetModel = !model || availableModels.includes(model)
 
   return (
@@ -198,7 +222,7 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
       <form
         onSubmit={handleSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="flex w-full max-w-[520px] flex-col overflow-hidden rounded-2xl border border-black/[0.09] bg-white shadow-2xl dark:border-white/[0.09] dark:bg-[#0F0F12]"
+        className="flex max-h-[92vh] w-full max-w-[520px] flex-col overflow-hidden rounded-2xl border border-black/[0.09] bg-white shadow-2xl dark:border-white/[0.09] dark:bg-[#0F0F12]"
       >
         {/* Header */}
         <header className="flex h-12 shrink-0 items-center justify-between border-b border-black/[0.06] px-5 dark:border-white/[0.06]">
@@ -219,7 +243,7 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
         </header>
 
         {/* Configuration Fields */}
-        <div className="flex flex-col gap-4 p-5">
+        <div className="flex flex-col gap-4 overflow-y-auto p-5">
           {/* Bot Name (Required) */}
           <label className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between">
@@ -247,6 +271,40 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
               }`}
             />
           </label>
+
+          {/* Target Device Node (shown when multiple devices are connected) */}
+          {nodes.length > 1 && (
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between">
+                <span className="flex items-center gap-1.5 text-xs font-medium text-neutral-800 dark:text-neutral-200">
+                  {selectedNode?.os === 'macos' ? (
+                    <Laptop className="h-3.5 w-3.5 text-neutral-500" />
+                  ) : (
+                    <Server className="h-3.5 w-3.5 text-neutral-500" />
+                  )}
+                  Target Device
+                </span>
+                <span className="text-[10px] text-neutral-400 dark:text-neutral-500">
+                  {nodes.filter((n) => n.online).length} online
+                </span>
+              </div>
+              <UiSelect
+                value={selectedNodeId}
+                options={nodes.map((n) => ({
+                  value: n.id,
+                  label: n.name,
+                  badge: n.is_local ? `${n.os} · Hub` : `${n.os} · Remote`
+                }))}
+                onChange={(nextNodeId) => {
+                  setSelectedNodeId(nextNodeId)
+                  const target = nodes.find((n) => n.id === nextNodeId)
+                  if (target?.default_workdir && !target.is_local) {
+                    setRepoPath(target.default_workdir)
+                  }
+                }}
+              />
+            </div>
+          )}
 
           {/* Agent Runtime + Model */}
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

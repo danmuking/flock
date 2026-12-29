@@ -2,6 +2,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::bot_manager::BotManager;
+use crate::node_hub::NodeHub;
 use crate::protocol::{
     AgentRuntime, BrowserAction, CreateBotRequest, OrchestrationReplyRequest,
     OrchestrationSendRequest,
@@ -18,8 +19,8 @@ pub struct McpRequest {
 }
 
 /// Handles standard Model Context Protocol (MCP) JSON-RPC 2.0 requests over HTTP (`POST /mcp`)
-/// exposing both browser vision tools and multi-Bot swarm orchestration tools.
-pub async fn handle_mcp_request(manager: &BotManager, req: McpRequest) -> Value {
+/// exposing browser vision, multi-Bot swarm orchestration, and multi-device Hub+Node tools.
+pub async fn handle_mcp_request(manager: &BotManager, hub: &NodeHub, req: McpRequest) -> Value {
     let id = req.id.clone().unwrap_or(Value::Null);
 
     match req.method.as_str() {
@@ -61,7 +62,7 @@ pub async fn handle_mcp_request(manager: &BotManager, req: McpRequest) -> Value 
                 .cloned()
                 .unwrap_or_else(|| json!({}));
 
-            match execute_tool(manager, name, &args).await {
+            match execute_tool(manager, hub, name, &args).await {
                 Ok(content) => json!({
                     "jsonrpc": "2.0",
                     "id": id,
@@ -170,15 +171,27 @@ pub fn mcp_tool_definitions() -> Value {
                 "required": ["bot_id", "x", "y", "width", "height", "label"]
             }
         },
-        // --- Multi-Bot Swarm Orchestration Tools ---
+        // --- Multi-Bot & Multi-Device Swarm Orchestration Tools ---
+        {
+            "name": "flock_list_nodes",
+            "description": "List all online compute devices connected to this Flock Hub (the cloud Linux Server Hub plus any connected Mac/Linux DeviceNodes) with their node_id, OS, installed CLI runtimes, default workdir, and active bot count.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
+            }
+        },
         {
             "name": "flock_spawn_bot",
-            "description": "Spawn a new Worker Bot in its own isolated git worktree with an independent interactive window. Supports specifying any Agent CLI runtime and model, parent_bot_id (lead/worker hierarchy with automatic completion report back to parent), and depends_on (automatic upstream handoff).",
+            "description": "Spawn a new Worker Bot in its own isolated git worktree with an independent interactive window. Supports targeting a specific device via node_id (e.g. 'macbook-pro', 'macos', or 'hub'), specifying any Agent CLI runtime and model, parent_bot_id, and depends_on.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "name": { "type": "string", "description": "Required human-readable Bot name (e.g. api-worker, qa-bot)" },
+                    "name": { "type": "string", "description": "Required human-readable Bot name (e.g. api-worker, mac-ios-tester)" },
                     "goal": { "type": "string", "description": "Task instructions for the Worker Bot" },
+                    "node_id": {
+                        "type": "string",
+                        "description": "Optional target DeviceNode ID, display name, or OS hint (e.g. 'macbook-pro', 'macos', 'hub'). Omit to run on the local Hub server."
+                    },
                     "runtime": {
                         "type": "string",
                         "enum": [
@@ -213,7 +226,7 @@ pub fn mcp_tool_definitions() -> Value {
         },
         {
             "name": "flock_list_bots",
-            "description": "List all Bots in the Flock with their IDs, status, summary, parent_bot_id, and depends_on.",
+            "description": "List all Bots across the Hub and connected remote DeviceNodes with their IDs, node_id, status, summary, parent_bot_id, and depends_on.",
             "inputSchema": {
                 "type": "object",
                 "properties": {}
@@ -305,15 +318,49 @@ pub fn mcp_tool_definitions() -> Value {
     ])
 }
 
-async fn execute_tool(manager: &BotManager, name: &str, args: &Value) -> Result<Value, String> {
+async fn execute_tool(
+    manager: &BotManager,
+    hub: &NodeHub,
+    name: &str,
+    args: &Value,
+) -> Result<Value, String> {
     match name {
+        "flock_list_nodes" => {
+            let local_count = manager.list_bots().await.len();
+            let nodes = hub.list_nodes(local_count).await;
+            let compact: Vec<Value> = nodes
+                .into_iter()
+                .map(|n| {
+                    let installed_runtimes: Vec<String> = n
+                        .runtimes
+                        .into_iter()
+                        .filter(|r| r.installed)
+                        .map(|r| r.label)
+                        .collect();
+                    json!({
+                        "id": n.id,
+                        "name": n.name,
+                        "os": n.os,
+                        "arch": n.arch,
+                        "online": n.online,
+                        "is_local": n.is_local,
+                        "default_workdir": n.default_workdir,
+                        "bot_count": n.bot_count,
+                        "installed_runtimes": installed_runtimes,
+                    })
+                })
+                .collect();
+            Ok(json!([{ "type": "text", "text": serde_json::to_string_pretty(&compact).unwrap_or_default() }]))
+        }
         "flock_list_bots" => {
-            let bots = manager.list_bots().await;
+            let mut bots = manager.list_bots().await;
+            bots.extend(hub.list_remote_bots().await);
             let compact: Vec<Value> = bots
                 .into_iter()
                 .map(|b| {
                     json!({
                         "id": b.id,
+                        "node_id": b.node_id.unwrap_or_else(|| "hub".into()),
                         "name": b.name,
                         "status": b.status,
                         "summary": b.summary,
@@ -343,45 +390,68 @@ async fn execute_tool(manager: &BotManager, name: &str, args: &Value) -> Result<
                         .collect()
                 })
                 .unwrap_or_default();
+            let requested_node = args
+                .get("node_id")
+                .and_then(|v| v.as_str())
+                .map(String::from);
 
-            let bot = manager
-                .create_bot(CreateBotRequest {
-                    name: args.get("name").and_then(|v| v.as_str()).map(String::from),
-                    goal: goal.to_string(),
-                    runtime,
-                    model: args.get("model").and_then(|v| v.as_str()).map(String::from),
-                    context_window: args.get("context_window").and_then(|v| v.as_u64()),
-                    reasoning_effort: args
-                        .get("reasoning_effort")
-                        .and_then(|v| v.as_str())
-                        .map(crate::protocol::ReasoningEffort::from_str),
-                    sandbox_mode: None,
-                    coordinator_mode: args
-                        .get("coordinator_mode")
-                        .and_then(|v| v.as_str())
-                        .map(crate::protocol::CoordinatorMode::from_str),
-                    parent_bot_id: args
-                        .get("parent_bot_id")
-                        .and_then(|v| v.as_str())
-                        .map(String::from),
-                    depends_on,
-                    repo_path: args
-                        .get("repo_path")
-                        .and_then(|v| v.as_str())
-                        .map(String::from),
-                    preview_url: args
-                        .get("preview_url")
-                        .and_then(|v| v.as_str())
-                        .map(String::from),
-                    command: None,
-                    enable_cdp: None,
-                })
-                .await?;
+            let req = CreateBotRequest {
+                name: args.get("name").and_then(|v| v.as_str()).map(String::from),
+                goal: goal.to_string(),
+                node_id: requested_node.clone(),
+                runtime,
+                model: args.get("model").and_then(|v| v.as_str()).map(String::from),
+                context_window: args.get("context_window").and_then(|v| v.as_u64()),
+                reasoning_effort: args
+                    .get("reasoning_effort")
+                    .and_then(|v| v.as_str())
+                    .map(crate::protocol::ReasoningEffort::from_str),
+                sandbox_mode: None,
+                coordinator_mode: args
+                    .get("coordinator_mode")
+                    .and_then(|v| v.as_str())
+                    .map(crate::protocol::CoordinatorMode::from_str),
+                parent_bot_id: args
+                    .get("parent_bot_id")
+                    .and_then(|v| v.as_str())
+                    .map(String::from),
+                depends_on,
+                repo_path: args
+                    .get("repo_path")
+                    .and_then(|v| v.as_str())
+                    .map(String::from),
+                preview_url: args
+                    .get("preview_url")
+                    .and_then(|v| v.as_str())
+                    .map(String::from),
+                command: None,
+                enable_cdp: None,
+            };
+
+            if let Some(remote_node_id) = hub.resolve_target_node(requested_node.as_deref()).await?
+            {
+                let payload = serde_json::to_value(&req).map_err(|e| e.to_string())?;
+                let remote_bot = hub.rpc(&remote_node_id, "create_bot", payload).await?;
+                return Ok(json!([{
+                    "type": "text",
+                    "text": serde_json::to_string_pretty(&json!({
+                        "id": remote_bot.get("id"),
+                        "node_id": remote_node_id,
+                        "name": remote_bot.get("name"),
+                        "status": remote_bot.get("status"),
+                        "workdir": remote_bot.get("workdir"),
+                        "branch": remote_bot.get("branch"),
+                    })).unwrap_or_default()
+                }]));
+            }
+
+            let bot = manager.create_bot(req).await?;
 
             Ok(json!([{
                 "type": "text",
                 "text": serde_json::to_string_pretty(&json!({
                     "id": bot.id,
+                    "node_id": "hub",
                     "name": bot.name,
                     "status": bot.status,
                     "workdir": bot.workdir,
@@ -398,6 +468,15 @@ async fn execute_tool(manager: &BotManager, name: &str, args: &Value) -> Result<
                 .get("text")
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| "Missing required argument `text`".to_string())?;
+            if let Some(node_id) = hub.find_bot_node(to_bot_id).await {
+                hub.rpc(
+                    &node_id,
+                    "send_message",
+                    json!({ "bot_id": to_bot_id, "text": text }),
+                )
+                .await?;
+                return Ok(json!([{ "type": "text", "text": format!("Forwarded message to remote Bot {to_bot_id} on node {node_id}") }]));
+            }
             let from_bot_id = args.get("from_bot_id").and_then(|v| v.as_str());
             manager
                 .message_bot(from_bot_id, to_bot_id, text.to_string())
@@ -409,6 +488,12 @@ async fn execute_tool(manager: &BotManager, name: &str, args: &Value) -> Result<
                 .get("bot_id")
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| "Missing required argument `bot_id`".to_string())?;
+            if let Some(node_id) = hub.find_bot_node(bot_id).await {
+                let diff = hub
+                    .rpc(&node_id, "get_diff", json!({ "bot_id": bot_id }))
+                    .await?;
+                return Ok(json!([{ "type": "text", "text": serde_json::to_string_pretty(&diff).unwrap_or_default() }]));
+            }
             let diff = manager.get_diff(bot_id).await?;
             Ok(json!([{ "type": "text", "text": serde_json::to_string_pretty(&diff).unwrap_or_default() }]))
         }
@@ -620,9 +705,11 @@ mod tests {
     async fn mcp_lists_ten_tools_and_spawns_worker_bot() {
         let store = Arc::new(Storage::open_in_memory().unwrap());
         let mgr = BotManager::new(store, 17420);
+        let hub = NodeHub::new(Some("Test Hub".into()));
 
         let list = handle_mcp_request(
             &mgr,
+            &hub,
             McpRequest {
                 jsonrpc: Some("2.0".into()),
                 id: Some(json!(1)),
@@ -632,10 +719,11 @@ mod tests {
         )
         .await;
         let tools = list.pointer("/result/tools").and_then(|v| v.as_array()).unwrap();
-        assert_eq!(tools.len(), 14);
+        assert_eq!(tools.len(), 15);
 
         let spawned = handle_mcp_request(
             &mgr,
+            &hub,
             McpRequest {
                 jsonrpc: Some("2.0".into()),
                 id: Some(json!(2)),

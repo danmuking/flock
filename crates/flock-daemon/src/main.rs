@@ -7,6 +7,8 @@ mod files;
 mod guard;
 mod hooks;
 mod mcp;
+mod node_client;
+mod node_hub;
 mod protocol;
 mod runtimes;
 mod sandbox;
@@ -41,6 +43,7 @@ use tracing::{info, warn};
 
 use crate::bot_manager::BotManager;
 use crate::mcp::{handle_mcp_request, McpRequest};
+use crate::node_hub::NodeHub;
 use crate::protocol::{
     BrowserAction, ClientCommand, CreateBotRequest, CreatePrRequest, CreateRoutineRequest,
     DiffCommentRequest, OrchestrationReplyRequest, OrchestrationSendRequest, ServerEvent,
@@ -53,6 +56,7 @@ use crate::storage::Storage;
 pub struct AppState {
     pub manager: BotManager,
     pub scheduler: RoutineScheduler,
+    pub hub: NodeHub,
     pub auth_token: Option<String>,
     pub web_dir: Option<PathBuf>,
 }
@@ -66,6 +70,12 @@ impl FromRef<AppState> for BotManager {
 impl FromRef<AppState> for RoutineScheduler {
     fn from_ref(state: &AppState) -> Self {
         state.scheduler.clone()
+    }
+}
+
+impl FromRef<AppState> for NodeHub {
+    fn from_ref(state: &AppState) -> Self {
+        state.hub.clone()
     }
 }
 
@@ -85,12 +95,27 @@ async fn main() {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty())
         .map(PathBuf::from);
+    let mut hub_url: Option<String> = std::env::var("FLOCK_HUB_URL")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let mut node_name: Option<String> = std::env::var("FLOCK_NODE_NAME")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let mut node_id: Option<String> = std::env::var("FLOCK_NODE_ID")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let mut node_workdir: Option<String> = None;
 
     // Lightweight CLI mode so Lead Bots or developers can orchestrate directly from shell:
-    //   flock-daemon serve [--host 0.0.0.0] [--port 17420] [--token <secret>] [--web-dir <path>]
+    //   flock-daemon serve [--host 0.0.0.0] [--port 17420] [--token <secret>] [--web-dir <path>] [--hub <url>] [--name <name>]
+    //   flock-daemon node --hub <url> [--token <secret>] [--name <name>] [--node-id <id>] [--workdir <path>]
     //   flock-daemon ls | spawn <goal> --name <n> [--parent <id>] [--after <id>] | msg <bot_id> <text> | diff <bot_id> | merge <bot_id>
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if !args.is_empty() && args[0] != "serve" && !args[0].starts_with("--") {
+    let is_node_mode = args.first().map(|s| s.as_str()) == Some("node");
+    if !args.is_empty() && args[0] != "serve" && !is_node_mode && !args[0].starts_with("--") {
         if let Err(err) = run_cli_subcommand(port, auth_token.as_deref(), &args).await {
             eprintln!("flock cli error: {err}");
             std::process::exit(1);
@@ -98,8 +123,8 @@ async fn main() {
         return;
     }
 
-    // Parse optional serve flags
-    let mut i = if args.first().map(|s| s.as_str()) == Some("serve") {
+    // Parse optional serve / node flags
+    let mut i = if matches!(args.first().map(|s| s.as_str()), Some("serve" | "node")) {
         1
     } else {
         0
@@ -130,6 +155,26 @@ async fn main() {
                 };
                 i += 2;
             }
+            "--hub" if i + 1 < args.len() => {
+                let h = args[i + 1].trim().to_string();
+                hub_url = if h.is_empty() { None } else { Some(h) };
+                i += 2;
+            }
+            "--name" | "--node-name" if i + 1 < args.len() => {
+                let n = args[i + 1].trim().to_string();
+                node_name = if n.is_empty() { None } else { Some(n) };
+                i += 2;
+            }
+            "--node-id" if i + 1 < args.len() => {
+                let id = args[i + 1].trim().to_string();
+                node_id = if id.is_empty() { None } else { Some(id) };
+                i += 2;
+            }
+            "--workdir" if i + 1 < args.len() => {
+                let w = args[i + 1].trim().to_string();
+                node_workdir = if w.is_empty() { None } else { Some(w) };
+                i += 2;
+            }
             _ => i += 1,
         }
     }
@@ -145,13 +190,50 @@ async fn main() {
         Storage::open_default().expect("Failed to initialize SQLite storage"),
     );
     let manager = BotManager::new(storage.clone(), port);
+
+    if is_node_mode {
+        let Some(target_hub) = hub_url else {
+            eprintln!("Usage: flock-daemon node --hub <https://your-server> [--token <secret>] [--name <macbook>] [--workdir <path>]");
+            std::process::exit(1);
+        };
+        let cfg = node_client::NodeClientConfig {
+            hub_url: target_hub,
+            auth_token,
+            node_id: node_id.unwrap_or_else(node_client::default_node_id),
+            name: node_name.unwrap_or_else(node_client::default_node_display_name),
+            default_workdir: node_client::resolve_node_workdir(node_workdir),
+        };
+        node_client::run_node_client_loop(cfg, manager).await;
+        return;
+    }
+
+    // Optional hybrid mode: `flock-daemon serve --hub <url>` runs local Flock Desktop daemon
+    // AND simultaneously registers this machine (e.g. Mac) as a remote DeviceNode on the cloud Hub.
+    if let Some(target_hub) = hub_url {
+        let cfg = node_client::NodeClientConfig {
+            hub_url: target_hub,
+            auth_token: auth_token.clone(),
+            node_id: node_id.unwrap_or_else(node_client::default_node_id),
+            name: node_name
+                .clone()
+                .unwrap_or_else(node_client::default_node_display_name),
+            default_workdir: node_client::resolve_node_workdir(node_workdir),
+        };
+        let node_mgr = manager.clone();
+        tokio::spawn(async move {
+            node_client::run_node_client_loop(cfg, node_mgr).await;
+        });
+    }
+
     let scheduler = RoutineScheduler::new(storage, manager.clone());
     scheduler.clone().spawn_background_loop();
+    let hub = NodeHub::new(node_name);
 
     let resolved_web_dir = web_dir.filter(|p| p.is_dir());
     let app = build_router(AppState {
         manager,
         scheduler,
+        hub,
         auth_token: auth_token.clone(),
         web_dir: resolved_web_dir.clone(),
     });
@@ -619,8 +701,10 @@ pub fn build_router(state: AppState) -> Router {
             get(get_settings_handler).patch(update_settings_handler),
         )
         .route("/api/runtimes", get(list_runtimes_handler))
+        .route("/api/nodes", get(list_nodes_handler))
         .route("/api/workspace/info", get(workspace_info_handler))
         .route("/ws", get(ws_handler))
+        .route("/ws/node", get(ws_node_handler))
         .route_layer(middleware::from_fn_with_state(
             state.clone(),
             require_auth_middleware,
@@ -719,18 +803,32 @@ async fn health_handler(State(state): State<AppState>) -> impl IntoResponse {
 
 async fn mcp_handler(
     State(manager): State<BotManager>,
+    State(hub): State<NodeHub>,
     Json(req): Json<McpRequest>,
 ) -> impl IntoResponse {
-    Json(handle_mcp_request(&manager, req).await)
+    Json(handle_mcp_request(&manager, &hub, req).await)
 }
 
-async fn list_bots_handler(State(manager): State<BotManager>) -> impl IntoResponse {
-    let bots: Vec<_> = manager
+async fn list_nodes_handler(
+    State(manager): State<BotManager>,
+    State(hub): State<NodeHub>,
+) -> impl IntoResponse {
+    let local_count = manager.list_bots().await.len();
+    Json(hub.list_nodes(local_count).await)
+}
+
+async fn list_bots_handler(
+    State(manager): State<BotManager>,
+    State(hub): State<NodeHub>,
+) -> impl IntoResponse {
+    let mut bots: Vec<_> = manager
         .list_bots()
         .await
         .iter()
         .map(|b| steps_window::window_bot_state(b, steps_window::DEFAULT_STEPS_WINDOW_LIMIT))
         .collect();
+    bots.extend(hub.list_remote_bots().await);
+    bots.sort_by_key(|b| std::cmp::Reverse(b.created_at));
     Json(bots)
 }
 
@@ -742,10 +840,28 @@ struct BotStepsQuery {
 
 async fn list_bot_steps_handler(
     State(manager): State<BotManager>,
+    State(hub): State<NodeHub>,
     Path(id): Path<String>,
     Query(query): Query<BotStepsQuery>,
 ) -> impl IntoResponse {
     let limit = query.limit.unwrap_or(60);
+    if let Some(node_id) = hub.find_bot_node(&id).await {
+        return match hub
+            .rpc(
+                &node_id,
+                "list_bot_steps",
+                serde_json::json!({ "bot_id": id, "before": query.before, "limit": limit }),
+            )
+            .await
+        {
+            Ok(val) => (StatusCode::OK, Json(val)).into_response(),
+            Err(err) => (
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response(),
+        };
+    }
     match manager
         .list_bot_steps(&id, query.before.as_deref(), limit)
         .await
@@ -761,8 +877,26 @@ async fn list_bot_steps_handler(
 
 async fn get_bot_step_handler(
     State(manager): State<BotManager>,
+    State(hub): State<NodeHub>,
     Path((id, step_id)): Path<(String, String)>,
 ) -> impl IntoResponse {
+    if let Some(node_id) = hub.find_bot_node(&id).await {
+        return match hub
+            .rpc(
+                &node_id,
+                "get_bot_step",
+                serde_json::json!({ "bot_id": id, "step_id": step_id }),
+            )
+            .await
+        {
+            Ok(val) => (StatusCode::OK, Json(val)).into_response(),
+            Err(err) => (
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response(),
+        };
+    }
     match manager.get_bot_step(&id, &step_id).await {
         Ok(step) => (StatusCode::OK, Json(serde_json::to_value(step).unwrap())).into_response(),
         Err(err) => (
@@ -775,20 +909,44 @@ async fn get_bot_step_handler(
 
 async fn create_bot_handler(
     State(manager): State<BotManager>,
+    State(hub): State<NodeHub>,
     Json(req): Json<CreateBotRequest>,
 ) -> impl IntoResponse {
-    match manager.create_bot(req).await {
-        Ok(bot) => (
-            StatusCode::CREATED,
-            Json(
-                serde_json::to_value(steps_window::window_bot_state(
-                    &bot,
-                    steps_window::DEFAULT_STEPS_WINDOW_LIMIT,
-                ))
-                .unwrap(),
-            ),
-        )
-            .into_response(),
+    match hub.resolve_target_node(req.node_id.as_deref()).await {
+        Ok(Some(remote_node_id)) => {
+            let payload = serde_json::to_value(&req).unwrap_or(serde_json::Value::Null);
+            match hub.rpc(&remote_node_id, "create_bot", payload).await {
+                Ok(mut val) => {
+                    if let Some(obj) = val.as_object_mut() {
+                        obj.insert("node_id".into(), serde_json::json!(remote_node_id));
+                    }
+                    (StatusCode::CREATED, Json(val)).into_response()
+                }
+                Err(err) => (
+                    StatusCode::BAD_GATEWAY,
+                    Json(serde_json::json!({ "error": err })),
+                )
+                    .into_response(),
+            }
+        }
+        Ok(None) => match manager.create_bot(req).await {
+            Ok(bot) => (
+                StatusCode::CREATED,
+                Json(
+                    serde_json::to_value(steps_window::window_bot_state(
+                        &bot,
+                        steps_window::DEFAULT_STEPS_WINDOW_LIMIT,
+                    ))
+                    .unwrap(),
+                ),
+            )
+                .into_response(),
+            Err(err) => (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response(),
+        },
         Err(err) => (
             StatusCode::BAD_REQUEST,
             Json(serde_json::json!({ "error": err })),
@@ -936,9 +1094,27 @@ struct MessageBotBody {
 
 async fn message_bot_handler(
     State(manager): State<BotManager>,
+    State(hub): State<NodeHub>,
     Path(bot_id): Path<String>,
     Json(body): Json<MessageBotBody>,
 ) -> impl IntoResponse {
+    if let Some(node_id) = hub.find_bot_node(&bot_id).await {
+        return match hub
+            .rpc(
+                &node_id,
+                "send_message",
+                serde_json::json!({ "bot_id": bot_id, "text": body.text }),
+            )
+            .await
+        {
+            Ok(val) => (StatusCode::OK, Json(val)).into_response(),
+            Err(err) => (
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response(),
+        };
+    }
     match manager
         .message_bot(body.from_bot_id.as_deref(), &bot_id, body.text)
         .await
@@ -959,9 +1135,27 @@ struct SteerBotBody {
 
 async fn steer_bot_handler(
     State(manager): State<BotManager>,
+    State(hub): State<NodeHub>,
     Path(bot_id): Path<String>,
     Json(body): Json<SteerBotBody>,
 ) -> impl IntoResponse {
+    if let Some(node_id) = hub.find_bot_node(&bot_id).await {
+        return match hub
+            .rpc(
+                &node_id,
+                "steer_bot",
+                serde_json::json!({ "bot_id": bot_id, "text": body.text }),
+            )
+            .await
+        {
+            Ok(val) => (StatusCode::OK, Json(val)).into_response(),
+            Err(err) => (
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response(),
+        };
+    }
     match manager.steer_bot(&bot_id, body.text).await {
         Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response(),
         Err(err) => (
@@ -974,8 +1168,26 @@ async fn steer_bot_handler(
 
 async fn compact_bot_handler(
     State(manager): State<BotManager>,
+    State(hub): State<NodeHub>,
     Path(bot_id): Path<String>,
 ) -> impl IntoResponse {
+    if let Some(node_id) = hub.find_bot_node(&bot_id).await {
+        return match hub
+            .rpc(
+                &node_id,
+                "compact_bot",
+                serde_json::json!({ "bot_id": bot_id }),
+            )
+            .await
+        {
+            Ok(val) => (StatusCode::OK, Json(val)).into_response(),
+            Err(err) => (
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response(),
+        };
+    }
     match manager.compact_bot(&bot_id).await {
         Ok(bot) => (StatusCode::OK, Json(serde_json::to_value(bot).unwrap())).into_response(),
         Err(err) => (
@@ -1137,8 +1349,22 @@ async fn rewind_checkpoint_handler(
 
 async fn diff_bot_handler(
     State(manager): State<BotManager>,
+    State(hub): State<NodeHub>,
     Path(bot_id): Path<String>,
 ) -> impl IntoResponse {
+    if let Some(node_id) = hub.find_bot_node(&bot_id).await {
+        return match hub
+            .rpc(&node_id, "get_diff", serde_json::json!({ "bot_id": bot_id }))
+            .await
+        {
+            Ok(val) => (StatusCode::OK, Json(val)).into_response(),
+            Err(err) => (
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response(),
+        };
+    }
     match manager.get_diff(&bot_id).await {
         Ok(diff) => (StatusCode::OK, Json(diff)).into_response(),
         Err(err) => (
@@ -1437,8 +1663,26 @@ async fn verify_bot_handler(
 
 async fn list_files_handler(
     State(manager): State<BotManager>,
+    State(hub): State<NodeHub>,
     Path(bot_id): Path<String>,
 ) -> impl IntoResponse {
+    if let Some(node_id) = hub.find_bot_node(&bot_id).await {
+        return match hub
+            .rpc(
+                &node_id,
+                "list_files",
+                serde_json::json!({ "bot_id": bot_id }),
+            )
+            .await
+        {
+            Ok(val) => (StatusCode::OK, Json(val)).into_response(),
+            Err(err) => (
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response(),
+        };
+    }
     let workdir = match manager.get_workdir(&bot_id).await {
         Ok(w) => w,
         Err(err) => {
@@ -1467,9 +1711,27 @@ struct FilePathQuery {
 
 async fn read_file_handler(
     State(manager): State<BotManager>,
+    State(hub): State<NodeHub>,
     Path(bot_id): Path<String>,
     Query(query): Query<FilePathQuery>,
 ) -> impl IntoResponse {
+    if let Some(node_id) = hub.find_bot_node(&bot_id).await {
+        return match hub
+            .rpc(
+                &node_id,
+                "read_file",
+                serde_json::json!({ "bot_id": bot_id, "path": query.path }),
+            )
+            .await
+        {
+            Ok(val) => (StatusCode::OK, Json(val)).into_response(),
+            Err(err) => (
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response(),
+        };
+    }
     let (workdir, repo_path) = match manager.get_workdir_and_repo(&bot_id).await {
         Ok(pair) => pair,
         Err(err) => {
@@ -1673,21 +1935,40 @@ async fn browser_errors_handler(
     }
 }
 
-async fn ws_handler(ws: WebSocketUpgrade, State(manager): State<BotManager>) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_socket(socket, manager))
+async fn ws_handler(
+    ws: WebSocketUpgrade,
+    State(manager): State<BotManager>,
+    State(hub): State<NodeHub>,
+) -> impl IntoResponse {
+    ws.on_upgrade(move |socket| handle_socket(socket, manager, hub))
 }
 
-async fn handle_socket(socket: WebSocket, manager: BotManager) {
+async fn ws_node_handler(
+    ws: WebSocketUpgrade,
+    State(manager): State<BotManager>,
+    State(hub): State<NodeHub>,
+) -> impl IntoResponse {
+    ws.on_upgrade(move |socket| async move {
+        hub.handle_node_socket(socket, manager).await;
+    })
+}
+
+async fn handle_socket(socket: WebSocket, manager: BotManager, hub: NodeHub) {
     let (mut sender, mut receiver) = socket.split();
     let mut rx = manager.subscribe();
 
+    let local_bots = manager.list_bots().await;
+    let local_count = local_bots.len();
+    let mut all_bots: Vec<_> = local_bots
+        .iter()
+        .map(|b| steps_window::window_bot_state(b, steps_window::DEFAULT_STEPS_WINDOW_LIMIT))
+        .collect();
+    all_bots.extend(hub.list_remote_bots().await);
+    all_bots.sort_by_key(|b| std::cmp::Reverse(b.created_at));
+
     let snapshot = ServerEvent::Snapshot {
-        bots: manager
-            .list_bots()
-            .await
-            .iter()
-            .map(|b| steps_window::window_bot_state(b, steps_window::DEFAULT_STEPS_WINDOW_LIMIT))
-            .collect(),
+        bots: all_bots,
+        nodes: hub.list_nodes(local_count).await,
     };
     if let Ok(json) = serde_json::to_string(&snapshot) {
         let _ = sender.send(Message::Text(json.into())).await;
@@ -1716,7 +1997,7 @@ async fn handle_socket(socket: WebSocket, manager: BotManager) {
         if let Message::Text(text) = msg {
             match serde_json::from_str::<ClientCommand>(&text) {
                 Ok(cmd) => {
-                    if let Err(err) = dispatch_command(&manager, cmd).await {
+                    if let Err(err) = dispatch_command(&manager, &hub, cmd).await {
                         warn!("Command error: {err}");
                     }
                 }
@@ -1730,29 +2011,80 @@ async fn handle_socket(socket: WebSocket, manager: BotManager) {
     send_task.abort();
 }
 
-async fn dispatch_command(manager: &BotManager, cmd: ClientCommand) -> Result<(), String> {
+async fn dispatch_command(
+    manager: &BotManager,
+    hub: &NodeHub,
+    cmd: ClientCommand,
+) -> Result<(), String> {
     match cmd {
         ClientCommand::Ping => Ok(()),
         ClientCommand::CreateBot { request } => {
-            manager.create_bot(request).await?;
-            Ok(())
+            if let Some(remote_node_id) = hub.resolve_target_node(request.node_id.as_deref()).await?
+            {
+                let payload = serde_json::to_value(&request).map_err(|e| e.to_string())?;
+                hub.rpc(&remote_node_id, "create_bot", payload).await?;
+                Ok(())
+            } else {
+                manager.create_bot(request).await?;
+                Ok(())
+            }
         }
         ClientCommand::SendMessage {
             bot_id,
             text,
             attachments,
         } => {
+            if let Some(node_id) = hub.find_bot_node(&bot_id).await {
+                hub.rpc(
+                    &node_id,
+                    "send_message",
+                    serde_json::json!({
+                        "bot_id": bot_id,
+                        "text": text,
+                        "attachments": attachments,
+                    }),
+                )
+                .await?;
+                return Ok(());
+            }
             manager
                 .send_message_with_attachments(&bot_id, text, attachments)
                 .await
         }
         ClientCommand::SendTerminalInput { bot_id, data } => {
+            if let Some(node_id) = hub.find_bot_node(&bot_id).await {
+                hub.rpc(
+                    &node_id,
+                    "send_terminal_input",
+                    serde_json::json!({ "bot_id": bot_id, "data": data }),
+                )
+                .await?;
+                return Ok(());
+            }
             manager.send_terminal_input(&bot_id, data).await
         }
         ClientCommand::ResizeTerminal { bot_id, cols, rows } => {
+            if let Some(node_id) = hub.find_bot_node(&bot_id).await {
+                hub.rpc(
+                    &node_id,
+                    "resize_terminal",
+                    serde_json::json!({ "bot_id": bot_id, "cols": cols, "rows": rows }),
+                )
+                .await?;
+                return Ok(());
+            }
             manager.resize_terminal(&bot_id, cols, rows).await
         }
         ClientCommand::RespondApproval { bot_id, approve } => {
+            if let Some(node_id) = hub.find_bot_node(&bot_id).await {
+                hub.rpc(
+                    &node_id,
+                    "respond_approval",
+                    serde_json::json!({ "bot_id": bot_id, "approve": approve }),
+                )
+                .await?;
+                return Ok(());
+            }
             manager.respond_approval(&bot_id, approve).await
         }
         ClientCommand::SendAnnotation {
@@ -1777,13 +2109,51 @@ async fn dispatch_command(manager: &BotManager, cmd: ClientCommand) -> Result<()
             manager.browser_interact(&bot_id, interaction).await?;
             Ok(())
         }
-        ClientCommand::StopBot { bot_id } => manager.stop_bot(&bot_id).await,
-        ClientCommand::SteerBot { bot_id, text } => manager.steer_bot(&bot_id, text).await,
+        ClientCommand::StopBot { bot_id } => {
+            if let Some(node_id) = hub.find_bot_node(&bot_id).await {
+                hub.rpc(&node_id, "stop_bot", serde_json::json!({ "bot_id": bot_id }))
+                    .await?;
+                return Ok(());
+            }
+            manager.stop_bot(&bot_id).await
+        }
+        ClientCommand::SteerBot { bot_id, text } => {
+            if let Some(node_id) = hub.find_bot_node(&bot_id).await {
+                hub.rpc(
+                    &node_id,
+                    "steer_bot",
+                    serde_json::json!({ "bot_id": bot_id, "text": text }),
+                )
+                .await?;
+                return Ok(());
+            }
+            manager.steer_bot(&bot_id, text).await
+        }
         ClientCommand::CompactBot { bot_id } => {
+            if let Some(node_id) = hub.find_bot_node(&bot_id).await {
+                hub.rpc(
+                    &node_id,
+                    "compact_bot",
+                    serde_json::json!({ "bot_id": bot_id }),
+                )
+                .await?;
+                return Ok(());
+            }
             manager.compact_bot(&bot_id).await?;
             Ok(())
         }
-        ClientCommand::RemoveBot { bot_id } => manager.remove_bot(&bot_id).await,
+        ClientCommand::RemoveBot { bot_id } => {
+            if let Some(node_id) = hub.find_bot_node(&bot_id).await {
+                hub.rpc(
+                    &node_id,
+                    "remove_bot",
+                    serde_json::json!({ "bot_id": bot_id }),
+                )
+                .await?;
+                return Ok(());
+            }
+            manager.remove_bot(&bot_id).await
+        }
     }
 }
 
@@ -1799,6 +2169,7 @@ mod tests {
         let app = build_router(AppState {
             manager,
             scheduler,
+            hub: NodeHub::new(Some("Test Hub".into())),
             auth_token: Some("super-secret-token".into()),
             web_dir: None,
         });
@@ -1848,6 +2219,150 @@ mod tests {
             .unwrap();
         assert_eq!(query.status(), StatusCode::OK);
 
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn hub_and_remote_node_reverse_tunnel_end_to_end() {
+        // 1. Start Cloud Server Hub
+        let hub_storage = Arc::new(Storage::open_in_memory().unwrap());
+        let hub_manager = BotManager::new(hub_storage.clone(), 0);
+        let hub_scheduler = RoutineScheduler::new(hub_storage, hub_manager.clone());
+        let hub = NodeHub::new(Some("Cloud Server".into()));
+        let app = build_router(AppState {
+            manager: hub_manager.clone(),
+            scheduler: hub_scheduler,
+            hub: hub.clone(),
+            auth_token: Some("hub-secret".into()),
+            web_dir: None,
+        });
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, app).await;
+        });
+
+        // 2. Connect a simulated remote MacBook Pro DeviceNode over /ws/node
+        let mac_storage = Arc::new(Storage::open_in_memory().unwrap());
+        let mac_manager = BotManager::new(mac_storage, 0);
+        let ws_url = node_client::build_node_ws_url(&format!("http://{addr}"), Some("hub-secret"));
+        let mac_cfg = node_client::NodeClientConfig {
+            hub_url: format!("http://{addr}"),
+            auth_token: Some("hub-secret".into()),
+            node_id: "macbook-pro".into(),
+            name: "MacBook Pro".into(),
+            default_workdir: Some("/tmp".into()),
+        };
+        let mac_mgr_clone = mac_manager.clone();
+        let node_task = tokio::spawn(async move {
+            let _ = node_client::run_node_session_once(&ws_url, &mac_cfg, mac_mgr_clone).await;
+        });
+
+        // Wait until remote node registers on the Hub
+        let client = reqwest::Client::new();
+        let base = format!("http://{addr}");
+        let mut connected_nodes = Vec::new();
+        for _ in 0..40 {
+            let res: Vec<crate::protocol::DeviceNode> = client
+                .get(format!("{base}/api/nodes"))
+                .header(header::AUTHORIZATION, "Bearer hub-secret")
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if res.len() >= 2 {
+                connected_nodes = res;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert_eq!(connected_nodes.len(), 2, "Hub + remote MacBook Pro should both be listed");
+        assert!(connected_nodes.iter().any(|n| n.id == "hub" && n.is_local));
+        assert!(connected_nodes.iter().any(|n| n.id == "macbook-pro" && !n.is_local && n.online));
+
+        // 3. Spawn a Bot on the remote MacBook Pro via Hub REST API (as iPhone would)
+        let created: serde_json::Value = client
+            .post(format!("{base}/api/bots"))
+            .header(header::AUTHORIZATION, "Bearer hub-secret")
+            .json(&serde_json::json!({
+                "name": "Mac-Worker",
+                "goal": "",
+                "node_id": "macbook-pro",
+                "runtime": "simulated",
+                "repo_path": "/tmp",
+                "enable_cdp": false
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let remote_bot_id = created["id"].as_str().unwrap().to_string();
+        assert_eq!(created["node_id"].as_str(), Some("macbook-pro"));
+        assert_eq!(mac_manager.list_bots().await.len(), 1);
+        assert_eq!(hub_manager.list_bots().await.len(), 0);
+
+        // Wait for mirrored BotUpdated to appear in Hub's merged /api/bots
+        let mut mirrored = false;
+        for _ in 0..30 {
+            let all_bots: Vec<serde_json::Value> = client
+                .get(format!("{base}/api/bots"))
+                .header(header::AUTHORIZATION, "Bearer hub-secret")
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            if all_bots
+                .iter()
+                .any(|b| b["id"].as_str() == Some(remote_bot_id.as_str()) && b["node_id"].as_str() == Some("macbook-pro"))
+            {
+                mirrored = true;
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert!(mirrored, "Remote bot should be mirrored into Hub /api/bots");
+
+        // 4. Verify MCP flock_list_nodes sees both devices
+        let mcp_nodes: serde_json::Value = client
+            .post(format!("{base}/mcp"))
+            .header(header::AUTHORIZATION, "Bearer hub-secret")
+            .json(&serde_json::json!({
+                "jsonrpc": "2.0",
+                "id": 7,
+                "method": "tools/call",
+                "params": { "name": "flock_list_nodes", "arguments": {} }
+            }))
+            .send()
+            .await
+            .unwrap()
+            .json()
+            .await
+            .unwrap();
+        let nodes_text = mcp_nodes
+            .pointer("/result/content/0/text")
+            .and_then(|v| v.as_str())
+            .unwrap();
+        assert!(nodes_text.contains("macbook-pro"));
+        assert!(nodes_text.contains("Cloud Server"));
+
+        // 5. Verify Hub transparently routes /api/bots/{id}/message to the remote MacBook node
+        let msg_res = client
+            .post(format!("{base}/api/bots/{remote_bot_id}/message"))
+            .header(header::AUTHORIZATION, "Bearer hub-secret")
+            .json(&serde_json::json!({ "text": "Run iOS unit tests" }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(msg_res.status(), StatusCode::OK);
+
+        node_task.abort();
         server.abort();
     }
 }

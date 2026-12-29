@@ -17,7 +17,7 @@ type RuntimeCacheEntry = (Instant, Vec<RuntimeInfo>);
 static RUNTIME_CACHE: OnceLock<Mutex<Option<RuntimeCacheEntry>>> = OnceLock::new();
 
 /// Host-detected information for a supported Agent CLI runtime.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, serde::Deserialize)]
 pub struct RuntimeInfo {
     pub id: AgentRuntime,
     pub label: String,

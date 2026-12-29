@@ -25,6 +25,7 @@ export const App: React.FC = () => {
     authError,
     setConnectionConfig,
     bots,
+    nodes,
     terminalLogs,
     viewportFrames,
     createBot,
@@ -116,7 +117,28 @@ export const App: React.FC = () => {
   const [hudMode, setHudMode] = useState(false)
   const [routinesOpen, setRoutinesOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
-  const [leftSidebarOpen, setLeftSidebarOpen] = useState(true)
+  const [isMobile, setIsMobile] = useState<boolean>(() =>
+    typeof window !== 'undefined'
+      ? window.matchMedia('(max-width: 767px)').matches
+      : false
+  )
+  const [leftSidebarOpen, setLeftSidebarOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined'
+      ? !window.matchMedia('(max-width: 767px)').matches
+      : true
+  )
+  const [selectedNodeFilter, setSelectedNodeFilter] = useState<string>('all')
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const mq = window.matchMedia('(max-width: 767px)')
+    const onChange = (e: MediaQueryListEvent) => {
+      setIsMobile(e.matches)
+      if (e.matches) setLeftSidebarOpen(false)
+    }
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
   const [rightPane, setRightPane] = useState<RightPaneMode>('hidden')
   const [lastRightPane, setLastRightPane] = useState<
     'tasks' | 'review' | 'preview' | 'code'
@@ -441,48 +463,76 @@ export const App: React.FC = () => {
       )}
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* LEFT SIDEBAR: Full-height column with unified h-10 top bar */}
+        {/* LEFT SIDEBAR: Full-height column on desktop, slide-over drawer on iPhone/mobile */}
         {!isOnboarding && leftSidebarOpen && (
-          <BotSidebar
-            bots={bots}
-            selectedBotId={selectedBot ? selectedBot.id : null}
-            openedTaskIds={openedTaskIds}
-            newBotModalOpen={newBotModalOpen}
-            connected={connected}
-            isMacDesktop={isMacDesktop}
-            theme={theme}
-            settingsOpen={settingsOpen}
-            onToggleLeftSidebar={() => setLeftSidebarOpen((v) => !v)}
-            onOpenPalette={() => setPaletteOpen(true)}
-            onToggleTheme={() =>
-              setTheme((t) => (t === 'light' ? 'dark' : 'light'))
+          <div
+            className={
+              isMobile
+                ? 'fixed inset-0 z-40 flex bg-black/40 backdrop-blur-[1px]'
+                : 'flex h-full shrink-0'
             }
-            onOpenSettings={() => {
-              setNewBotModalOpen(false)
-              setRoutinesOpen(false)
-              setSettingsTab('general')
-              setSettingsOpen((v) => !v)
-            }}
-            onToggleHud={() => void toggleHud(true)}
-            onSelectBot={(id) => {
-              setSettingsOpen(false)
-              setNewBotModalOpen(false)
-              selectSession(id)
-            }}
-            onHideTaskFromSidebar={handleHideTaskFromSidebar}
-            onNewBot={() => {
-              setSettingsOpen(false)
-              setRoutinesOpen(false)
-              setNewBotModalOpen(true)
-            }}
-            onRemoveBot={handleRemoveBot}
-            onRespondApproval={(id, approve) => respondApproval(id, approve)}
-            onOpenRoutines={() => {
-              setSettingsOpen(false)
-              setNewBotModalOpen(false)
-              setRoutinesOpen(true)
-            }}
-          />
+            onClick={isMobile ? () => setLeftSidebarOpen(false) : undefined}
+          >
+            <div
+              className="h-full"
+              onClick={(e) => {
+                if (isMobile) e.stopPropagation()
+              }}
+            >
+              <BotSidebar
+                bots={bots}
+                nodes={nodes}
+                selectedNodeFilter={selectedNodeFilter}
+                onSelectNodeFilter={setSelectedNodeFilter}
+                selectedBotId={selectedBot ? selectedBot.id : null}
+                openedTaskIds={openedTaskIds}
+                newBotModalOpen={newBotModalOpen}
+                connected={connected}
+                isMacDesktop={isMacDesktop}
+                theme={theme}
+                settingsOpen={settingsOpen}
+                onToggleLeftSidebar={() => setLeftSidebarOpen((v) => !v)}
+                onOpenPalette={() => {
+                  if (isMobile) setLeftSidebarOpen(false)
+                  setPaletteOpen(true)
+                }}
+                onToggleTheme={() =>
+                  setTheme((t) => (t === 'light' ? 'dark' : 'light'))
+                }
+                onOpenSettings={() => {
+                  if (isMobile) setLeftSidebarOpen(false)
+                  setNewBotModalOpen(false)
+                  setRoutinesOpen(false)
+                  setSettingsTab('general')
+                  setSettingsOpen((v) => !v)
+                }}
+                onToggleHud={() => void toggleHud(true)}
+                onSelectBot={(id) => {
+                  setSettingsOpen(false)
+                  setNewBotModalOpen(false)
+                  selectSession(id)
+                  if (isMobile) setLeftSidebarOpen(false)
+                }}
+                onHideTaskFromSidebar={handleHideTaskFromSidebar}
+                onNewBot={() => {
+                  if (isMobile) setLeftSidebarOpen(false)
+                  setSettingsOpen(false)
+                  setRoutinesOpen(false)
+                  setNewBotModalOpen(true)
+                }}
+                onRemoveBot={handleRemoveBot}
+                onRespondApproval={(id, approve) =>
+                  respondApproval(id, approve)
+                }
+                onOpenRoutines={() => {
+                  if (isMobile) setLeftSidebarOpen(false)
+                  setSettingsOpen(false)
+                  setNewBotModalOpen(false)
+                  setRoutinesOpen(true)
+                }}
+              />
+            </div>
+          </div>
         )}
 
         {/* CENTER STAGE + RIGHT SIDEBAR (Both full-height columns aligned at y=0) */}
@@ -639,6 +689,8 @@ export const App: React.FC = () => {
         isFirstBot={isOnboarding}
         disabled={!connected}
         bots={bots}
+        nodes={nodes}
+        defaultNodeId={selectedNodeFilter}
         runtimes={runtimes}
         settings={settings}
         onRefreshRuntimes={refreshRuntimes}

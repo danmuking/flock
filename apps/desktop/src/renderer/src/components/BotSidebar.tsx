@@ -19,11 +19,14 @@ import {
   Trash2,
   X
 } from 'lucide-react'
-import type { BotState, BotStatus } from '../types/protocol'
+import type { BotState, BotStatus, DeviceNode } from '../types/protocol'
 import { TaskStatusIcon } from './TaskPanel'
 
 interface BotSidebarProps {
   bots: BotState[]
+  nodes?: DeviceNode[]
+  selectedNodeFilter?: string
+  onSelectNodeFilter?: (nodeId: string) => void
   selectedBotId: string | null
   openedTaskIds: string[]
   newBotModalOpen: boolean
@@ -124,6 +127,9 @@ function formatDuration(
 
 export const BotSidebar: React.FC<BotSidebarProps> = ({
   bots,
+  nodes = [],
+  selectedNodeFilter = 'all',
+  onSelectNodeFilter,
   selectedBotId,
   openedTaskIds,
   newBotModalOpen,
@@ -146,6 +152,19 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
   const [nowMs, setNowMs] = useState(() => Date.now())
   const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({})
 
+  const nodeNameById = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const n of nodes) {
+      map.set(n.id, n.name)
+    }
+    return map
+  }, [nodes])
+
+  const filteredBots = useMemo(() => {
+    if (!selectedNodeFilter || selectedNodeFilter === 'all') return bots
+    return bots.filter((b) => (b.node_id || 'hub') === selectedNodeFilter)
+  }, [bots, selectedNodeFilter])
+
   useEffect(() => {
     const hasActive = bots.some(
       (b) =>
@@ -160,7 +179,7 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
 
   const { rootBots, allChildrenByParent, visibleChildrenByParent, totalTasks } =
     useMemo(() => {
-      const idSet = new Set(bots.map((b) => b.id))
+      const idSet = new Set(filteredBots.map((b) => b.id))
       const openedSet = new Set(openedTaskIds)
       if (selectedBotId) openedSet.add(selectedBotId)
 
@@ -168,7 +187,7 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
       const allChildren = new Map<string, BotState[]>()
       let taskCount = 0
 
-      for (const b of bots) {
+      for (const b of filteredBots) {
         if (
           b.parent_bot_id &&
           idSet.has(b.parent_bot_id) &&
@@ -209,7 +228,7 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
         visibleChildrenByParent: visibleChildren,
         totalTasks: taskCount
       }
-    }, [bots, openedTaskIds, selectedBotId])
+    }, [filteredBots, openedTaskIds, selectedBotId])
 
   const toggleCollapse = (id: string) => {
     setCollapsedIds((prev) => ({ ...prev, [id]: !prev[id] }))
@@ -425,6 +444,14 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
               >
                 {bot.name}
               </span>
+              {bot.node_id && bot.node_id !== 'hub' && (
+                <span
+                  className="max-w-[72px] shrink-0 truncate rounded bg-black/[0.05] px-1 py-0.25 text-[9px] font-medium text-neutral-500 dark:bg-white/[0.08] dark:text-neutral-400"
+                  title={`Running on remote device: ${nodeNameById.get(bot.node_id) ?? bot.node_id}`}
+                >
+                  {nodeNameById.get(bot.node_id) ?? bot.node_id}
+                </span>
+              )}
               {subtree && (
                 <span
                   className={`inline-flex shrink-0 items-center gap-0.5 rounded px-1 py-0.25 font-mono text-[9px] font-medium ${
@@ -603,6 +630,54 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
           Automations
         </button>
       </div>
+
+      {/* Connected Device Nodes filter strip (Server Hub + MacBook / Remote Nodes) */}
+      {nodes.length > 1 && onSelectNodeFilter && (
+        <div className="border-t border-black/[0.05] px-2.5 py-2 dark:border-white/[0.06]">
+          <div className="mb-1.5 flex items-center justify-between text-[10px] font-medium uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
+            <span>Devices</span>
+            <span className="font-mono text-[9.5px] text-emerald-600 dark:text-emerald-400">
+              {nodes.filter((n) => n.online).length} online
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-1">
+            <button
+              type="button"
+              onClick={() => onSelectNodeFilter('all')}
+              className={`rounded-md px-2 py-0.5 text-[10.5px] font-medium transition-colors ${
+                selectedNodeFilter === 'all'
+                  ? 'bg-neutral-950 text-white dark:bg-neutral-100 dark:text-neutral-950'
+                  : 'bg-black/[0.04] text-neutral-600 hover:bg-black/[0.08] dark:bg-white/[0.06] dark:text-neutral-300 dark:hover:bg-white/[0.1]'
+              }`}
+            >
+              All ({bots.length})
+            </button>
+            {nodes.map((node) => {
+              const active = selectedNodeFilter === node.id
+              return (
+                <button
+                  key={node.id}
+                  type="button"
+                  onClick={() => onSelectNodeFilter(node.id)}
+                  title={`${node.name} (${node.os}/${node.arch})`}
+                  className={`inline-flex max-w-full items-center gap-1 rounded-md px-2 py-0.5 text-[10.5px] font-medium transition-colors ${
+                    active
+                      ? 'bg-neutral-950 text-white dark:bg-neutral-100 dark:text-neutral-950'
+                      : 'bg-black/[0.04] text-neutral-600 hover:bg-black/[0.08] dark:bg-white/[0.06] dark:text-neutral-300 dark:hover:bg-white/[0.1]'
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 shrink-0 rounded-full ${
+                      node.online ? 'bg-emerald-500' : 'bg-neutral-400'
+                    }`}
+                  />
+                  <span className="truncate">{node.name}</span>
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
 
       {/* Parallel Bot Roster with Nested Task Trees */}
       <div className="flex-1 overflow-y-auto px-2 pb-3">

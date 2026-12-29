@@ -334,6 +334,9 @@ impl CoordinatorMode {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BotState {
     pub id: String,
+    /// Device node ID owning this Bot (`None` or `"hub"` = local Hub daemon; e.g. `"macbook-pro"` = remote Node).
+    #[serde(default)]
+    pub node_id: Option<String>,
     pub name: String,
     pub goal: String,
     pub runtime: AgentRuntime,
@@ -462,11 +465,14 @@ pub fn infer_context_window(runtime: &AgentRuntime, model: Option<&str>) -> u64 
 }
 
 /// Request payload from UI, MCP, or CLI to create a new Bot.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateBotRequest {
     pub name: Option<String>,
     #[serde(default)]
     pub goal: String,
+    /// Optional target DeviceNode ID (e.g. `"hub"` or `"macbook-pro"`). Omit for local Hub.
+    #[serde(default)]
+    pub node_id: Option<String>,
     pub runtime: Option<AgentRuntime>,
     pub model: Option<String>,
     #[serde(default)]
@@ -700,14 +706,41 @@ pub enum ClientCommand {
     },
 }
 
+/// Registered compute device node in a multi-device Flock Hub + Node topology
+/// (e.g. the cloud Linux Server Hub itself, or a connected MacBook Pro running `flock-daemon node`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DeviceNode {
+    pub id: String,
+    pub name: String,
+    /// Operating system identifier (`"macos"`, `"linux"`, `"windows"`).
+    pub os: String,
+    /// CPU architecture (`"aarch64"`, `"x86_64"`).
+    pub arch: String,
+    pub online: bool,
+    pub is_local: bool,
+    #[serde(default)]
+    pub runtimes: Vec<crate::runtimes::RuntimeInfo>,
+    #[serde(default)]
+    pub default_workdir: Option<String>,
+    #[serde(default)]
+    pub bot_count: usize,
+    pub connected_at: DateTime<Utc>,
+    pub last_seen_at: DateTime<Utc>,
+}
+
 /// Outgoing server events broadcast over WebSocket.
 #[allow(dead_code, clippy::large_enum_variant)]
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ServerEvent {
     Pong,
     Snapshot {
         bots: Vec<BotState>,
+        #[serde(default)]
+        nodes: Vec<DeviceNode>,
+    },
+    NodesUpdated {
+        nodes: Vec<DeviceNode>,
     },
     BotUpdated {
         bot: BotState,
@@ -735,6 +768,52 @@ pub enum ServerEvent {
     },
     Error {
         message: String,
+    },
+}
+
+/// Reverse-tunnel messages sent FROM a remote DeviceNode (e.g. Mac) TO the central Server Hub over `/ws/node`.
+#[allow(clippy::large_enum_variant)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum NodeToHubMessage {
+    Hello {
+        node_id: String,
+        name: String,
+        os: String,
+        arch: String,
+        #[serde(default)]
+        runtimes: Vec<crate::runtimes::RuntimeInfo>,
+        #[serde(default)]
+        default_workdir: Option<String>,
+        #[serde(default)]
+        bots: Vec<BotState>,
+    },
+    Heartbeat {
+        bot_count: usize,
+    },
+    Event {
+        event: ServerEvent,
+    },
+    RpcResponse {
+        request_id: String,
+        ok: bool,
+        #[serde(default)]
+        payload: Option<serde_json::Value>,
+        #[serde(default)]
+        error: Option<String>,
+    },
+}
+
+/// Reverse-tunnel messages sent FROM the central Server Hub TO a remote DeviceNode over `/ws/node`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum HubToNodeMessage {
+    Ping,
+    RpcRequest {
+        request_id: String,
+        method: String,
+        #[serde(default)]
+        payload: serde_json::Value,
     },
 }
 

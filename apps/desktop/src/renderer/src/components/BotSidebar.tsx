@@ -6,54 +6,23 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
-  Code2,
-  Cpu,
   Minimize2,
   Moon,
-  MousePointer2,
   PanelLeft,
   Plus,
   Radio,
   Search,
   Settings,
-  Sparkles,
   Sun,
-  Terminal,
   Trash2,
-  Wrench,
   X
 } from 'lucide-react'
-import type { AgentRuntime, BotState, BotStatus, DeviceNode } from '../types/protocol'
+import type { BotState, BotStatus, DeviceNode } from '../types/protocol'
+import { RuntimeIcon } from './RuntimeIcon'
 import { TaskStatusIcon } from './TaskPanel'
 
 const MAX_VISIBLE_CHILD_TASKS = 5
 const BOT_ORDER_STORAGE_KEY = 'flock:bot_manual_order'
-
-const RuntimeCliIcon: React.FC<{ runtime: AgentRuntime; className?: string }> = ({
-  runtime,
-  className = 'h-3 w-3 shrink-0 text-neutral-500 dark:text-neutral-400'
-}) => {
-  switch (runtime) {
-    case 'claude_code':
-      return <Sparkles className={className} />
-    case 'codebuddy':
-      return <Bot className={className} />
-    case 'codex':
-      return <Code2 className={className} />
-    case 'cursor_cli':
-      return <MousePointer2 className={className} />
-    case 'gemini_cli':
-    case 'antigravity':
-      return <Cpu className={className} />
-    case 'open_code':
-    case 'aider':
-      return <Wrench className={className} />
-    case 'shell':
-      return <Terminal className={className} />
-    default:
-      return <Bot className={className} />
-  }
-}
 
 function childTaskSortWeight(status: BotStatus): number {
   if (
@@ -584,7 +553,7 @@ export const BotSidebar: React.FC<BotSidebarProps> = ({
                 className={`h-1.5 w-1.5 shrink-0 rounded-full ${status.dot}`}
                 title={status.label}
               />
-              <RuntimeCliIcon runtime={bot.runtime} />
+              <RuntimeIcon runtime={bot.runtime} />
               <span
                 className={`truncate text-xs leading-5 ${
                   selected

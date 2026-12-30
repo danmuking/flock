@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import {
   ArrowUp,
   Folder,
@@ -37,38 +37,51 @@ export const RemoteFolderBrowser: React.FC<RemoteFolderBrowserProps> = ({
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const listFnRef = useRef(onListDirectories)
+  listFnRef.current = onListDirectories
+  const initialPathRef = useRef(initialPath)
+  initialPathRef.current = initialPath
+  const reqSeqRef = useRef(0)
+
   const loadPath = useCallback(
-    async (target?: string) => {
+    async (target?: string, allowFallback = false) => {
+      const seq = ++reqSeqRef.current
       setLoading(true)
       setError(null)
       try {
-        const res = await onListDirectories(target, nodeId)
+        const res = await listFnRef.current(target, nodeId)
+        if (seq !== reqSeqRef.current) return
         setData(res)
         setPathInput(res.current_path)
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to list directories')
-        // If initial path belongs to another machine (e.g. /Users/... on Linux), fall back to node home
-        if (target) {
+        if (seq !== reqSeqRef.current) return
+        if (allowFallback && target) {
           try {
-            const fallback = await onListDirectories(undefined, nodeId)
+            const fallback = await listFnRef.current(undefined, nodeId)
+            if (seq !== reqSeqRef.current) return
             setData(fallback)
             setPathInput(fallback.current_path)
             setError(null)
+            return
           } catch {
-            // keep original error visible
+            if (seq !== reqSeqRef.current) return
           }
         }
+        setError(err instanceof Error ? err.message : 'Failed to list directories')
       } finally {
-        setLoading(false)
+        if (seq === reqSeqRef.current) {
+          setLoading(false)
+        }
       }
     },
-    [nodeId, onListDirectories]
+    [nodeId]
   )
 
+  // Only load once per modal open (or when switching target node), never resetting on re-renders.
   useEffect(() => {
     if (!open) return
-    void loadPath(initialPath?.trim() || undefined)
-  }, [open, initialPath, loadPath])
+    void loadPath(initialPathRef.current?.trim() || undefined, true)
+  }, [open, nodeId, loadPath])
 
   if (!open) return null
 
@@ -107,14 +120,14 @@ export const RemoteFolderBrowser: React.FC<RemoteFolderBrowserProps> = ({
         <form
           onSubmit={(e) => {
             e.preventDefault()
-            void loadPath(pathInput.trim() || undefined)
+            void loadPath(pathInput.trim() || undefined, false)
           }}
           className="flex items-center gap-1.5 border-b border-black/[0.06] bg-[#FAFAFA] px-3 py-2 dark:border-white/[0.06] dark:bg-[#0F0F12]"
         >
           <button
             type="button"
             disabled={!data?.parent_path || loading}
-            onClick={() => data?.parent_path && void loadPath(data.parent_path)}
+            onClick={() => data?.parent_path && void loadPath(data.parent_path, false)}
             title="Parent directory"
             aria-label="Parent directory"
             className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-black/[0.08] bg-white text-neutral-600 hover:bg-black/[0.04] disabled:opacity-40 dark:border-white/[0.1] dark:bg-[#17171A] dark:text-neutral-300"
@@ -136,7 +149,7 @@ export const RemoteFolderBrowser: React.FC<RemoteFolderBrowserProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => void loadPath(data?.current_path || undefined)}
+            onClick={() => void loadPath(data?.current_path || undefined, false)}
             title="Refresh"
             className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-black/[0.08] bg-white text-neutral-500 hover:bg-black/[0.04] dark:border-white/[0.1] dark:bg-[#17171A]"
           >
@@ -166,7 +179,7 @@ export const RemoteFolderBrowser: React.FC<RemoteFolderBrowserProps> = ({
                 <button
                   key={entry.path}
                   type="button"
-                  onClick={() => void loadPath(entry.path)}
+                  onClick={() => void loadPath(entry.path, false)}
                   className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-neutral-800 transition-colors hover:bg-black/[0.045] dark:text-neutral-200 dark:hover:bg-white/[0.06]"
                 >
                   <span className="flex min-w-0 items-center gap-2">

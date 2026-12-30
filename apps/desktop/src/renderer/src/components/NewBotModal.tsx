@@ -769,7 +769,11 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
           open={remoteBrowserOpen}
           nodeId={selectedNode?.id ?? 'hub'}
           nodeLabel={selectedNode?.name ?? 'Server'}
-          initialPath={repoPath || selectedNode?.default_workdir || undefined}
+          initialPath={
+            selectedNode?.os === 'linux' && repoPath.startsWith('/Users/')
+              ? selectedNode.default_workdir || undefined
+              : repoPath || selectedNode?.default_workdir || undefined
+          }
           onListDirectories={onListDirectories}
           onSelect={(picked) => updateRepoPath(picked)}
           onClose={() => setRemoteBrowserOpen(false)}

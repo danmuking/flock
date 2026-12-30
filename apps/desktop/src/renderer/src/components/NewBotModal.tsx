@@ -455,6 +455,14 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
                   <span className="text-xs font-medium text-neutral-800 dark:text-neutral-200">
                     Model
                   </span>
+                  {selectedRuntimeInfo?.models_source === 'acp' && (
+                    <span
+                      className="rounded bg-emerald-500/10 px-1.5 py-0.25 text-[9px] font-medium text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"
+                      title={`Loaded live via ACP session/new from ${selectedRuntimeInfo.binary}`}
+                    >
+                      from ACP
+                    </span>
+                  )}
                   {selectedRuntimeInfo?.models_source === 'cli' && (
                     <span
                       className="rounded bg-emerald-500/10 px-1.5 py-0.25 text-[9px] font-medium text-emerald-700 dark:bg-emerald-500/15 dark:text-emerald-300"

@@ -1082,7 +1082,7 @@ impl BotManager {
                             manager
                                 .push_step(
                                     &bot_id,
-                                    "system",
+                                    "error",
                                     format!("Model switch rejected by ACP: {clean}"),
                                     Some(BotStatus::Error),
                                     Some(format!("Model error: {}", truncate(clean, 80))),

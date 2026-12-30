@@ -28,7 +28,9 @@ import type { BotStatus, BotTimelineStep } from '../../types/protocol'
 export function isActivityStep(step: BotTimelineStep): boolean {
   if (
     step.kind === 'system' &&
-    /^spawned worker bot\b/i.test(step.text.trim())
+    (/^(spawned worker bot|model switch rejected by acp:|acp_model_error:)/i.test(
+      step.text.trim()
+    ))
   ) {
     return false
   }

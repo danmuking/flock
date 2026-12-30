@@ -638,24 +638,20 @@ fn discover_models_for_runtime(
 ) -> Option<(Vec<String>, &'static str)> {
     match id {
         AgentRuntime::CursorCli => {
-            // 1. Prefer live ACP handshake so dropdown model IDs match what `session/set_model` accepts.
+            // Only return models from live ACP `session/new` so dropdown IDs match what
+            // `session/set_model` accepts. Do NOT fall back to `cursor-agent models`,
+            // which uses a different ID namespace (e.g. `gemini-helium-medium`) that ACP rejects.
             let acp_models = probe_acp_models(
                 bin,
                 &["--trust", "--disable-auto-update", "acp"],
-                Duration::from_secs(8),
+                Duration::from_secs(15),
             );
             if !acp_models.is_empty() {
                 return Some((acp_models, "acp"));
             }
-            // 2. Fallback to CLI model listing when ACP handshake yields no models.
-            for args in [&["models"][..], &["--list-models"][..]] {
-                if let Some(out) = run_cli_with_timeout(bin, args, CLI_PROBE_TIMEOUT) {
-                    let models = parse_cursor_models_output(&out);
-                    if !models.is_empty() {
-                        return Some((models, "cli"));
-                    }
-                }
-            }
+            tracing::warn!(
+                "CursorCli ACP model probe returned no models; omitting CLI model list to avoid incompatible IDs"
+            );
             None
         }
         AgentRuntime::OpenCode => {

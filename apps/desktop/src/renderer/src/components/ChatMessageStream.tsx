@@ -360,7 +360,12 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
           (isHandoff || step.kind === 'system') &&
           /^(spawned worker|delegated|dispatched)/i.test(step.text.trim())
         const isOutboundCard = isHandoff || isDispatch
-        const isError = step.kind === 'error'
+        const isError =
+          step.kind === 'error' ||
+          (step.kind === 'system' &&
+            /^(model switch rejected by acp:|acp_model_error:)/i.test(
+              step.text.trim()
+            ))
 
         const isHighlighted = highlightedStepId === step.id
 

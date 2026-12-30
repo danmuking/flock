@@ -31,7 +31,7 @@ export interface RuntimeInfo {
   install_cmd?: string | null
   docs_url?: string | null
   models?: string[]
-  models_source?: 'cli' | 'config' | 'fallback' | 'none'
+  models_source?: 'acp' | 'cli' | 'config' | 'fallback' | 'none'
 }
 
 export interface WorkspaceGitInfo {

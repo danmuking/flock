@@ -169,7 +169,8 @@ impl BotManager {
                 let bots = manager.list_bots().await;
                 let now = Utc::now();
                 for bot in bots {
-                    if bot.runtime == AgentRuntime::Simulated
+                    if bot.parent_bot_id.is_some()
+                        || bot.runtime == AgentRuntime::Simulated
                         || bot.runtime == AgentRuntime::Shell
                     {
                         continue;
@@ -787,10 +788,14 @@ impl BotManager {
         let effective_prompt = if runtime != AgentRuntime::Simulated
             && runtime != AgentRuntime::Shell
         {
-            let memory_block = self
-                .memory
-                .build_prompt_injection(bot_id, &bot_name, &goal, true)
-                .await;
+            // Only root/main Bots own independent memory; dispatched sub-tasks run purely from the parent's prompt.
+            let memory_block = if parent_info.is_none() {
+                self.memory
+                    .build_prompt_injection(bot_id, &bot_name, &goal, true)
+                    .await
+            } else {
+                None
+            };
             let with_memory = match memory_block {
                 Some(mem) => format!("{mem}\n\n{base_prompt}"),
                 None => base_prompt,

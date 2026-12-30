@@ -3407,6 +3407,12 @@ export const BotStage: React.FC<BotStageProps> = ({
             {rightPane === 'memory' ? (
               <BotSettingsPane
                 bot={bot}
+                parentBotName={rootBot.name}
+                onOpenParentBot={
+                  bot.parent_bot_id
+                    ? () => onSelectBot(rootBot.id)
+                    : undefined
+                }
                 modelOptions={(() => {
                   const runtimeModels = getModelsForRuntime(
                     bot.runtime,

@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import {
+  ArrowUpRight,
   Brain,
   Minimize2,
   Settings2,
@@ -21,6 +22,8 @@ import {
 
 interface BotSettingsPaneProps {
   bot: BotState
+  parentBotName?: string
+  onOpenParentBot?: () => void
   modelOptions: UiSelectOption[]
   memoryRevision?: number
   onFetchMemory: (botId: string) => Promise<BotMemorySnapshot>
@@ -74,6 +77,8 @@ const COORDINATOR_OPTIONS: Array<{
 
 export const BotSettingsPane: React.FC<BotSettingsPaneProps> = ({
   bot,
+  parentBotName,
+  onOpenParentBot,
   modelOptions,
   memoryRevision,
   onFetchMemory,
@@ -99,6 +104,7 @@ export const BotSettingsPane: React.FC<BotSettingsPaneProps> = ({
     setPreviewDraft(bot.preview_url ?? '')
   }, [bot.id, bot.preview_url])
 
+  const isChildTask = Boolean(bot.parent_bot_id)
   const coordinatorMode: CoordinatorMode = bot.coordinator_mode ?? 'strict'
   const reasoningEffort: ReasoningEffort = bot.reasoning_effort ?? 'auto'
   const isAutoApprove = bot.sandbox_mode === 'auto_approve'
@@ -110,6 +116,79 @@ export const BotSettingsPane: React.FC<BotSettingsPaneProps> = ({
     } finally {
       setSavingKey(null)
     }
+  }
+
+  if (isChildTask) {
+    const parentLabel = parentBotName || '主 Bot'
+    return (
+      <div className="flex h-full min-h-0 flex-col bg-white dark:bg-[#0D0D10]">
+        <div className="flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] px-3 py-2 dark:border-white/[0.07]">
+          <span className="text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
+            子任务 · 只读概览
+          </span>
+          <div className="flex min-w-0 items-center gap-1.5 text-[11px] text-neutral-500 dark:text-neutral-400">
+            <RuntimeIcon runtime={bot.runtime} className="h-3 w-3 shrink-0" />
+            <span className="truncate font-medium text-neutral-700 dark:text-neutral-200">
+              {bot.name}
+            </span>
+          </div>
+        </div>
+        <div className="flex-1 overflow-y-auto p-4">
+          <div className="flock-fade-up rounded-xl border border-black/[0.07] bg-[#FAFAFA] p-4 dark:border-white/[0.08] dark:bg-[#141417]">
+            <div className="flex items-start gap-2.5">
+              <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-black/[0.05] text-neutral-600 dark:bg-white/[0.08] dark:text-neutral-300">
+                <Brain className="h-3.5 w-3.5" />
+              </div>
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <h3 className="text-[12.5px] font-medium text-neutral-900 dark:text-neutral-100">
+                  子任务无独立记忆与配置
+                </h3>
+                <p className="text-[11.5px] leading-relaxed text-neutral-500 dark:text-neutral-400">
+                  派发的子 Task 仅根据主 Bot 传入的提示词执行任务，不创建独立记忆目录，不注入记忆上下文，也不参与夜间 Tidy-up 整理。长期记忆与配置请在主 Bot「{parentLabel}」中管理。
+                </p>
+                {onOpenParentBot && (
+                  <button
+                    type="button"
+                    onClick={onOpenParentBot}
+                    className="flock-press mt-2 inline-flex items-center gap-1 rounded-lg bg-neutral-950 px-2.5 py-1.5 text-[11px] font-medium text-white transition-colors hover:bg-neutral-800 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white"
+                  >
+                    <span>前往主 Bot「{parentLabel}」</span>
+                    <ArrowUpRight className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="mt-3 rounded-xl border border-black/[0.06] bg-white p-3.5 text-[11.5px] dark:border-white/[0.07] dark:bg-[#111114]">
+            <div className="mb-2 text-[10.5px] font-medium uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
+              本次运行参数（只读）
+            </div>
+            <dl className="space-y-1.5 text-neutral-600 dark:text-neutral-300">
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-neutral-400 dark:text-neutral-500">Runtime</dt>
+                <dd className="inline-flex items-center gap-1.5 font-mono text-[11px]">
+                  <RuntimeIcon runtime={bot.runtime} className="h-3 w-3" />
+                  <span>{bot.runtime}</span>
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-neutral-400 dark:text-neutral-500">Model</dt>
+                <dd className="truncate font-mono text-[11px]">
+                  {bot.model || 'Default'}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-neutral-400 dark:text-neutral-500">Sandbox</dt>
+                <dd className="font-mono text-[11px]">
+                  {isAutoApprove ? 'Auto-Approve' : 'Standard'}
+                </dd>
+              </div>
+            </dl>
+          </div>
+        </div>
+      </div>
+    )
   }
 
   return (

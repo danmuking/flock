@@ -708,6 +708,7 @@ declare global {
       readLocalFile?: (
         filePath: string
       ) => Promise<{ filename: string; base64: string; size: number }>
+      onWindowActivity?: (cb: (active: boolean) => void) => () => void
     }
   }
 }

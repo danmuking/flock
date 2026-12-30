@@ -239,6 +239,17 @@ function createWindow(): void {
     mainWindow?.show()
   })
 
+  const emitWindowActivity = (active: boolean) => {
+    if (!mainWindow || mainWindow.isDestroyed()) return
+    mainWindow.webContents.send('flock:window-activity', active)
+  }
+  mainWindow.on('blur', () => emitWindowActivity(false))
+  mainWindow.on('hide', () => emitWindowActivity(false))
+  mainWindow.on('minimize', () => emitWindowActivity(false))
+  mainWindow.on('focus', () => emitWindowActivity(true))
+  mainWindow.on('show', () => emitWindowActivity(true))
+  mainWindow.on('restore', () => emitWindowActivity(true))
+
   mainWindow.on('closed', () => {
     mainWindow = null
   })

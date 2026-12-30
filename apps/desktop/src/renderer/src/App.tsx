@@ -195,16 +195,16 @@ export const App: React.FC = () => {
   >('tasks')
   const [skills, setSkills] = useState<SkillConfig[]>([])
 
-  const handleChangeRightPane = (pane: RightPaneMode) => {
+  const handleChangeRightPane = useCallback((pane: RightPaneMode) => {
     setRightPane(pane)
     if (pane !== 'hidden') {
       setLastRightPane(pane)
     }
-  }
+  }, [])
 
-  const toggleRightSidebar = () => {
+  const toggleRightSidebar = useCallback(() => {
     setRightPane((cur) => (cur === 'hidden' ? lastRightPane : 'hidden'))
-  }
+  }, [lastRightPane])
   const [runtimes, setRuntimes] = useState<RuntimeInfo[]>([])
   const [theme, setTheme] = useState<'light' | 'dark'>(() => {
     const saved = window.localStorage.getItem(THEME_STORAGE_KEY)
@@ -302,22 +302,28 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     const root = document.documentElement
-    const syncInactive = () => {
-      const inactive = document.hidden || !document.hasFocus()
+    const setInactiveFlag = (inactive: boolean) => {
       if (inactive) {
         root.setAttribute('data-window-inactive', '1')
       } else {
         root.removeAttribute('data-window-inactive')
       }
     }
+    const syncInactive = () => {
+      setInactiveFlag(document.hidden || !document.hasFocus())
+    }
     syncInactive()
     document.addEventListener('visibilitychange', syncInactive)
     window.addEventListener('blur', syncInactive)
     window.addEventListener('focus', syncInactive)
+    const unsubscribeIpc = window.flockNative?.onWindowActivity?.((active) => {
+      setInactiveFlag(!active || document.hidden)
+    })
     return () => {
       document.removeEventListener('visibilitychange', syncInactive)
       window.removeEventListener('blur', syncInactive)
       window.removeEventListener('focus', syncInactive)
+      unsubscribeIpc?.()
       root.removeAttribute('data-window-inactive')
     }
   }, [])
@@ -533,6 +539,30 @@ export const App: React.FC = () => {
     setSettingsTab('usage')
     setSettingsOpen(true)
   }, [])
+  const handleDelegateTask = useCallback(
+    (req: Parameters<typeof createBot>[0]) => {
+      void createBot(req)
+    },
+    [createBot]
+  )
+  const handleSendBotMessage = useCallback(
+    (id: string, text: string) => {
+      void sendMessage(id, text)
+    },
+    [sendMessage]
+  )
+  const handleStopBot = useCallback(
+    (id: string) => {
+      void stopBot(id)
+    },
+    [stopBot]
+  )
+  const handleRespondBotApproval = useCallback(
+    (id: string, approve: boolean) => {
+      void respondApproval(id, approve)
+    },
+    [respondApproval]
+  )
   const handleEnterHud = useCallback(() => {
     void toggleHud(true)
   }, [toggleHud])
@@ -698,7 +728,7 @@ export const App: React.FC = () => {
               theme={theme}
               isMacDesktop={isMacDesktop}
               leftSidebarOpen={leftSidebarOpen}
-              onToggleLeftSidebar={() => setLeftSidebarOpen((v) => !v)}
+              onToggleLeftSidebar={handleToggleLeftSidebar}
               onToggleRightSidebar={toggleRightSidebar}
               rightPane={rightPane}
               onChangeRightPane={handleChangeRightPane}
@@ -708,17 +738,12 @@ export const App: React.FC = () => {
               onSelectBot={selectSession}
               onCloseTab={handleCloseTab}
               onReorderTabs={handleReorderTabs}
-              onNewBot={() => {
-                setSettingsOpen(false)
-                setNewBotModalOpen(true)
-              }}
-              onDelegateTask={(req) => createBot(req)}
-              onSendBotMessage={(id, text) => sendMessage(id, text)}
-              onStopBot={(id) => stopBot(id)}
+              onNewBot={handleOpenNewBot}
+              onDelegateTask={handleDelegateTask}
+              onSendBotMessage={handleSendBotMessage}
+              onStopBot={handleStopBot}
               onRemoveBot={handleRemoveBot}
-              onRespondBotApproval={(id, approve) =>
-                respondApproval(id, approve)
-              }
+              onRespondBotApproval={handleRespondBotApproval}
               onSendMessage={(text, attachments, replyToStepId) =>
                 sendMessage(selectedBot.id, text, attachments, replyToStepId)
               }

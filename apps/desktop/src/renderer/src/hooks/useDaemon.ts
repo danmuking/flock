@@ -232,6 +232,8 @@ export function useDaemon() {
   const botUpdateRafRef = useRef<number | null>(null)
   const pendingViewportFramesRef = useRef<Record<string, string>>({})
   const viewportFlushTimerRef = useRef<number | null>(null)
+  const pendingTerminalChunksRef = useRef<Record<string, string>>({})
+  const terminalFlushRafRef = useRef<number | null>(null)
 
   const apiFetch = useCallback(
     async (path: string, init?: RequestInit) => {
@@ -481,14 +483,32 @@ export function useDaemon() {
             setAccountUsage(msg.usage)
             break
           case 'bot_terminal_chunk':
-            setTerminalLogs((prev) =>
-              setBoundedRecord(
-                prev,
-                msg.bot_id,
-                ((prev[msg.bot_id] ?? '') + msg.chunk).slice(-16000),
-                MAX_TERMINAL_BOTS
-              )
-            )
+            if (!msg.chunk) break
+            pendingTerminalChunksRef.current[msg.bot_id] =
+              ((pendingTerminalChunksRef.current[msg.bot_id] ?? '') + msg.chunk).slice(-16000)
+            if (terminalFlushRafRef.current === null) {
+              terminalFlushRafRef.current = window.requestAnimationFrame(() => {
+                terminalFlushRafRef.current = null
+                const batch = pendingTerminalChunksRef.current
+                pendingTerminalChunksRef.current = {}
+                const entries = Object.entries(batch)
+                if (entries.length === 0) return
+                startTransition(() => {
+                  setTerminalLogs((prev) => {
+                    let next = prev
+                    let changed = false
+                    for (const [id, chunk] of entries) {
+                      const prevVal = next[id] ?? ''
+                      const nextVal = (prevVal + chunk).slice(-16000)
+                      if (nextVal === prevVal) continue
+                      next = setBoundedRecord(next, id, nextVal, MAX_TERMINAL_BOTS)
+                      changed = true
+                    }
+                    return changed ? next : prev
+                  })
+                })
+              })
+            }
             break
           case 'bot_viewport_frame':
             pendingViewportFramesRef.current[msg.bot_id] =
@@ -496,19 +516,25 @@ export function useDaemon() {
             if (viewportFlushTimerRef.current === null) {
               viewportFlushTimerRef.current = window.setTimeout(() => {
                 viewportFlushTimerRef.current = null
+                if (typeof document !== 'undefined' && document.hidden) {
+                  // Keep latest frame per bot pending while hidden; avoid compositor churn
+                  return
+                }
                 const batch = pendingViewportFramesRef.current
                 pendingViewportFramesRef.current = {}
                 const entries = Object.entries(batch)
                 if (entries.length > 0) {
-                  setViewportFrames((prev) => {
-                    let next = prev
-                    let changed = false
-                    for (const [id, frame] of entries) {
-                      if (next[id] === frame) continue
-                      next = setBoundedRecord(next, id, frame, MAX_VIEWPORT_FRAMES)
-                      changed = true
-                    }
-                    return changed ? next : prev
+                  startTransition(() => {
+                    setViewportFrames((prev) => {
+                      let next = prev
+                      let changed = false
+                      for (const [id, frame] of entries) {
+                        if (next[id] === frame) continue
+                        next = setBoundedRecord(next, id, frame, MAX_VIEWPORT_FRAMES)
+                        changed = true
+                      }
+                      return changed ? next : prev
+                    })
                   })
                 }
               }, 120)
@@ -542,6 +568,11 @@ export function useDaemon() {
         botUpdateRafRef.current = null
       }
       pendingBotUpdatesRef.current = {}
+      if (terminalFlushRafRef.current !== null) {
+        window.cancelAnimationFrame(terminalFlushRafRef.current)
+        terminalFlushRafRef.current = null
+      }
+      pendingTerminalChunksRef.current = {}
       if (viewportFlushTimerRef.current !== null) {
         window.clearTimeout(viewportFlushTimerRef.current)
         viewportFlushTimerRef.current = null

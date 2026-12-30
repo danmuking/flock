@@ -7,7 +7,6 @@ import {
   ChevronDown,
   ChevronRight,
   Clock,
-  Minimize2,
   Moon,
   PanelLeft,
   Plus,
@@ -94,7 +93,6 @@ interface BotSidebarProps {
   onOpenPalette: () => void
   onToggleTheme: () => void
   onOpenSettings: () => void
-  onToggleHud: () => void
   onSelectBot: (botId: string) => void
   onHideTaskFromSidebar: (taskId: string) => void
   onNewBot: () => void
@@ -183,7 +181,6 @@ export const BotSidebar: React.FC<BotSidebarProps> = React.memo(({
   onOpenPalette,
   onToggleTheme,
   onOpenSettings,
-  onToggleHud,
   onSelectBot,
   onHideTaskFromSidebar,
   onNewBot,
@@ -225,6 +222,14 @@ export const BotSidebar: React.FC<BotSidebarProps> = React.memo(({
     }
     return map
   }, [nodes])
+
+  const allRootBots = useMemo(() => {
+    const idSet = new Set(bots.map((b) => b.id))
+    return bots.filter(
+      (b) =>
+        !(b.parent_bot_id && idSet.has(b.parent_bot_id) && b.parent_bot_id !== b.id)
+    )
+  }, [bots])
 
   const filteredBots = useMemo(() => {
     if (!selectedNodeFilter || selectedNodeFilter === 'all') return bots
@@ -584,14 +589,26 @@ export const BotSidebar: React.FC<BotSidebarProps> = React.memo(({
               >
                 {bot.name}
               </span>
-              {bot.node_id && bot.node_id !== 'hub' && (
-                <span
-                  className="max-w-[72px] shrink-0 truncate rounded bg-black/[0.05] px-1 py-0.25 text-[9px] font-medium text-neutral-500 dark:bg-white/[0.08] dark:text-neutral-400"
-                  title={`Running on remote device: ${nodeNameById.get(bot.node_id) ?? bot.node_id}`}
-                >
-                  {nodeNameById.get(bot.node_id) ?? bot.node_id}
-                </span>
-              )}
+              {(nodes.length > 1 || (bot.node_id && bot.node_id !== 'hub')) &&
+                (() => {
+                  const effectiveNodeId = bot.node_id || 'hub'
+                  const isHub = effectiveNodeId === 'hub'
+                  const label =
+                    nodeNameById.get(effectiveNodeId) ??
+                    (isHub ? 'Hub' : effectiveNodeId)
+                  return (
+                    <span
+                      className="max-w-[72px] shrink-0 truncate rounded bg-black/[0.05] px-1 py-0.25 text-[9px] font-medium text-neutral-500 dark:bg-white/[0.08] dark:text-neutral-400"
+                      title={
+                        isHub
+                          ? `Running on hub: ${label}`
+                          : `Running on remote device: ${label}`
+                      }
+                    >
+                      {label}
+                    </span>
+                  )
+                })()}
               {bot.rate_limited && (
                 <span
                   title="API Rate Limited (429)"
@@ -792,12 +809,12 @@ export const BotSidebar: React.FC<BotSidebarProps> = React.memo(({
                 <span className="truncate">All Devices</span>
               </span>
               <span className="shrink-0 font-mono text-[10px] tabular-nums text-neutral-400 dark:text-neutral-500">
-                {bots.length}
+                {allRootBots.length}
               </span>
             </button>
             {nodes.map((node) => {
               const active = selectedNodeFilter === node.id
-              const nodeBotCount = bots.filter(
+              const nodeBotCount = allRootBots.filter(
                 (b) => (b.node_id || 'hub') === node.id
               ).length
               return (
@@ -905,14 +922,6 @@ export const BotSidebar: React.FC<BotSidebarProps> = React.memo(({
             title="Settings (⌘,)"
           >
             <Settings className="h-3.5 w-3.5" />
-          </button>
-          <button
-            type="button"
-            onClick={onToggleHud}
-            className="flex h-6 w-6 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
-            title="Floating HUD Pill mode"
-          >
-            <Minimize2 className="h-3 w-3" />
           </button>
         </div>
       </div>

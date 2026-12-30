@@ -590,7 +590,6 @@ export const App: React.FC = () => {
                 onOpenPalette={handleOpenPalette}
                 onToggleTheme={handleToggleTheme}
                 onOpenSettings={handleOpenSettings}
-                onToggleHud={handleEnterHud}
                 onSelectBot={handleSidebarSelectBot}
                 onHideTaskFromSidebar={handleHideTaskFromSidebar}
                 onNewBot={handleOpenNewBot}

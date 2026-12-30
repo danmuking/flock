@@ -120,3 +120,25 @@ export function getModelsForRuntime(
   if (fromDaemon && fromDaemon.length > 0) return fromDaemon
   return FALLBACK_RUNTIMES.find((r) => r.id === runtime)?.models ?? []
 }
+
+/**
+ * Formats parameterized ACP model IDs like
+ * `gemini-helium[context=300k,reasoning_effort=high,fast=true]`
+ * into a concise human-readable label while callers keep the exact raw ID as `value`.
+ */
+export function formatModelDisplayLabel(modelId: string): string {
+  const match = modelId.match(/^([^\[]+)\[([^\]]+)\]$/)
+  if (!match) return modelId
+  const [, base, rawParams] = match
+  const parts: string[] = []
+  for (const entry of rawParams.split(',')) {
+    const [rawKey, rawVal] = entry.split('=').map((s) => s.trim())
+    if (!rawKey || !rawVal) continue
+    if (rawKey === 'fast') {
+      if (rawVal === 'true') parts.push('fast')
+      continue
+    }
+    parts.push(rawVal)
+  }
+  return parts.length > 0 ? `${base} (${parts.join(' · ')})` : base
+}

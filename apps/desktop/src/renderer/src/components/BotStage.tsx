@@ -79,7 +79,7 @@ import {
   supportsNativeReasoningEffort
 } from '../types/protocol'
 import { useVoiceInput } from '../hooks/useVoiceInput'
-import { getModelsForRuntime } from '../utils/models'
+import { formatModelDisplayLabel, getModelsForRuntime } from '../utils/models'
 import { ChatMessageStream } from './ChatMessageStream'
 import { ErrorBoundary } from './ErrorBoundary'
 import { UiSelect, type UiSelectOption } from './UiSelect'
@@ -2994,11 +2994,16 @@ export const BotStage: React.FC<BotStageProps> = ({
                               { value: '', label: 'Default' },
                               ...(bot.model &&
                               !runtimeModels.includes(bot.model)
-                                ? [{ value: bot.model, label: bot.model }]
+                                ? [
+                                    {
+                                      value: bot.model,
+                                      label: formatModelDisplayLabel(bot.model)
+                                    }
+                                  ]
                                 : []),
                               ...runtimeModels.map((m) => ({
                                 value: m,
-                                label: m
+                                label: formatModelDisplayLabel(m)
                               }))
                             ]
                             return (
@@ -3421,9 +3426,17 @@ export const BotStage: React.FC<BotStageProps> = ({
                   return [
                     { value: '', label: 'Default' },
                     ...(bot.model && !runtimeModels.includes(bot.model)
-                      ? [{ value: bot.model, label: bot.model }]
+                      ? [
+                          {
+                            value: bot.model,
+                            label: formatModelDisplayLabel(bot.model)
+                          }
+                        ]
                       : []),
-                    ...runtimeModels.map((m) => ({ value: m, label: m }))
+                    ...runtimeModels.map((m) => ({
+                      value: m,
+                      label: formatModelDisplayLabel(m)
+                    }))
                   ]
                 })()}
                 memoryRevision={memoryRevision}

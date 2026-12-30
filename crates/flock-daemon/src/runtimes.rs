@@ -201,7 +201,7 @@ fn run_cli_with_timeout(bin: &Path, args: &[&str], timeout: Duration) -> Option<
 }
 
 fn is_valid_model_id(token: &str) -> bool {
-    if token.is_empty() || token.len() > 120 {
+    if token.is_empty() || token.len() > 200 {
         return false;
     }
     if token.starts_with('-') || token.starts_with('.') || token.starts_with('/') {
@@ -225,9 +225,10 @@ fn is_valid_model_id(token: &str) -> bool {
     ) {
         return false;
     }
-    token
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | ':'))
+    token.chars().all(|c| {
+        c.is_ascii_alphanumeric()
+            || matches!(c, '-' | '_' | '.' | '/' | ':' | '[' | ']' | '=' | ',')
+    })
 }
 
 fn push_unique(out: &mut Vec<String>, seen: &mut HashSet<String>, id: &str) {
@@ -1058,7 +1059,9 @@ mod tests {
                         "availableModels": [
                             { "modelId": "deepseek-v4-pro", "name": "DeepSeek V4 Pro" },
                             { "modelId": "claude-sonnet-4-6", "name": "Claude Sonnet 4.6" },
-                            { "modelId": "hunyuan-turbo", "name": "Hunyuan Turbo" }
+                            { "modelId": "hunyuan-turbo", "name": "Hunyuan Turbo" },
+                            { "modelId": "gemini-helium[context=300k,reasoning_effort=high]", "name": "Gemini Helium 300K High" },
+                            { "modelId": "gpt-6.3-astra[context=300k,reasoning_effort=xhigh,fast=true]", "name": "GPT-6.3 Astra Fast" }
                         ]
                     }
                 }
@@ -1068,8 +1071,17 @@ mod tests {
         let models = parse_acp_models_response(&resp);
         assert_eq!(
             models,
-            vec!["deepseek-v4-pro", "claude-sonnet-4-6", "hunyuan-turbo"]
+            vec![
+                "deepseek-v4-pro",
+                "claude-sonnet-4-6",
+                "hunyuan-turbo",
+                "gemini-helium[context=300k,reasoning_effort=high]",
+                "gpt-6.3-astra[context=300k,reasoning_effort=xhigh,fast=true]"
+            ]
         );
+        // Still rejects shell/whitespace injection tokens
+        assert!(!is_valid_model_id("model; rm -rf /"));
+        assert!(!is_valid_model_id("model name with spaces"));
     }
 
     #[cfg(unix)]

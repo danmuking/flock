@@ -31,7 +31,11 @@ import {
   type WorkspaceGitInfo
 } from '../types/protocol'
 import type { FlockSettings } from '../hooks/useSettings'
-import { FALLBACK_RUNTIMES, getModelsForRuntime } from '../utils/models'
+import {
+  FALLBACK_RUNTIMES,
+  formatModelDisplayLabel,
+  getModelsForRuntime
+} from '../utils/models'
 import { RemoteFolderBrowser } from './RemoteFolderBrowser'
 import { UiSelect, type UiSelectOption } from './UiSelect'
 
@@ -515,7 +519,10 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
                   value={model}
                   options={[
                     { value: '', label: 'Default (CLI Auto)' },
-                    ...availableModels.map((m) => ({ value: m, label: m }))
+                    ...availableModels.map((m) => ({
+                      value: m,
+                      label: formatModelDisplayLabel(m)
+                    }))
                   ]}
                   onChange={(val) => setModel(val)}
                   align="right"

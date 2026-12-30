@@ -167,9 +167,31 @@ pub(crate) struct WriteFileBody {
 
 pub(crate) async fn write_file_handler(
     State(manager): State<BotManager>,
+    State(hub): State<NodeHub>,
     Path(bot_id): Path<String>,
     Json(body): Json<WriteFileBody>,
 ) -> impl IntoResponse {
+    if let Some(node_id) = hub.find_bot_node(&bot_id).await {
+        return match hub
+            .rpc(
+                &node_id,
+                "write_file",
+                serde_json::json!({
+                    "bot_id": bot_id,
+                    "path": body.path,
+                    "content": body.content,
+                }),
+            )
+            .await
+        {
+            Ok(val) => (StatusCode::OK, Json(val)).into_response(),
+            Err(err) => (
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response(),
+        };
+    }
     let workdir = match manager.get_workdir(&bot_id).await {
         Ok(w) => w,
         Err(err) => {
@@ -197,9 +219,27 @@ pub(crate) async fn write_file_handler(
 
 pub(crate) async fn delete_file_handler(
     State(manager): State<BotManager>,
+    State(hub): State<NodeHub>,
     Path(bot_id): Path<String>,
     Query(query): Query<FilePathQuery>,
 ) -> impl IntoResponse {
+    if let Some(node_id) = hub.find_bot_node(&bot_id).await {
+        return match hub
+            .rpc(
+                &node_id,
+                "delete_file",
+                serde_json::json!({ "bot_id": bot_id, "path": query.path }),
+            )
+            .await
+        {
+            Ok(val) => (StatusCode::OK, Json(val)).into_response(),
+            Err(err) => (
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response(),
+        };
+    }
     let workdir = match manager.get_workdir(&bot_id).await {
         Ok(w) => w,
         Err(err) => {

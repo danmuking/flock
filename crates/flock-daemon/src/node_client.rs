@@ -517,6 +517,24 @@ async fn dispatch_node_rpc(
             )?;
             serde_json::to_value(content).map_err(|e| e.to_string())
         }
+        "write_file" => {
+            let bot_id = req_str(&payload, "bot_id")?;
+            let path = req_str(&payload, "path")?;
+            let content = payload
+                .get("content")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing required string field 'content'".to_string())?;
+            let workdir = manager.get_workdir(&bot_id).await?;
+            let bytes = crate::files::write_workspace_file(&workdir, &path, content)?;
+            Ok(serde_json::json!({ "ok": true, "bytes_written": bytes }))
+        }
+        "delete_file" => {
+            let bot_id = req_str(&payload, "bot_id")?;
+            let path = req_str(&payload, "path")?;
+            let workdir = manager.get_workdir(&bot_id).await?;
+            crate::files::delete_workspace_file(&workdir, &path)?;
+            Ok(serde_json::json!({ "ok": true }))
+        }
         other => Err(format!("Unsupported node RPC method: {other}")),
     }
 }

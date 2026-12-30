@@ -23,7 +23,9 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  ChevronsDownUp,
   Code2,
+  Copy,
   Eye,
   FileCode2,
   FileJson,
@@ -378,6 +380,44 @@ function flattenFiles(nodes: FileTreeNode[]): FileTreeNode[] {
   return out
 }
 
+function filterFileTree(nodes: FileTreeNode[], query: string): FileTreeNode[] {
+  const q = query.trim().toLowerCase()
+  if (!q) return nodes
+  const out: FileTreeNode[] = []
+  for (const n of nodes) {
+    if (n.is_dir) {
+      const filteredChildren = n.children ? filterFileTree(n.children, q) : []
+      if (filteredChildren.length > 0 || n.name.toLowerCase().includes(q)) {
+        out.push({ ...n, children: filteredChildren })
+      }
+    } else if (
+      n.name.toLowerCase().includes(q) ||
+      n.path.toLowerCase().includes(q)
+    ) {
+      out.push(n)
+    }
+  }
+  return out
+}
+
+function getAncestorDirs(path: string): string[] {
+  const parts = path.split('/').filter(Boolean)
+  const dirs: string[] = []
+  for (let i = 0; i < parts.length - 1; i++) {
+    dirs.push(parts.slice(0, i + 1).join('/'))
+  }
+  return dirs
+}
+
+interface OpenTabDraft {
+  content: string
+  savedContent: string
+  kind: 'text' | 'image' | 'pdf'
+  mimeType?: string
+  sizeBytes: number
+  viewMode: 'code' | 'preview'
+}
+
 const GIT_BADGE_CLASS: Record<string, string> = {
   M: 'text-amber-600 dark:text-amber-400',
   A: 'text-emerald-600 dark:text-emerald-400',
@@ -434,6 +474,14 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
 
   const [quickOpen, setQuickOpen] = useState(false)
   const [quickQuery, setQuickQuery] = useState('')
+  const [quickIndex, setQuickIndex] = useState(0)
+
+  const [openTabs, setOpenTabs] = useState<string[]>([])
+  const fileDraftsRef = useRef<Map<string, OpenTabDraft>>(new Map())
+  const [dirtyPaths, setDirtyPaths] = useState<Set<string>>(() => new Set())
+  const [treeQuery, setTreeQuery] = useState('')
+  const [confirmDeletePath, setConfirmDeletePath] = useState<string | null>(null)
+  const [copiedPath, setCopiedPath] = useState(false)
 
   const isCompact = containerWidth < 520
 
@@ -480,6 +528,10 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
 
   const isDirty = activePath !== null && content !== savedContent
   const flatFiles = useMemo(() => flattenFiles(tree), [tree])
+  const displayedTree = useMemo(
+    () => (treeQuery.trim() ? filterFileTree(tree, treeQuery) : tree),
+    [tree, treeQuery]
+  )
 
   const lineCount = useMemo(
     () => (activePath ? content.split('\n').length : 0),
@@ -488,11 +540,38 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
 
   const filteredQuickFiles = useMemo(() => {
     const q = quickQuery.trim().toLowerCase()
-    if (!q) return flatFiles.slice(0, 12)
+    if (!q) return flatFiles.slice(0, 14)
     return flatFiles
       .filter((f) => f.path.toLowerCase().includes(q))
-      .slice(0, 12)
+      .slice(0, 14)
   }, [flatFiles, quickQuery])
+
+  useEffect(() => {
+    setQuickIndex(0)
+  }, [quickQuery, quickOpen])
+
+  useEffect(() => {
+    if (!activePath) return
+    const existing = fileDraftsRef.current.get(activePath)
+    fileDraftsRef.current.set(activePath, {
+      content,
+      savedContent,
+      kind: activeFileKind,
+      mimeType: activeMimeType,
+      sizeBytes: activeSizeBytes,
+      viewMode
+    })
+    const wasDirty = existing ? existing.content !== existing.savedContent : false
+    const nowDirty = content !== savedContent
+    if (wasDirty !== nowDirty) {
+      setDirtyPaths((prev) => {
+        const next = new Set(prev)
+        if (nowDirty) next.add(activePath)
+        else next.delete(activePath)
+        return next
+      })
+    }
+  }, [activePath, content, savedContent, activeFileKind, activeMimeType, activeSizeBytes, viewMode])
 
   const fetchTreeRef = useRef(onFetchTree)
   fetchTreeRef.current = onFetchTree
@@ -528,6 +607,11 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
     setContent('')
     setSavedContent('')
     setFileError(null)
+    setOpenTabs([])
+    fileDraftsRef.current.clear()
+    setDirtyPaths(new Set())
+    setTreeQuery('')
+    setConfirmDeletePath(null)
     void loadTree()
   }, [botId, loadTree])
 
@@ -537,18 +621,67 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
   onFileOpenedRef.current = onFileOpened
   const lastHandledSeqRef = useRef<number | null>(null)
 
-  const openFile = useCallback(async (path: string) => {
-    const seq = ++openSeqRef.current
-    setLoadingFile(true)
+  const expandAncestors = useCallback((path: string) => {
+    const ancestors = getAncestorDirs(path)
+    if (ancestors.length === 0) return
+    setExpandedDirs((prev) => {
+      let changed = false
+      const next = { ...prev }
+      for (const dir of ancestors) {
+        if (!next[dir]) {
+          next[dir] = true
+          changed = true
+        }
+      }
+      return changed ? next : prev
+    })
+  }, [])
+
+  const openFile = useCallback(async (path: string, forceReload = false) => {
     setFileError(null)
     setJustSaved(false)
     setQuickOpen(false)
     setQuickQuery('')
+    setConfirmDeletePath(null)
+    expandAncestors(path)
+    setOpenTabs((prev) => (prev.includes(path) ? prev : [...prev, path]))
+
+    if (!forceReload) {
+      const cached = fileDraftsRef.current.get(path)
+      if (cached) {
+        openSeqRef.current += 1
+        setLoadingFile(false)
+        setActivePath(path)
+        setActiveFileKind(cached.kind)
+        setActiveMimeType(cached.mimeType)
+        setActiveSizeBytes(cached.sizeBytes)
+        setContent(cached.content)
+        setSavedContent(cached.savedContent)
+        setViewMode(cached.viewMode)
+        onFileOpenedRef.current?.(path)
+        if (containerRef.current && containerRef.current.clientWidth < 520) {
+          setTreeVisible(false)
+        }
+        return
+      }
+    }
+
+    const seq = ++openSeqRef.current
+    setLoadingFile(true)
     try {
       const res = await onReadFileRef.current(path)
       if (seq !== openSeqRef.current) return
       const kind = res.kind ?? 'text'
       const richKind = detectRichPreviewKind(res.path, kind)
+      const nextViewMode: 'code' | 'preview' = richKind ? 'preview' : 'code'
+      fileDraftsRef.current.set(res.path, {
+        content: res.content,
+        savedContent: res.content,
+        kind,
+        mimeType: res.mime_type,
+        sizeBytes: res.size_bytes,
+        viewMode: nextViewMode
+      })
       setActivePath(res.path)
       setActiveFileKind(kind)
       setActiveMimeType(res.mime_type)
@@ -556,7 +689,7 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
       setContent(res.content)
       setSavedContent(res.content)
       // Binary assets (images/PDF) and rich visual assets (SVG/CSV/Markdown) default to Preview
-      setViewMode(richKind ? 'preview' : 'code')
+      setViewMode(nextViewMode)
       onFileOpenedRef.current?.(res.path)
       if (containerRef.current && containerRef.current.clientWidth < 520) {
         setTreeVisible(false)
@@ -571,7 +704,43 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
         setLoadingFile(false)
       }
     }
-  }, [])
+  }, [expandAncestors])
+
+  const closeTab = useCallback((path: string) => {
+    fileDraftsRef.current.delete(path)
+    setDirtyPaths((prev) => {
+      if (!prev.has(path)) return prev
+      const next = new Set(prev)
+      next.delete(path)
+      return next
+    })
+    setOpenTabs((prev) => {
+      const idx = prev.indexOf(path)
+      if (idx === -1) return prev
+      const next = prev.filter((p) => p !== path)
+      if (activePath === path) {
+        const fallback = next[Math.min(idx, next.length - 1)] ?? null
+        if (fallback) {
+          void openFile(fallback)
+        } else {
+          setActivePath(null)
+          setContent('')
+          setSavedContent('')
+          setActiveFileKind('text')
+          setActiveMimeType(undefined)
+          setActiveSizeBytes(0)
+        }
+      }
+      return next
+    })
+  }, [activePath, openFile])
+
+  const handleCopyPath = useCallback(() => {
+    if (!activePath) return
+    void navigator.clipboard?.writeText(activePath)
+    setCopiedPath(true)
+    window.setTimeout(() => setCopiedPath(false), 1400)
+  }, [activePath])
 
   useEffect(() => {
     if (!requestedFile?.path) return
@@ -593,7 +762,22 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
     try {
       await onWriteFile(activePath, content)
       setSavedContent(content)
-      setActiveSizeBytes(new Blob([content]).size)
+      const nextSize = new Blob([content]).size
+      setActiveSizeBytes(nextSize)
+      fileDraftsRef.current.set(activePath, {
+        content,
+        savedContent: content,
+        kind: activeFileKind,
+        mimeType: activeMimeType,
+        sizeBytes: nextSize,
+        viewMode
+      })
+      setDirtyPaths((prev) => {
+        if (!prev.has(activePath)) return prev
+        const next = new Set(prev)
+        next.delete(activePath)
+        return next
+      })
       setJustSaved(true)
       void loadTree(true)
       window.setTimeout(() => setJustSaved(false), 1500)
@@ -602,7 +786,7 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
     } finally {
       setSaving(false)
     }
-  }, [activePath, content, isBinaryPreview, isDirty, loadTree, onWriteFile, saving])
+  }, [activeFileKind, activeMimeType, activePath, content, isBinaryPreview, isDirty, loadTree, onWriteFile, saving, viewMode])
 
   const handleCreateFile = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -614,7 +798,7 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
       setCreatingFile(false)
       setNewFilePath('')
       await loadTree(true)
-      await openFile(path)
+      await openFile(path, true)
     } catch (err) {
       setFileError(
         err instanceof Error ? err.message : 'Failed to create file'
@@ -624,14 +808,15 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
 
   const handleDeleteFile = async (e: React.MouseEvent, path: string) => {
     e.stopPropagation()
+    if (confirmDeletePath !== path) {
+      setConfirmDeletePath(path)
+      return
+    }
+    setConfirmDeletePath(null)
     setFileError(null)
     try {
       await onDeleteFile(path)
-      if (activePath === path) {
-        setActivePath(null)
-        setContent('')
-        setSavedContent('')
-      }
+      closeTab(path)
       await loadTree(true)
     } catch (err) {
       setFileError(
@@ -675,7 +860,8 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
 
   const renderNodes = (nodes: FileTreeNode[], depth = 0) =>
     nodes.map((node) => {
-      const isExpanded = Boolean(expandedDirs[node.path])
+      const isExpanded =
+        Boolean(treeQuery.trim()) || Boolean(expandedDirs[node.path])
       const isSelected = activePath === node.path
       const badgeColor = node.git_status
         ? GIT_BADGE_CLASS[node.git_status] ?? 'text-neutral-500'
@@ -738,7 +924,7 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
           </span>
 
           <span className="flex shrink-0 items-center gap-1">
-            {isSelected && isDirty && (
+            {dirtyPaths.has(node.path) && (
               <span
                 className="h-1.5 w-1.5 rounded-full bg-neutral-900 dark:bg-neutral-100"
                 title="Unsaved changes"
@@ -754,10 +940,25 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
             <button
               type="button"
               onClick={(e) => void handleDeleteFile(e, node.path)}
-              className="hidden rounded p-0.5 text-neutral-400 hover:bg-black/[0.06] hover:text-rose-500 group-hover:inline-flex dark:text-neutral-500 dark:hover:bg-white/[0.08] dark:hover:text-rose-400"
-              title={`Delete ${node.path}`}
+              onBlur={() => {
+                if (confirmDeletePath === node.path) setConfirmDeletePath(null)
+              }}
+              className={`rounded text-[9.5px] font-medium transition-colors ${
+                confirmDeletePath === node.path
+                  ? 'inline-flex bg-rose-500 px-1.5 py-0.5 text-white hover:bg-rose-600'
+                  : 'hidden p-0.5 text-neutral-400 hover:bg-black/[0.06] hover:text-rose-500 group-hover:inline-flex dark:text-neutral-500 dark:hover:bg-white/[0.08] dark:hover:text-rose-400'
+              }`}
+              title={
+                confirmDeletePath === node.path
+                  ? `Click again to confirm deleting ${node.path}`
+                  : `Delete ${node.path}`
+              }
             >
-              <Trash2 className="h-3 w-3" />
+              {confirmDeletePath === node.path ? (
+                'Confirm'
+              ) : (
+                <Trash2 className="h-3 w-3" />
+              )}
             </button>
           </span>
         </div>
@@ -800,16 +1001,35 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
               </button>
               <button
                 type="button"
-                onClick={() => setCreatingFile((v) => !v)}
-                className="rounded-md p-1 text-neutral-400 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-500 dark:hover:bg-white/[0.07] dark:hover:text-neutral-200"
+                onClick={() => {
+                  setCreatingFile((v) => {
+                    const next = !v
+                    if (next && activePath && activePath.includes('/')) {
+                      const dir = activePath.slice(0, activePath.lastIndexOf('/') + 1)
+                      setNewFilePath(dir)
+                    } else if (!next) {
+                      setNewFilePath('')
+                    }
+                    return next
+                  })
+                }}
+                className="flock-press rounded-md p-1 text-neutral-400 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-500 dark:hover:bg-white/[0.07] dark:hover:text-neutral-200"
                 title="New file"
               >
                 <FilePlus2 className="h-3 w-3" />
               </button>
               <button
                 type="button"
+                onClick={() => setExpandedDirs({})}
+                className="flock-press rounded-md p-1 text-neutral-400 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-500 dark:hover:bg-white/[0.07] dark:hover:text-neutral-200"
+                title="Collapse all folders"
+              >
+                <ChevronsDownUp className="h-3 w-3" />
+              </button>
+              <button
+                type="button"
                 onClick={() => void loadTree(true)}
-                className="rounded-md p-1 text-neutral-400 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-500 dark:hover:bg-white/[0.07] dark:hover:text-neutral-200"
+                className="flock-press rounded-md p-1 text-neutral-400 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-500 dark:hover:bg-white/[0.07] dark:hover:text-neutral-200"
                 title="Refresh file tree"
               >
                 <RefreshCw
@@ -819,10 +1039,31 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
             </div>
           </div>
 
+          <div className="relative shrink-0 border-b border-black/[0.05] px-2 py-1.5 dark:border-white/[0.06]">
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-3 w-3 -translate-y-1/2 text-neutral-400" />
+            <input
+              value={treeQuery}
+              onChange={(e) => setTreeQuery(e.target.value)}
+              placeholder="Filter files…"
+              aria-label="Filter workspace files"
+              className="h-6 w-full rounded-md border border-black/[0.06] bg-white pl-6 pr-6 text-[11px] text-neutral-800 placeholder:text-neutral-400 focus:border-neutral-900/20 focus:outline-none dark:border-white/[0.08] dark:bg-[#09090B] dark:text-neutral-200 dark:focus:border-white/25"
+            />
+            {treeQuery && (
+              <button
+                type="button"
+                onClick={() => setTreeQuery('')}
+                aria-label="Clear file filter"
+                className="absolute right-3.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            )}
+          </div>
+
           {creatingFile && (
             <form
               onSubmit={(e) => void handleCreateFile(e)}
-              className="flex items-center gap-1 border-b border-black/[0.06] bg-white px-2.5 py-1.5 dark:border-white/[0.08] dark:bg-[#09090B]"
+              className="flock-fade-up flex items-center gap-1 border-b border-black/[0.06] bg-white px-2.5 py-1.5 dark:border-white/[0.08] dark:bg-[#09090B]"
             >
               <input
                 autoFocus
@@ -856,12 +1097,14 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
                   )
                 )}
               </div>
-            ) : tree.length === 0 && !loadingTree ? (
+            ) : displayedTree.length === 0 && !loadingTree ? (
               <p className="px-2 py-3 text-[11px] text-neutral-400 dark:text-neutral-600">
-                No files in workspace.
+                {treeQuery.trim()
+                  ? 'No matching files.'
+                  : 'No files in workspace.'}
               </p>
             ) : (
-              renderNodes(tree)
+              renderNodes(displayedTree)
             )}
           </div>
         </div>
@@ -924,6 +1167,18 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
                     title="Unsaved changes"
                   />
                 )}
+                <button
+                  type="button"
+                  onClick={handleCopyPath}
+                  className="flock-press ml-1 flex h-5 w-5 shrink-0 items-center justify-center rounded text-neutral-400 transition-colors hover:bg-black/[0.05] hover:text-neutral-700 dark:text-neutral-500 dark:hover:bg-white/[0.08] dark:hover:text-neutral-200"
+                  title={copiedPath ? 'Copied path' : `Copy relative path: ${activePath}`}
+                >
+                  {copiedPath ? (
+                    <Check className="flock-copy-pop h-3 w-3 text-emerald-500" />
+                  ) : (
+                    <Copy className="h-3 w-3" />
+                  )}
+                </button>
               </div>
             ) : (
               <span className="truncate text-[11.5px] text-neutral-400 dark:text-neutral-500">
@@ -1017,6 +1272,63 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
             )}
           </div>
         </div>
+
+        {/* Open file tabs */}
+        {openTabs.length > 0 && (
+          <div className="flex h-8 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-black/[0.06] bg-[#FAFAFA] px-1.5 dark:border-white/[0.07] dark:bg-[#0D0D10]">
+            {openTabs.map((tabPath) => {
+              const name = tabPath.split('/').pop() ?? tabPath
+              const isTabActive = activePath === tabPath
+              const isTabDirty = dirtyPaths.has(tabPath)
+              return (
+                <div
+                  key={tabPath}
+                  role="tab"
+                  aria-selected={isTabActive}
+                  title={tabPath}
+                  onClick={() => void openFile(tabPath)}
+                  onMouseDown={(e) => {
+                    if (e.button === 1) {
+                      e.preventDefault()
+                      closeTab(tabPath)
+                    }
+                  }}
+                  className={`group flex h-6 shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-[11px] transition-colors ${
+                    isTabActive
+                      ? 'bg-white font-medium text-neutral-950 shadow-[0_1px_2px_rgba(0,0,0,0.05)] ring-1 ring-black/[0.06] dark:bg-[#19191E] dark:text-neutral-100 dark:ring-white/[0.09]'
+                      : 'text-neutral-500 hover:bg-black/[0.04] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100'
+                  }`}
+                >
+                  {renderFileIcon(name)}
+                  <span className="max-w-[140px] truncate font-mono text-[10.5px]">
+                    {name}
+                  </span>
+                  {isTabDirty && (
+                    <span
+                      className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500"
+                      title="Unsaved changes"
+                    />
+                  )}
+                  <button
+                    type="button"
+                    aria-label={`Close ${name}`}
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      closeTab(tabPath)
+                    }}
+                    className={`flex h-3.5 w-3.5 items-center justify-center rounded text-neutral-400 transition-opacity hover:bg-black/[0.08] hover:text-neutral-900 dark:hover:bg-white/[0.12] dark:hover:text-neutral-100 ${
+                      isTabActive
+                        ? 'opacity-75 hover:opacity-100'
+                        : 'opacity-0 group-hover:opacity-100'
+                    }`}
+                  >
+                    <X className="h-2.5 w-2.5" />
+                  </button>
+                </div>
+              )
+            })}
+          </div>
+        )}
 
         {fileError && (
           <div className="border-b border-rose-200/80 bg-rose-50 px-3 py-1.5 text-[11px] text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200">
@@ -1127,11 +1439,11 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
       {quickOpen && (
         <div
           onClick={() => setQuickOpen(false)}
-          className="absolute inset-0 z-30 flex items-start justify-center bg-black/20 pt-14 dark:bg-black/55"
+          className="flock-backdrop-in absolute inset-0 z-30 flex items-start justify-center bg-black/20 pt-14 dark:bg-black/55"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md overflow-hidden rounded-xl border border-black/[0.08] bg-white shadow-2xl dark:border-white/[0.1] dark:bg-[#141417]"
+            className="flock-pop-in w-full max-w-md overflow-hidden rounded-xl border border-black/[0.08] bg-white shadow-2xl dark:border-white/[0.1] dark:bg-[#141417]"
           >
             <div className="flex items-center gap-2 border-b border-black/[0.06] px-3 py-2.5 dark:border-white/[0.08]">
               <Search className="h-3.5 w-3.5 text-neutral-400 dark:text-neutral-500" />
@@ -1140,9 +1452,21 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
                 value={quickQuery}
                 onChange={(e) => setQuickQuery(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter' && filteredQuickFiles.length > 0) {
+                  if (e.key === 'ArrowDown' && filteredQuickFiles.length > 0) {
                     e.preventDefault()
-                    void openFile(filteredQuickFiles[0].path)
+                    setQuickIndex((i) => (i + 1) % filteredQuickFiles.length)
+                  } else if (e.key === 'ArrowUp' && filteredQuickFiles.length > 0) {
+                    e.preventDefault()
+                    setQuickIndex(
+                      (i) => (i - 1 + filteredQuickFiles.length) % filteredQuickFiles.length
+                    )
+                  } else if (e.key === 'Enter' && filteredQuickFiles.length > 0) {
+                    e.preventDefault()
+                    const target =
+                      filteredQuickFiles[
+                        Math.min(quickIndex, filteredQuickFiles.length - 1)
+                      ]
+                    if (target) void openFile(target.path)
                   }
                 }}
                 placeholder="Jump to file in Bot workspace…"
@@ -1159,27 +1483,38 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
                   No matching files
                 </p>
               ) : (
-                filteredQuickFiles.map((f) => (
-                  <button
-                    key={f.path}
-                    type="button"
-                    onClick={() => void openFile(f.path)}
-                    className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs text-neutral-700 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-300 dark:hover:bg-white/[0.07] dark:hover:text-neutral-50"
-                  >
-                    <span className="truncate font-mono text-[11.5px]">
-                      {f.path}
-                    </span>
-                    {f.git_status && (
-                      <span
-                        className={`ml-2 font-mono text-[10px] font-semibold ${
-                          GIT_BADGE_CLASS[f.git_status] ?? ''
-                        }`}
-                      >
-                        {f.git_status}
+                filteredQuickFiles.map((f, idx) => {
+                  const highlighted = idx === quickIndex
+                  return (
+                    <button
+                      key={f.path}
+                      type="button"
+                      onMouseEnter={() => setQuickIndex(idx)}
+                      onClick={() => void openFile(f.path)}
+                      className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
+                        highlighted
+                          ? 'bg-black/[0.07] font-medium text-neutral-950 dark:bg-white/[0.1] dark:text-neutral-50'
+                          : 'text-neutral-700 hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-300 dark:hover:bg-white/[0.07] dark:hover:text-neutral-50'
+                      }`}
+                    >
+                      <span className="flex min-w-0 items-center gap-2">
+                        {renderFileIcon(f.name)}
+                        <span className="truncate font-mono text-[11.5px]">
+                          {f.path}
+                        </span>
                       </span>
-                    )}
-                  </button>
-                ))
+                      {f.git_status && (
+                        <span
+                          className={`ml-2 font-mono text-[10px] font-semibold ${
+                            GIT_BADGE_CLASS[f.git_status] ?? ''
+                          }`}
+                        >
+                          {f.git_status}
+                        </span>
+                      )}
+                    </button>
+                  )
+                })
               )}
             </div>
           </div>

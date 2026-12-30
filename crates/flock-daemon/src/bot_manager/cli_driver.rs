@@ -752,7 +752,11 @@ pub fn strip_follow_up_suffixes(name: &str) -> &str {
 pub fn is_auto_generated_bot_name(name: &str) -> bool {
     let mut stem = strip_follow_up_suffixes(name);
     for prefix in ["bot-", "worker-", "task-"] {
-        if stem.len() > prefix.len() && stem[..prefix.len()].eq_ignore_ascii_case(prefix) {
+        if stem.len() > prefix.len()
+            && stem
+                .get(..prefix.len())
+                .is_some_and(|s| s.eq_ignore_ascii_case(prefix))
+        {
             stem = &stem[prefix.len()..];
             break;
         }

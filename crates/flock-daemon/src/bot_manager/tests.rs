@@ -1159,10 +1159,17 @@ fn row46_hex_and_ellipsis_follow_up_names_are_detected_and_replaced() {
     assert!(!is_auto_generated_bot_name("Auth Reviewer"));
     assert!(!is_auto_generated_bot_name("fix-login-fresh"));
     assert!(!is_auto_generated_bot_name("UI Polish"));
+    assert!(!is_auto_generated_bot_name("日报分析"));
+    assert!(!is_auto_generated_bot_name("日报分析-fresh-2"));
+    assert!(!is_auto_generated_bot_name("机器人任务"));
 
     assert_eq!(
         follow_up_bot_name("b3209c1-fresh-2", "修复侧边栏排序问题"),
         "修复侧边栏排序问题"
+    );
+    assert_eq!(
+        follow_up_bot_name("日报分析", "补充周报汇总"),
+        "日报分析-fresh"
     );
     assert_eq!(
         follow_up_bot_name("6a27b0e…-fresh", "Add pagination to bot timeline"),
@@ -1179,6 +1186,10 @@ fn row46_hex_and_ellipsis_follow_up_names_are_detected_and_replaced() {
     assert_eq!(
         normalize_requested_bot_name("Auth Reviewer", "Investigate WS flicker"),
         "Auth Reviewer"
+    );
+    assert_eq!(
+        normalize_requested_bot_name("日报分析", "汇总今日指标"),
+        "日报分析"
     );
 }
 

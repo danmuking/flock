@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { DeviceNode } from '../../types/protocol'
 import {
   isLoopbackServerUrl,
+  resolveDefaultRepoForNode,
   shouldUseNativeDirectoryPicker
 } from '../NewBotModal'
 
@@ -54,5 +55,19 @@ describe('NewBotModal folder picker routing', () => {
     } finally {
       window.flockNative = prev
     }
+  })
+
+  it('scopes default repo path per node and rejects mismatched macOS paths on Linux Hub', () => {
+    window.localStorage.clear()
+    window.localStorage.setItem('flock:last_repo_path', '/Users/yilin/code/meeting-pa')
+    expect(resolveDefaultRepoForNode(hubNode, 'hub', '/Users/yilin/code/meeting-pa')).toBe(
+      '/root/code'
+    )
+    window.localStorage.setItem('flock:last_repo_path:hub', '/data/workspace/flock')
+    expect(resolveDefaultRepoForNode(hubNode, 'hub', '/Users/yilin/code/meeting-pa')).toBe(
+      '/data/workspace/flock'
+    )
+    expect(resolveDefaultRepoForNode(remoteMacNode, 'macbook-pro')).toBe('/Users/yilin/code')
+    window.localStorage.clear()
   })
 })

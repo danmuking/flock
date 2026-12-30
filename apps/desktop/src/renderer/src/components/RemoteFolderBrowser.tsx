@@ -89,10 +89,14 @@ export const RemoteFolderBrowser: React.FC<RemoteFolderBrowserProps> = ({
     <div
       className="fixed inset-0 z-[70] flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs"
       onClick={(e) => {
+        e.stopPropagation()
         if (e.target === e.currentTarget) onClose()
       }}
     >
-      <div className="flex max-h-[78vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-black/[0.1] bg-white shadow-2xl dark:border-white/[0.12] dark:bg-[#141417]">
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="flex max-h-[78vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl border border-black/[0.1] bg-white shadow-2xl dark:border-white/[0.12] dark:bg-[#141417]"
+      >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-black/[0.07] px-4 py-3 dark:border-white/[0.08]">
           <div className="flex min-w-0 items-center gap-2">

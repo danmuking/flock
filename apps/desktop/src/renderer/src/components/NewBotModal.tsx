@@ -58,6 +58,44 @@ interface NewBotModalProps {
 
 const REPO_STORAGE_KEY = 'flock:last_repo_path'
 
+function repoStorageKeyForNode(nodeId: string): string {
+  return `${REPO_STORAGE_KEY}:${nodeId || 'hub'}`
+}
+
+function pathMatchesNodeOs(path: string, node?: DeviceNode | null): boolean {
+  const trimmed = path.trim()
+  if (!trimmed || !node) return true
+  if (node.os === 'linux' && trimmed.startsWith('/Users/')) return false
+  if (node.os === 'macos' && /^\/(root|home\/)\b/.test(trimmed)) return false
+  return true
+}
+
+export function resolveDefaultRepoForNode(
+  node: DeviceNode | null | undefined,
+  nodeId: string,
+  settingsDefaultRepoPath?: string
+): string {
+  if (typeof window !== 'undefined') {
+    const perNode = window.localStorage.getItem(repoStorageKeyForNode(nodeId))
+    if (perNode && pathMatchesNodeOs(perNode, node)) {
+      return perNode
+    }
+  }
+  if (node?.default_workdir?.trim()) {
+    return node.default_workdir.trim()
+  }
+  if (settingsDefaultRepoPath && pathMatchesNodeOs(settingsDefaultRepoPath, node)) {
+    return settingsDefaultRepoPath
+  }
+  if (typeof window !== 'undefined') {
+    const legacy = window.localStorage.getItem(REPO_STORAGE_KEY)
+    if (legacy && pathMatchesNodeOs(legacy, node)) {
+      return legacy
+    }
+  }
+  return ''
+}
+
 export function isLoopbackServerUrl(url?: string): boolean {
   if (!url) return true
   try {
@@ -101,12 +139,12 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
   onCreate
 }) => {
   const nameInputRef = useRef<HTMLInputElement | null>(null)
+  const initialNodeId =
+    defaultNodeId && defaultNodeId !== 'all' ? defaultNodeId : 'hub'
   const [name, setName] = useState('')
   const [nameError, setNameError] = useState(false)
   const [remoteBrowserOpen, setRemoteBrowserOpen] = useState(false)
-  const [selectedNodeId, setSelectedNodeId] = useState<string>(
-    defaultNodeId && defaultNodeId !== 'all' ? defaultNodeId : 'hub'
-  )
+  const [selectedNodeId, setSelectedNodeId] = useState<string>(initialNodeId)
   const [runtime, setRuntime] = useState<AgentRuntime>(settings.defaultRuntime)
   const [model, setModel] = useState(settings.defaultModel || '')
   const [contextWindow, setContextWindow] = useState<number>(
@@ -116,12 +154,10 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
     settings.defaultReasoningEffort ?? 'auto'
   )
   const [customModelMode, setCustomModelMode] = useState(false)
-  const [repoPath, setRepoPath] = useState(
-    () =>
-      settings.defaultRepoPath ||
-      window.localStorage.getItem(REPO_STORAGE_KEY) ||
-      ''
-  )
+  const [repoPath, setRepoPath] = useState(() => {
+    const target = nodes.find((n) => n.id === initialNodeId) ?? null
+    return resolveDefaultRepoForNode(target, initialNodeId, settings.defaultRepoPath)
+  })
   const [sandboxMode, setSandboxMode] = useState<SandboxMode>(
     settings.defaultSandboxMode
   )
@@ -136,14 +172,18 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
   )
   const [copiedInstall, setCopiedInstall] = useState(false)
   const [refreshing, setRefreshing] = useState(false)
+  const nodesRef = useRef(nodes)
+  nodesRef.current = nodes
 
   useEffect(() => {
     if (!open) return
+    const nextNodeId =
+      defaultNodeId && defaultNodeId !== 'all' ? defaultNodeId : 'hub'
+    const target = nodesRef.current.find((n) => n.id === nextNodeId) ?? null
     setName('')
     setNameError(false)
-    setSelectedNodeId(
-      defaultNodeId && defaultNodeId !== 'all' ? defaultNodeId : 'hub'
-    )
+    setRemoteBrowserOpen(false)
+    setSelectedNodeId(nextNodeId)
     setRuntime(settings.defaultRuntime)
     setModel(settings.defaultModel || '')
     setContextWindow(settings.defaultContextWindow ?? 0)
@@ -151,9 +191,7 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
     setSandboxMode(settings.defaultSandboxMode)
     setCoordinatorMode('strict')
     setRepoPath(
-      settings.defaultRepoPath ||
-        window.localStorage.getItem(REPO_STORAGE_KEY) ||
-        ''
+      resolveDefaultRepoForNode(target, nextNodeId, settings.defaultRepoPath)
     )
     setPreviewUrl('')
     setDependsOnId('')
@@ -197,12 +235,13 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
   const selectedRuntimeInfo =
     effectiveRuntimes.find((r) => r.id === runtime) ?? null
 
-  const updateRepoPath = (next: string) => {
+  const updateRepoPath = (next: string, nodeIdOverride?: string) => {
+    const targetId = nodeIdOverride ?? selectedNodeId
     setRepoPath(next)
     if (next.trim()) {
-      window.localStorage.setItem(REPO_STORAGE_KEY, next.trim())
+      window.localStorage.setItem(repoStorageKeyForNode(targetId), next.trim())
     } else {
-      window.localStorage.removeItem(REPO_STORAGE_KEY)
+      window.localStorage.removeItem(repoStorageKeyForNode(targetId))
     }
   }
 
@@ -256,6 +295,7 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
   const isPresetModel = !model || availableModels.includes(model)
 
   return (
+    <>
     <div
       onClick={onClose}
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-4 backdrop-blur-[2px] dark:bg-black/70"
@@ -338,10 +378,14 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
                 }))}
                 onChange={(nextNodeId) => {
                   setSelectedNodeId(nextNodeId)
-                  const target = nodes.find((n) => n.id === nextNodeId)
-                  if (target?.default_workdir) {
-                    setRepoPath(target.default_workdir)
-                  }
+                  const target = nodes.find((n) => n.id === nextNodeId) ?? null
+                  setRepoPath(
+                    resolveDefaultRepoForNode(
+                      target,
+                      nextNodeId,
+                      settings.defaultRepoPath
+                    )
+                  )
                 }}
               />
             </div>
@@ -763,6 +807,7 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
           </button>
         </div>
       </form>
+    </div>
 
       {onListDirectories && (
         <RemoteFolderBrowser
@@ -779,6 +824,6 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
           onClose={() => setRemoteBrowserOpen(false)}
         />
       )}
-    </div>
+    </>
   )
 }

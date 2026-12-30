@@ -302,6 +302,28 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     const root = document.documentElement
+    const syncInactive = () => {
+      const inactive = document.hidden || !document.hasFocus()
+      if (inactive) {
+        root.setAttribute('data-window-inactive', '1')
+      } else {
+        root.removeAttribute('data-window-inactive')
+      }
+    }
+    syncInactive()
+    document.addEventListener('visibilitychange', syncInactive)
+    window.addEventListener('blur', syncInactive)
+    window.addEventListener('focus', syncInactive)
+    return () => {
+      document.removeEventListener('visibilitychange', syncInactive)
+      window.removeEventListener('blur', syncInactive)
+      window.removeEventListener('focus', syncInactive)
+      root.removeAttribute('data-window-inactive')
+    }
+  }, [])
+
+  useEffect(() => {
+    const root = document.documentElement
     if (theme === 'dark') {
       root.classList.add('dark')
     } else {
@@ -615,7 +637,7 @@ export const App: React.FC = () => {
           <div
             className={
               isMobile
-                ? 'fixed inset-0 z-40 flex bg-black/40 backdrop-blur-[1px]'
+                ? 'fixed inset-0 z-40 flex bg-black/40'
                 : 'flex h-full shrink-0'
             }
             onClick={isMobile ? () => setLeftSidebarOpen(false) : undefined}
@@ -1021,7 +1043,7 @@ export const App: React.FC = () => {
             onKeyDown={(e) => {
               if (e.key === 'Escape') setConfirmDeleteBotId(null)
             }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4 backdrop-blur-[2px] dark:bg-black/70"
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4 dark:bg-black/70"
           >
             <div
               onClick={(e) => e.stopPropagation()}

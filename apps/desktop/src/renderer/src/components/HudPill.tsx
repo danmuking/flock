@@ -17,7 +17,7 @@ export const HudPill: React.FC<HudPillProps> = ({ bots, onExpand }) => {
   const attentionBot = bots.find((b) => b.status === 'needs_input')
 
   return (
-    <div className="titlebar-drag flex h-full w-full items-center justify-between gap-3 rounded-2xl border border-zinc-200 bg-white/95 px-4 shadow-lg backdrop-blur-2xl dark:border-white/15 dark:bg-zinc-950/90">
+    <div className="titlebar-drag flex h-full w-full items-center justify-between gap-3 rounded-2xl border border-zinc-200 bg-white px-4 shadow-sm dark:border-white/15 dark:bg-zinc-950">
       <div className="flex items-center gap-2.5 min-w-0">
         <div className="flex items-center gap-1">
           {bots.slice(0, 6).map((bot) => (

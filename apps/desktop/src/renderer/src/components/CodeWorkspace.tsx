@@ -773,7 +773,7 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
       {isCompact && treeVisible && (
         <div
           onClick={() => setTreeVisible(false)}
-          className="absolute inset-0 z-10 bg-black/15 backdrop-blur-[1px] dark:bg-black/40"
+          className="absolute inset-0 z-10 bg-black/15 dark:bg-black/40"
         />
       )}
 
@@ -1127,7 +1127,7 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
       {quickOpen && (
         <div
           onClick={() => setQuickOpen(false)}
-          className="absolute inset-0 z-30 flex items-start justify-center bg-black/20 pt-14 backdrop-blur-xs dark:bg-black/55"
+          className="absolute inset-0 z-30 flex items-start justify-center bg-black/20 pt-14 dark:bg-black/55"
         >
           <div
             onClick={(e) => e.stopPropagation()}

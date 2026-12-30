@@ -143,7 +143,7 @@ export const AnnotationCanvas: React.FC<AnnotationCanvasProps> = ({
           type="button"
           onMouseDown={(e) => e.stopPropagation()}
           onClick={onClearHighlights}
-          className="pointer-events-auto absolute right-3 bottom-3 z-30 flex items-center gap-1 rounded-full border border-zinc-200 bg-white/95 px-2.5 py-1 text-[11px] font-medium text-zinc-700 shadow-lg backdrop-blur-md hover:text-zinc-950 dark:border-white/15 dark:bg-zinc-950/90 dark:text-zinc-300 dark:hover:text-white"
+          className="pointer-events-auto absolute right-3 bottom-3 z-30 flex items-center gap-1 rounded-full border border-zinc-200 bg-white/95 px-2.5 py-1 text-[11px] font-medium text-zinc-700 shadow-lg hover:text-zinc-950 dark:border-white/15 dark:bg-zinc-950/90 dark:text-zinc-300 dark:hover:text-white"
         >
           <X className="h-3 w-3" />
           Clear Bot Marks
@@ -201,7 +201,7 @@ export const AnnotationCanvas: React.FC<AnnotationCanvasProps> = ({
               left: `${Math.min(68, Math.max(2, pendingRect.x * 100))}%`,
               top: `${Math.min(80, (pendingRect.y + pendingRect.height) * 100 + 2)}%`
             }}
-            className="absolute z-30 flex w-72 items-center gap-1.5 rounded-xl border border-zinc-200 bg-white/95 p-1.5 shadow-2xl backdrop-blur-xl pointer-events-auto dark:border-white/15 dark:bg-zinc-900/95"
+            className="absolute z-30 flex w-72 items-center gap-1.5 rounded-xl border border-zinc-200 bg-white/95 p-1.5 shadow-2xl pointer-events-auto dark:border-white/15 dark:bg-zinc-900/95"
           >
             <input
               autoFocus

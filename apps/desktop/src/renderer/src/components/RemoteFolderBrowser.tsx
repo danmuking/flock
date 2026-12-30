@@ -87,7 +87,7 @@ export const RemoteFolderBrowser: React.FC<RemoteFolderBrowserProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/40 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/40 p-4"
       onClick={(e) => {
         e.stopPropagation()
         if (e.target === e.currentTarget) onClose()

@@ -213,6 +213,7 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
             <div
               key={step.id}
               data-step-id={step.id}
+              data-flock-message-row="1"
               style={
                 !isLastItem
                   ? { contentVisibility: 'auto', containIntrinsicSize: '0 72px' }
@@ -373,6 +374,7 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
           <div
             key={step.id}
             data-step-id={step.id}
+            data-flock-message-row="1"
             style={
               !isLastItem
                 ? { contentVisibility: 'auto', containIntrinsicSize: '0 96px' }
@@ -504,7 +506,7 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
       {lightboxAtt && (
         <div
           onClick={() => setLightboxAtt(null)}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-6"
         >
           <div
             onClick={(e) => e.stopPropagation()}

@@ -217,7 +217,7 @@ impl CdpSession {
                     "quality": 68,
                     "maxWidth": VIEWPORT_WIDTH as u32,
                     "maxHeight": VIEWPORT_HEIGHT as u32,
-                    "everyNthFrame": 1
+                    "everyNthFrame": 3
                 }),
             )
             .await;

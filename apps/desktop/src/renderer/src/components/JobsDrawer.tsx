@@ -266,7 +266,7 @@ export const JobsDrawer: React.FC<JobsDrawerProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/25 backdrop-blur-[1px] dark:bg-black/50"
+      className="fixed inset-0 z-50 flex justify-end bg-black/25 dark:bg-black/50"
       onClick={onClose}
     >
       <div

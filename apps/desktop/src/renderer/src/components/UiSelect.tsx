@@ -221,7 +221,7 @@ export const UiSelect: React.FC<UiSelectProps> = ({
             ref={menuRef}
             role="listbox"
             style={menuStyle}
-            className={`z-[100] flex flex-col overflow-hidden rounded-xl border border-black/[0.08] bg-white/98 p-1 shadow-xl backdrop-blur-md dark:border-white/[0.1] dark:bg-[#141417]/98 ${menuClassName}`}
+            className={`z-[100] flex flex-col overflow-hidden rounded-xl border border-black/[0.08] bg-white p-1 shadow-xl dark:border-white/[0.1] dark:bg-[#141417] ${menuClassName}`}
           >
             {showSearch && (
               <div className="mb-1 flex shrink-0 items-center gap-1.5 border-b border-black/[0.06] px-2 pb-1.5 pt-1 dark:border-white/[0.08]">

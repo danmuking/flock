@@ -456,7 +456,7 @@ export const MermaidDiagram: React.FC<MermaidDiagramProps> = React.memo(
         {fullscreen && svg && (
           <div
             onClick={() => setFullscreen(false)}
-            className="fixed inset-0 z-50 flex flex-col bg-black/60 p-6 backdrop-blur-xs"
+            className="fixed inset-0 z-50 flex flex-col bg-black/60 p-6"
           >
             <div
               onClick={(e) => e.stopPropagation()}

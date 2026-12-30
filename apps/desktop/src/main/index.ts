@@ -231,7 +231,7 @@ function createWindow(): void {
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: false,
-      webviewTag: true
+      backgroundThrottling: true
     }
   })
 
@@ -324,6 +324,13 @@ ipcMain.handle('flock:read-local-file', async (_event, filePath: string) => {
     size: buf.byteLength
   }
 })
+
+if (
+  process.platform === 'darwin' &&
+  process.env.FLOCK_DISABLE_MAC_OCCLUSION !== '1'
+) {
+  app.commandLine.appendSwitch('enable-features', 'MacWebContentsOcclusion')
+}
 
 app.whenReady().then(async () => {
   app.setName('Flock')

@@ -248,7 +248,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-start justify-center bg-zinc-900/20 px-4 pt-24 backdrop-blur-xs dark:bg-black/60"
+      className="fixed inset-0 z-50 flex items-start justify-center bg-zinc-900/20 px-4 pt-24 dark:bg-black/60"
     >
       <div
         onClick={(e) => e.stopPropagation()}

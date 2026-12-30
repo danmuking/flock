@@ -250,7 +250,7 @@ const STATUS_BADGE: Record<BotStatus, { label: string; dot: string }> = {
   error: { label: 'Error', dot: 'bg-rose-500' }
 }
 
-export const BotStage: React.FC<BotStageProps> = ({
+const BotStageInner: React.FC<BotStageProps> = ({
   bot,
   bots,
   runtimes,
@@ -1587,7 +1587,7 @@ export const BotStage: React.FC<BotStageProps> = ({
       className="relative flex h-full min-w-0 flex-1 overflow-hidden bg-white dark:bg-[#09090B]"
     >
       {actionToast && (
-        <div className="pointer-events-none absolute right-4 top-12 z-50 rounded-xl border border-zinc-200 bg-white/95 px-3 py-1.5 text-xs font-medium text-zinc-800 shadow-lg backdrop-blur-md dark:border-white/15 dark:bg-zinc-900/95 dark:text-zinc-100">
+        <div className="pointer-events-none absolute right-4 top-12 z-50 rounded-xl border border-zinc-200 bg-white/95 px-3 py-1.5 text-xs font-medium text-zinc-800 shadow-lg dark:border-white/15 dark:bg-zinc-900/95 dark:text-zinc-100">
           {actionToast}
         </div>
       )}
@@ -2002,7 +2002,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                       whileTap={{ scale: 0.95 }}
                       onClick={scrollToChatBottom}
                       title="Jump to bottom (⌘↓ / Ctrl+End)"
-                      className="absolute -top-9 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1 rounded-full border border-black/[0.1] bg-white/95 px-3 py-1 text-[11px] font-medium text-neutral-700 shadow-sm backdrop-blur-sm transition-colors hover:bg-neutral-50 hover:text-neutral-950 dark:border-white/[0.12] dark:bg-[#18181B]/95 dark:text-neutral-200 dark:hover:bg-[#222226] dark:hover:text-white"
+                      className="absolute -top-9 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1 rounded-full border border-black/[0.1] bg-white/95 px-3 py-1 text-[11px] font-medium text-neutral-700 shadow-sm transition-colors hover:bg-neutral-50 hover:text-neutral-950 dark:border-white/[0.12] dark:bg-[#18181B]/95 dark:text-neutral-200 dark:hover:bg-[#222226] dark:hover:text-white"
                     >
                       <ChevronDown className="h-3.5 w-3.5" />
                       Jump to bottom
@@ -4016,3 +4016,5 @@ export const BotStage: React.FC<BotStageProps> = ({
     </div>
   )
 }
+
+export const BotStage = React.memo(BotStageInner)

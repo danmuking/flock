@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type {
   AccountUsageSnapshot,
   BotDiffSummary,
@@ -30,7 +30,7 @@ const MAX_RENDERER_STEPS = 4000
 const MAX_RENDERER_STEP_CHARS = 16 * 1024 * 1024
 const MAX_VIEWPORT_FRAMES = 4
 const MAX_TERMINAL_BOTS = 16
-const STREAM_DRAFT_FLUSH_MS = 60
+const STREAM_DRAFT_FLUSH_MS = 120
 
 function trimStepsToBudget(steps: BotTimelineStep[]): BotTimelineStep[] {
   if (steps.length <= 1) return steps
@@ -180,6 +180,8 @@ export function useDaemon() {
     >
   >({})
   const streamDraftFlushTimerRef = useRef<number | null>(null)
+  const pendingBotUpdatesRef = useRef<Record<string, BotState>>({})
+  const botUpdateRafRef = useRef<number | null>(null)
   const pendingViewportFramesRef = useRef<Record<string, string>>({})
   const viewportFlushTimerRef = useRef<number | null>(null)
 
@@ -323,15 +325,39 @@ export function useDaemon() {
             break
           case 'bot_updated':
             delete pendingStreamDraftsRef.current[msg.bot.id]
-            setBots((prev) => {
-              const exists = prev.some((b) => b.id === msg.bot.id)
-              if (exists) {
-                return prev.map((b) =>
-                  b.id === msg.bot.id ? mergeWindowedBotUpdate(b, msg.bot) : b
-                )
-              }
-              return [msg.bot, ...prev]
-            })
+            pendingBotUpdatesRef.current[msg.bot.id] = msg.bot
+            if (botUpdateRafRef.current === null) {
+              botUpdateRafRef.current = window.requestAnimationFrame(() => {
+                botUpdateRafRef.current = null
+                const batch = pendingBotUpdatesRef.current
+                pendingBotUpdatesRef.current = {}
+                const ids = Object.keys(batch)
+                if (ids.length === 0) return
+                startTransition(() => {
+                  setBots((prev) => {
+                    const seen = new Set<string>()
+                    let changed = false
+                    const next = prev.map((b) => {
+                      const incoming = batch[b.id]
+                      if (!incoming) return b
+                      seen.add(b.id)
+                      const merged = mergeWindowedBotUpdate(b, incoming)
+                      if (merged !== b) changed = true
+                      return merged
+                    })
+                    const added: BotState[] = []
+                    for (const id of ids) {
+                      if (!seen.has(id)) {
+                        added.push(batch[id])
+                        changed = true
+                      }
+                    }
+                    if (!changed) return prev
+                    return added.length > 0 ? [...added, ...next] : next
+                  })
+                })
+              })
+            }
             break
           case 'bot_stream_draft':
             pendingStreamDraftsRef.current[msg.bot_id] = {
@@ -346,23 +372,36 @@ export function useDaemon() {
                 pendingStreamDraftsRef.current = {}
                 const ids = Object.keys(batch)
                 if (ids.length === 0) return
-                setBots((prev) =>
-                  prev.map((b) => {
-                    const draft = batch[b.id]
-                    if (!draft) return b
-                    return {
-                      ...b,
-                      streaming_thought: draft.streaming_thought,
-                      streaming_reply: draft.streaming_reply,
-                      context_tokens: draft.context_tokens
-                    }
+                startTransition(() => {
+                  setBots((prev) => {
+                    let changed = false
+                    const next = prev.map((b) => {
+                      const draft = batch[b.id]
+                      if (!draft) return b
+                      if (
+                        b.streaming_thought === draft.streaming_thought &&
+                        b.streaming_reply === draft.streaming_reply &&
+                        b.context_tokens === draft.context_tokens
+                      ) {
+                        return b
+                      }
+                      changed = true
+                      return {
+                        ...b,
+                        streaming_thought: draft.streaming_thought,
+                        streaming_reply: draft.streaming_reply,
+                        context_tokens: draft.context_tokens
+                      }
+                    })
+                    return changed ? next : prev
                   })
-                )
+                })
               }, STREAM_DRAFT_FLUSH_MS)
             }
             break
           case 'bot_removed':
             delete pendingStreamDraftsRef.current[msg.bot_id]
+            delete pendingBotUpdatesRef.current[msg.bot_id]
             delete pendingViewportFramesRef.current[msg.bot_id]
             setBots((prev) => prev.filter((b) => b.id !== msg.bot_id))
             setViewportFrames((prev) => {
@@ -447,6 +486,11 @@ export function useDaemon() {
         streamDraftFlushTimerRef.current = null
       }
       pendingStreamDraftsRef.current = {}
+      if (botUpdateRafRef.current !== null) {
+        window.cancelAnimationFrame(botUpdateRafRef.current)
+        botUpdateRafRef.current = null
+      }
+      pendingBotUpdatesRef.current = {}
       if (viewportFlushTimerRef.current !== null) {
         window.clearTimeout(viewportFlushTimerRef.current)
         viewportFlushTimerRef.current = null

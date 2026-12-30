@@ -112,11 +112,12 @@ select:disabled {
 }
 
 @keyframes flock-shimmer {
-  0% {
-    background-position: -200% 0;
-  }
+  0%,
   100% {
-    background-position: 200% 0;
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
   }
 }
 
@@ -129,7 +130,7 @@ select:disabled {
 }
 
 .flock-status-breath {
-  animation: flock-status-breath 1.8s ease-in-out infinite;
+  animation: flock-status-breath 2.2s ease-in-out infinite;
 }
 
 .flock-press {
@@ -140,24 +141,37 @@ select:disabled {
   transform: scale(0.96);
 }
 
+/* GPU-composited opacity pulse (avoids background-clip:text + background-position repaints) */
 .flock-shimmer-text {
-  background-image: linear-gradient(
-    90deg,
-    currentColor 0%,
-    rgba(16, 185, 129, 0.85) 50%,
-    currentColor 100%
-  );
-  background-size: 200% 100%;
-  -webkit-background-clip: text;
-  background-clip: text;
-  animation: flock-shimmer 2.4s linear infinite;
+  animation: flock-shimmer 2.4s ease-in-out infinite;
+}
+
+/* Skip layout/paint for offscreen chat message rows */
+[data-flock-message-row] {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 96px;
+  contain: layout style;
+}
+
+/* Pause all infinite animations while window is hidden, occluded, or unfocused (e.g. Mission Control) */
+[data-window-inactive='1'] .animate-pulse,
+[data-window-inactive='1'] .animate-ping,
+[data-window-inactive='1'] .animate-spin,
+[data-window-inactive='1'] .animate-bounce,
+[data-window-inactive='1'] .flock-status-breath,
+[data-window-inactive='1'] .flock-shimmer-text {
+  animation-play-state: paused !important;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .flock-fade-up,
   .flock-pop-in,
   .flock-status-breath,
-  .flock-shimmer-text {
+  .flock-shimmer-text,
+  .animate-pulse,
+  .animate-ping,
+  .animate-spin,
+  .animate-bounce {
     animation: none !important;
   }
   .flock-press:active {

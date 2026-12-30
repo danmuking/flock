@@ -2374,12 +2374,18 @@ impl BotManager {
             let Some(entry) = map.get_mut(bot_id) else {
                 return;
             };
-            entry.state.streaming_thought = thought.clone();
-            entry.state.streaming_reply = reply.clone();
+            let changed = entry.state.streaming_thought != thought
+                || entry.state.streaming_reply != reply
+                || tokens.is_some_and(|t| t > entry.state.context_tokens);
+            entry.state.streaming_thought = thought;
+            entry.state.streaming_reply = reply;
             if let Some(t) = tokens {
                 if t > entry.state.context_tokens {
                     entry.state.context_tokens = t;
                 }
+            }
+            if !changed {
+                return;
             }
             (
                 entry.state.streaming_thought.clone(),

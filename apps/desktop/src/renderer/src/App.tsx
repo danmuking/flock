@@ -526,6 +526,13 @@ export const App: React.FC = () => {
     setNewBotModalOpen(false)
     setRoutinesOpen(true)
   }, [isMobile])
+  const handleOpenJobs = useCallback(() => {
+    setJobsOpen(true)
+  }, [])
+  const handleOpenUsageSettings = useCallback(() => {
+    setSettingsTab('usage')
+    setSettingsOpen(true)
+  }, [])
   const handleEnterHud = useCallback(() => {
     void toggleHud(true)
   }, [toggleHud])
@@ -669,14 +676,11 @@ export const App: React.FC = () => {
                 onNewBot={handleOpenNewBot}
                 onRemoveBot={handleRemoveBot}
                 onRespondApproval={respondApproval}
-                onOpenJobs={() => setJobsOpen(true)}
+                onOpenJobs={handleOpenJobs}
                 onOpenRoutines={handleOpenRoutines}
                 accountUsage={accountUsage}
                 onRefreshAccountUsage={refreshAccountUsage}
-                onOpenUsageSettings={() => {
-                  setSettingsTab('usage')
-                  setSettingsOpen(true)
-                }}
+                onOpenUsageSettings={handleOpenUsageSettings}
               />
             </div>
           </div>

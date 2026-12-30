@@ -65,10 +65,58 @@ function setBoundedRecord<V>(
   return next
 }
 
+function isBotSnapshotEqual(a: BotState, b: BotState): boolean {
+  if (a === b) return true
+  if (
+    a.updated_at !== b.updated_at ||
+    a.status !== b.status ||
+    a.summary !== b.summary ||
+    a.name !== b.name ||
+    a.model !== b.model ||
+    a.streaming_thought !== b.streaming_thought ||
+    a.streaming_reply !== b.streaming_reply ||
+    a.context_tokens !== b.context_tokens ||
+    a.context_window !== b.context_window ||
+    a.context_window_override !== b.context_window_override ||
+    a.reasoning_effort !== b.reasoning_effort ||
+    a.sandbox_mode !== b.sandbox_mode ||
+    a.coordinator_mode !== b.coordinator_mode ||
+    a.diff_files !== b.diff_files ||
+    a.diff_additions !== b.diff_additions ||
+    a.diff_deletions !== b.diff_deletions ||
+    a.rate_limited !== b.rate_limited ||
+    a.cdp_connected !== b.cdp_connected ||
+    a.steps.length !== b.steps.length ||
+    (a.steps_total ?? 0) !== (b.steps_total ?? 0) ||
+    Boolean(a.steps_has_more) !== Boolean(b.steps_has_more) ||
+    (a.queued_prompts?.length ?? 0) !== (b.queued_prompts?.length ?? 0) ||
+    (a.pending_approval?.prompt ?? null) !== (b.pending_approval?.prompt ?? null) ||
+    (a.annotations?.length ?? 0) !== (b.annotations?.length ?? 0) ||
+    (a.checkpoints?.length ?? 0) !== (b.checkpoints?.length ?? 0) ||
+    (a.bot_highlights?.length ?? 0) !== (b.bot_highlights?.length ?? 0)
+  ) {
+    return false
+  }
+  const len = a.steps.length
+  if (len > 0) {
+    if (
+      a.steps[0].id !== b.steps[0].id ||
+      a.steps[len - 1].id !== b.steps[len - 1].id ||
+      a.steps[len - 1].text !== b.steps[len - 1].text
+    ) {
+      return false
+    }
+  }
+  return true
+}
+
 function mergeWindowedBotUpdate(
   prevBot: BotState,
   incoming: BotState
 ): BotState {
+  if (isBotSnapshotEqual(prevBot, incoming)) {
+    return prevBot
+  }
   if (!prevBot.steps.length || !incoming.steps.length) {
     return incoming
   }
@@ -454,10 +502,13 @@ export function useDaemon() {
                 if (entries.length > 0) {
                   setViewportFrames((prev) => {
                     let next = prev
+                    let changed = false
                     for (const [id, frame] of entries) {
+                      if (next[id] === frame) continue
                       next = setBoundedRecord(next, id, frame, MAX_VIEWPORT_FRAMES)
+                      changed = true
                     }
-                    return next
+                    return changed ? next : prev
                   })
                 }
               }, 120)

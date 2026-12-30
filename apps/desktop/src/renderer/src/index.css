@@ -150,7 +150,7 @@ select:disabled {
 [data-flock-message-row] {
   content-visibility: auto;
   contain-intrinsic-size: auto 96px;
-  contain: layout style;
+  contain: layout paint style;
 }
 
 /* Pause all infinite animations while window is hidden, occluded, or unfocused (e.g. Mission Control) */

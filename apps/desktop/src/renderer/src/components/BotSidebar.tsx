@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import {
   AlertTriangle,
@@ -201,6 +201,23 @@ export const BotSidebar: React.FC<BotSidebarProps> = React.memo(({
   const [manualOrder, setManualOrder] = useState<string[]>(loadManualOrder)
   const [draggingId, setDraggingId] = useState<string | null>(null)
   const [dragOverId, setDragOverId] = useState<string | null>(null)
+  const [botQuery, setBotQuery] = useState('')
+  const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'needs_input'>('all')
+  const listContainerRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    if (!selectedBotId || !listContainerRef.current) return
+    const safeId =
+      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(selectedBotId)
+        : selectedBotId.replace(/"/g, '\\"')
+    const target = listContainerRef.current.querySelector<HTMLElement>(
+      `[data-sidebar-bot-id="${safeId}"]`
+    )
+    if (target && typeof target.scrollIntoView === 'function') {
+      target.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    }
+  }, [selectedBotId])
 
   const persistManualOrder = (next: string[]) => {
     setManualOrder(next)
@@ -896,7 +913,7 @@ export const BotSidebar: React.FC<BotSidebarProps> = React.memo(({
       )}
 
       {/* Parallel Bot Roster with Nested Task Trees */}
-      <div className="flex-1 overflow-y-auto px-2 pb-3">
+      <div ref={listContainerRef} className="flex-1 overflow-y-auto px-2 pb-3">
         {rootBots.length === 0 ? (
           <div className="px-3 py-10 text-center">
             <Bot className="mx-auto mb-2 h-4 w-4 text-neutral-300 dark:text-neutral-700" />
@@ -904,24 +921,108 @@ export const BotSidebar: React.FC<BotSidebarProps> = React.memo(({
               No active Bots yet.
             </p>
           </div>
-        ) : (
-          <div className="flex flex-col gap-0.5">
-            <div className="px-2.5 pb-1 pt-1 text-[10px] font-medium uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
-              Bots
-            </div>
-            {rootBots.map((bot) => (
-              <div
-                key={bot.id}
-                style={{
-                  contentVisibility: 'auto',
-                  containIntrinsicSize: '0 44px'
-                }}
-              >
-                {renderNode(bot, 0)}
+        ) : (() => {
+          const showControls = rootBots.length >= 6
+          const q = showControls ? botQuery.trim().toLowerCase() : ''
+          const activeFilter = showControls ? statusFilter : 'all'
+          const displayedRoots = rootBots.filter((bot) => {
+            if (activeFilter !== 'all') {
+              const eff = deriveBotStatus(
+                bot.status,
+                allChildrenByParent.get(bot.id) ?? []
+              )
+              if (activeFilter === 'active') {
+                const isActive =
+                  eff === 'thinking' ||
+                  eff === 'coding' ||
+                  eff === 'inspecting_ui' ||
+                  eff === 'queued'
+                if (!isActive) return false
+              } else if (activeFilter === 'needs_input') {
+                if (eff !== 'needs_input') return false
+              }
+            }
+            if (!q) return true
+            return (
+              bot.name.toLowerCase().includes(q) ||
+              (bot.goal && bot.goal.toLowerCase().includes(q)) ||
+              (bot.repo_path && bot.repo_path.toLowerCase().includes(q))
+            )
+          })
+          return (
+            <div className="flex flex-col gap-0.5">
+              <div className="flex items-center justify-between px-2.5 pb-1 pt-1">
+                <span className="text-[10px] font-medium uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
+                  Bots
+                </span>
+                {showControls && (
+                  <div className="inline-flex items-center gap-0.5 rounded-md bg-black/[0.04] p-0.5 dark:bg-white/[0.06]">
+                    {(
+                      [
+                        { id: 'all', label: 'All' },
+                        { id: 'active', label: 'Active' },
+                        { id: 'needs_input', label: 'Input' }
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setStatusFilter(opt.id)}
+                        className={`rounded px-1.5 py-0.5 text-[9.5px] font-medium transition-colors ${
+                          statusFilter === opt.id
+                            ? 'bg-white text-neutral-950 shadow-2xs dark:bg-[#1E1E24] dark:text-neutral-100'
+                            : 'text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
-            ))}
-          </div>
-        )}
+              {showControls && (
+                <div className="relative px-1.5 pb-1.5">
+                  <Search className="pointer-events-none absolute left-3.5 top-1/2 h-3 w-3 -translate-y-1/2 text-neutral-400" />
+                  <input
+                    value={botQuery}
+                    onChange={(e) => setBotQuery(e.target.value)}
+                    placeholder="Filter bots…"
+                    aria-label="Filter bots"
+                    className="h-6 w-full rounded-md border border-black/[0.06] bg-black/[0.02] pl-6 pr-6 text-[11px] text-neutral-800 placeholder:text-neutral-400 focus:border-neutral-900/20 focus:bg-white focus:outline-none dark:border-white/[0.08] dark:bg-white/[0.03] dark:text-neutral-200 dark:focus:border-white/25 dark:focus:bg-[#16161B]"
+                  />
+                  {botQuery && (
+                    <button
+                      type="button"
+                      onClick={() => setBotQuery('')}
+                      aria-label="Clear filter"
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200"
+                    >
+                      <X className="h-3 w-3" />
+                    </button>
+                  )}
+                </div>
+              )}
+              {displayedRoots.length === 0 ? (
+                <div className="px-3 py-6 text-center text-[11px] text-neutral-400 dark:text-neutral-500">
+                  No matching bots.
+                </div>
+              ) : (
+                displayedRoots.map((bot) => (
+                  <div
+                    key={bot.id}
+                    data-sidebar-bot-id={bot.id}
+                    style={{
+                      contentVisibility: 'auto',
+                      containIntrinsicSize: '0 44px'
+                    }}
+                  >
+                    {renderNode(bot, 0)}
+                  </div>
+                ))
+              )}
+            </div>
+          )
+        })()}
       </div>
 
       {/* Sidebar Footer: Connection Status, CLI Usage Pill & Compact Utility Icons */}

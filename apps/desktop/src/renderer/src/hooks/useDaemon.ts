@@ -1373,6 +1373,18 @@ export function useDaemon() {
     [apiFetch]
   )
 
+  const hibernateBot = useCallback(
+    async (botId: string) => {
+      const res = await apiFetch(`/api/bots/${encodeURIComponent(botId)}/hibernate`, {
+        method: 'POST'
+      })
+      if (!res.ok) return false
+      const data = (await res.json().catch(() => ({}))) as { hibernated?: boolean }
+      return Boolean(data.hibernated)
+    },
+    [apiFetch]
+  )
+
   const clearQueue = useCallback(
     async (botId: string) => {
       const res = await apiFetch(`/api/bots/${botId}/queue`, {
@@ -1874,6 +1886,7 @@ export function useDaemon() {
     steerBot,
     compactBot,
     prewarmBot,
+    hibernateBot,
     clearQueue,
     updateQueuedPrompt,
     removeQueuedPrompt,

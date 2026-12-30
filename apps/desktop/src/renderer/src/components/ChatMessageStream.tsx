@@ -304,7 +304,7 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
               }
               className={`group flex min-w-0 flex-col items-end gap-1 rounded-2xl transition-all duration-300 ${
                 isHighlighted
-                  ? 'ring-2 ring-neutral-900/25 ring-offset-2 ring-offset-white dark:ring-white/30 dark:ring-offset-[#09090B]'
+                  ? 'flock-highlight-flash ring-2 ring-neutral-900/25 ring-offset-2 ring-offset-white dark:ring-white/30 dark:ring-offset-[#09090B]'
                   : ''
               }`}
             >
@@ -465,7 +465,7 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
             }
             className={`group flex min-w-0 items-start gap-3 rounded-2xl transition-all duration-300 ${
               isHighlighted
-                ? 'ring-2 ring-neutral-900/25 ring-offset-2 ring-offset-white dark:ring-white/30 dark:ring-offset-[#09090B]'
+                ? 'flock-highlight-flash ring-2 ring-neutral-900/25 ring-offset-2 ring-offset-white dark:ring-white/30 dark:ring-offset-[#09090B]'
                 : ''
             }`}
           >

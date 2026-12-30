@@ -113,7 +113,7 @@ const CopyableCodeBlock: React.FC<{
               type="button"
               onClick={() => setShowPreview((v) => !v)}
               title={showPreview ? 'Show source' : 'Preview HTML / SVG'}
-              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-sans text-[10px] font-medium transition-colors ${
+              className={`flock-press inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-sans text-[10px] font-medium transition-colors ${
                 showPreview
                   ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
                   : 'text-neutral-500 hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.08] dark:hover:text-neutral-100'
@@ -128,7 +128,7 @@ const CopyableCodeBlock: React.FC<{
               type="button"
               onClick={() => setShowLineNumbers((v) => !v)}
               title={showLineNumbers ? 'Hide line numbers' : 'Show line numbers'}
-              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-sans text-[10px] font-medium transition-colors ${
+              className={`flock-press inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-sans text-[10px] font-medium transition-colors ${
                 showLineNumbers
                   ? 'bg-black/[0.08] text-neutral-900 dark:bg-white/[0.12] dark:text-white'
                   : 'text-neutral-500 hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.08] dark:hover:text-neutral-100'
@@ -142,7 +142,7 @@ const CopyableCodeBlock: React.FC<{
               type="button"
               onClick={() => setWrapLines((v) => !v)}
               title={wrapLines ? 'Disable line wrap' : 'Wrap long lines'}
-              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-sans text-[10px] font-medium transition-colors ${
+              className={`flock-press inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-sans text-[10px] font-medium transition-colors ${
                 wrapLines
                   ? 'bg-black/[0.08] text-neutral-900 dark:bg-white/[0.12] dark:text-white'
                   : 'text-neutral-500 hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.08] dark:hover:text-neutral-100'
@@ -154,7 +154,7 @@ const CopyableCodeBlock: React.FC<{
           <button
             type="button"
             onClick={handleCopy}
-            className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-sans text-[10px] font-medium text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.08] dark:hover:text-neutral-100"
+            className="flock-press inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-sans text-[10px] font-medium text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.08] dark:hover:text-neutral-100"
           >
             {copied ? (
               <>
@@ -176,7 +176,7 @@ const CopyableCodeBlock: React.FC<{
           sandbox=""
           srcDoc={previewSrcDoc}
           title={`${langLabel} preview`}
-          className="h-64 w-full border-0 bg-white"
+          className="flock-fade-up h-64 w-full border-0 bg-white"
         />
       ) : (
         <div className="flex max-w-full overflow-x-auto">

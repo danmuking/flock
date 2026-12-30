@@ -2068,6 +2068,9 @@ const BotStageInner: React.FC<BotStageProps> = ({
                     >
                       <ChevronDown className="h-3.5 w-3.5" />
                       Jump to bottom
+                      {isBotActive && (
+                        <span className="ml-0.5 h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                      )}
                     </motion.button>
                   )}
                 </AnimatePresence>

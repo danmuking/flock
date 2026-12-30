@@ -77,6 +77,7 @@ export const App: React.FC = () => {
     steerBot,
     compactBot,
     prewarmBot,
+    hibernateBot,
     clearQueue,
     updateQueuedPrompt,
     removeQueuedPrompt,
@@ -1047,6 +1048,7 @@ export const App: React.FC = () => {
                 setRoutinesOpen(false)
                 setNewBotModalOpen(true)
               }}
+              onOpenJobs={() => setJobsOpen(true)}
               onOpenExtensions={() => {
                 setNewBotModalOpen(false)
                 setSettingsTab('mcp')
@@ -1064,6 +1066,8 @@ export const App: React.FC = () => {
               onVerifyBot={(id) => void verifyBot(id, true)}
               onCreatePr={(id) => void createPr(id)}
               onStopBot={stopBot}
+              onCompactBot={(id) => void compactBot(id)}
+              onHibernateBot={(id) => void hibernateBot(id)}
             />
           </React.Suspense>
         </ErrorBoundary>

@@ -4,10 +4,12 @@ import {
   Blocks,
   Bot,
   Check,
+  CheckSquare,
   Clock,
   GitPullRequest,
   Minimize2,
   Moon,
+  PauseCircle,
   Plus,
   Search,
   Settings,
@@ -26,6 +28,7 @@ interface CommandPaletteProps {
   theme: 'light' | 'dark'
   onSelectBot: (botId: string) => void
   onFocusNewBot: () => void
+  onOpenJobs?: () => void
   onOpenExtensions: () => void
   onOpenRoutines: () => void
   onOpenSettings: () => void
@@ -35,6 +38,8 @@ interface CommandPaletteProps {
   onVerifyBot: (botId: string) => void
   onCreatePr: (botId: string) => void
   onStopBot: (botId: string) => void
+  onCompactBot?: (botId: string) => void
+  onHibernateBot?: (botId: string) => void
 }
 
 interface PaletteItem {
@@ -54,6 +59,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   theme,
   onSelectBot,
   onFocusNewBot,
+  onOpenJobs,
   onOpenExtensions,
   onOpenRoutines,
   onOpenSettings,
@@ -62,7 +68,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onRespondApproval,
   onVerifyBot,
   onCreatePr,
-  onStopBot
+  onStopBot,
+  onCompactBot,
+  onHibernateBot
 }) => {
   const [query, setQuery] = useState('')
   const [activeIdx, setActiveIdx] = useState(0)
@@ -120,6 +128,30 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           icon: <GitPullRequest className="h-3.5 w-3.5 opacity-70" />,
           run: () => onCreatePr(focusedBot.id)
         },
+        ...(onCompactBot
+          ? [
+              {
+                id: 'focused-compact',
+                group: `Current Bot (${focusedBot.name})`,
+                label: 'Compact Context Into Fresh Session',
+                hint: '/compact',
+                icon: <Minimize2 className="h-3.5 w-3.5 opacity-70" />,
+                run: () => onCompactBot(focusedBot.id)
+              }
+            ]
+          : []),
+        ...(onHibernateBot
+          ? [
+              {
+                id: 'focused-hibernate',
+                group: `Current Bot (${focusedBot.name})`,
+                label: 'Hibernate Idle Process (keeps session ID)',
+                hint: 'Hibernate',
+                icon: <PauseCircle className="h-3.5 w-3.5 opacity-70" />,
+                run: () => onHibernateBot(focusedBot.id)
+              }
+            ]
+          : []),
         {
           id: 'focused-stop',
           group: `Current Bot (${focusedBot.name})`,
@@ -137,7 +169,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         id: `bot-${bot.id}`,
         group: 'Bots',
         label: `${bot.name} — ${bot.goal}`,
-        hint: bot.rate_limited ? 'Rate Limited' : bot.status,
+        hint: bot.rate_limited
+          ? 'Rate Limited'
+          : bot.hibernated
+            ? 'Hibernated'
+            : bot.status,
         icon: bot.rate_limited ? (
           <AlertTriangle className="h-3.5 w-3.5 text-amber-500" />
         ) : (
@@ -157,6 +193,18 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         icon: <Plus className="h-3.5 w-3.5 opacity-70" />,
         run: onFocusNewBot
       },
+      ...(onOpenJobs
+        ? [
+            {
+              id: 'open-jobs',
+              group: 'Actions',
+              label: 'Open Jobs / Todo Drawer',
+              hint: 'Jobs',
+              icon: <CheckSquare className="h-3.5 w-3.5 opacity-70" />,
+              run: onOpenJobs
+            }
+          ]
+        : []),
       {
         id: 'open-extensions',
         group: 'Actions',
@@ -212,6 +260,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     theme,
     onSelectBot,
     onFocusNewBot,
+    onOpenJobs,
     onOpenExtensions,
     onOpenRoutines,
     onOpenSettings,
@@ -220,7 +269,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onRespondApproval,
     onVerifyBot,
     onCreatePr,
-    onStopBot
+    onStopBot,
+    onCompactBot,
+    onHibernateBot
   ])
 
   const filtered = useMemo(() => {
@@ -248,7 +299,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   return (
     <div
       onClick={onClose}
-      className="fixed inset-0 z-50 flex items-start justify-center bg-zinc-900/20 px-4 pt-24 dark:bg-black/60"
+      className="flock-backdrop-in fixed inset-0 z-50 flex items-start justify-center bg-zinc-900/20 px-4 pt-24 dark:bg-black/60"
     >
       <div
         onClick={(e) => e.stopPropagation()}

@@ -413,12 +413,12 @@ export const JobsDrawer: React.FC<JobsDrawerProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex justify-end bg-black/25 dark:bg-black/50"
+      className="flock-backdrop-in fixed inset-0 z-50 flex justify-end bg-black/25 dark:bg-black/50"
       onClick={onClose}
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flock-pop-in flex h-full w-full max-w-[580px] flex-col border-l border-black/[0.08] bg-white shadow-2xl dark:border-white/[0.1] dark:bg-[#0D0D10]"
+        className="flock-drawer-in flex h-full w-full max-w-[580px] flex-col border-l border-black/[0.08] bg-white shadow-2xl dark:border-white/[0.1] dark:bg-[#0D0D10]"
       >
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between border-b border-black/[0.06] px-4 py-3 dark:border-white/[0.07]">
@@ -562,7 +562,7 @@ export const JobsDrawer: React.FC<JobsDrawerProps> = ({
                 <button
                   type="submit"
                   disabled={!newTitle.trim() || busyId === 'create'}
-                  className="inline-flex h-7 items-center gap-1 rounded-lg bg-neutral-950 px-2.5 text-[11px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40 dark:bg-neutral-100 dark:text-neutral-950"
+                  className="flock-press inline-flex h-7 items-center gap-1 rounded-lg bg-neutral-950 px-2.5 text-[11px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-40 dark:bg-neutral-100 dark:text-neutral-950"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   Add
@@ -796,7 +796,7 @@ export const JobsDrawer: React.FC<JobsDrawerProps> = ({
                                     ? 'Dispatch to selected Worker Bot'
                                     : 'Dispatch to a new Worker Bot'
                                 }
-                                className="inline-flex h-6 items-center gap-1 rounded-md border border-black/[0.08] bg-white px-2 text-[10.5px] font-medium text-neutral-700 transition-colors hover:bg-neutral-950 hover:text-white disabled:opacity-40 dark:border-white/[0.1] dark:bg-[#141418] dark:text-neutral-200 dark:hover:bg-neutral-100 dark:hover:text-neutral-950"
+                                className="flock-press inline-flex h-6 items-center gap-1 rounded-md border border-black/[0.08] bg-white px-2 text-[10.5px] font-medium text-neutral-700 transition-colors hover:bg-neutral-950 hover:text-white disabled:opacity-40 dark:border-white/[0.1] dark:bg-[#141418] dark:text-neutral-200 dark:hover:bg-neutral-100 dark:hover:text-neutral-950"
                               >
                                 {isBusy ? (
                                   <Loader2 className="h-2.5 w-2.5 animate-spin" />
@@ -834,7 +834,7 @@ export const JobsDrawer: React.FC<JobsDrawerProps> = ({
 
                         {/* Expandable detail & inline editor */}
                         {isExpanded && (
-                          <div className="border-t border-black/[0.05] px-4 py-2.5 text-[11.5px] dark:border-white/[0.06]">
+                          <div className="flock-fade-up border-t border-black/[0.05] px-4 py-2.5 text-[11.5px] dark:border-white/[0.06]">
                             {job.writable ? (
                               <div className="flex flex-col gap-2">
                                 <input
@@ -898,7 +898,7 @@ export const JobsDrawer: React.FC<JobsDrawerProps> = ({
                                       type="button"
                                       disabled={!editTitle.trim() || isBusy}
                                       onClick={() => void handleSaveEdit(job)}
-                                      className="rounded-md bg-neutral-950 px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-40 dark:bg-neutral-100 dark:text-neutral-950"
+                                      className="flock-press rounded-md bg-neutral-950 px-2.5 py-1 text-[11px] font-medium text-white disabled:opacity-40 dark:bg-neutral-100 dark:text-neutral-950"
                                     >
                                       Save
                                     </button>
@@ -1045,7 +1045,7 @@ export const JobsDrawer: React.FC<JobsDrawerProps> = ({
                   busyId === 'add-source' ||
                   (sourceKind === 'github' ? !sourceRepo.trim() : !sourceUrl.trim())
                 }
-                className="inline-flex h-7 items-center justify-center rounded-lg bg-neutral-950 px-3 text-[11px] font-medium text-white disabled:opacity-40 dark:bg-neutral-100 dark:text-neutral-950"
+                className="flock-press inline-flex h-7 items-center justify-center rounded-lg bg-neutral-950 px-3 text-[11px] font-medium text-white disabled:opacity-40 dark:bg-neutral-100 dark:text-neutral-950"
               >
                 {busyId === 'add-source' ? 'Connecting…' : 'Connect Source'}
               </button>

@@ -72,6 +72,7 @@ export const App: React.FC = () => {
     checkoutBotBranch,
     fetchOlderSteps,
     fetchBotStep,
+    markBotActive,
     fetchDiff,
     steerBot,
     compactBot,
@@ -239,10 +240,11 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     if (!selectedBotId) return
+    markBotActive(selectedBotId)
     setOpenTabIds((prev) =>
       prev.includes(selectedBotId) ? prev : [...prev, selectedBotId]
     )
-  }, [selectedBotId])
+  }, [selectedBotId, markBotActive])
 
   useEffect(() => {
     if (bots.length === 0) return

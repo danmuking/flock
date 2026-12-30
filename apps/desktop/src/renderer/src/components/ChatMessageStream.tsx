@@ -1,4 +1,4 @@
-import React, { Suspense, useEffect, useMemo, useState } from 'react'
+import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -152,6 +152,52 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
     return out
   }, [steps])
 
+  const VIRTUALIZE_THRESHOLD = 120
+  const WINDOW_DEFAULT_COUNT = 80
+  const WINDOW_EXPAND_STEP = 60
+
+  const [visibleCount, setVisibleCount] = useState<number>(WINDOW_DEFAULT_COUNT)
+  const expandSentinelRef = useRef<HTMLDivElement | null>(null)
+
+  const shouldWindow = renderedItems.length > VIRTUALIZE_THRESHOLD
+  const hiddenTopCount = shouldWindow
+    ? Math.max(0, renderedItems.length - visibleCount)
+    : 0
+  const visibleItems = useMemo(
+    () => (hiddenTopCount > 0 ? renderedItems.slice(hiddenTopCount) : renderedItems),
+    [renderedItems, hiddenTopCount]
+  )
+
+  // Automatically expand the DOM window when jumping to a quoted message earlier in loaded history
+  useEffect(() => {
+    if (!highlightedStepId || hiddenTopCount === 0) return
+    const targetIdx = renderedItems.findIndex((item) =>
+      item.type === 'step'
+        ? item.step.id === highlightedStepId
+        : item.steps.some((s) => s.id === highlightedStepId)
+    )
+    if (targetIdx >= 0 && targetIdx < hiddenTopCount) {
+      setVisibleCount(renderedItems.length - targetIdx + 12)
+    }
+  }, [highlightedStepId, hiddenTopCount, renderedItems])
+
+  // Expand DOM window upward as user scrolls near the top sentinel
+  useEffect(() => {
+    if (hiddenTopCount <= 0) return
+    const el = expandSentinelRef.current
+    if (!el || typeof IntersectionObserver === 'undefined') return
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setVisibleCount((cur) => Math.min(renderedItems.length, cur + WINDOW_EXPAND_STEP))
+        }
+      },
+      { rootMargin: '200px 0px 0px 0px' }
+    )
+    io.observe(el)
+    return () => io.disconnect()
+  }, [hiddenTopCount, renderedItems.length])
+
   const lastItemIsTrace =
     renderedItems.length > 0 &&
     renderedItems[renderedItems.length - 1].type === 'trace_group'
@@ -163,6 +209,22 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
 
   return (
     <>
+      {hiddenTopCount > 0 && (
+        <div ref={expandSentinelRef} className="flex justify-center py-1">
+          <button
+            type="button"
+            onClick={() =>
+              setVisibleCount((cur) =>
+                Math.min(renderedItems.length, cur + WINDOW_EXPAND_STEP)
+              )
+            }
+            className="inline-flex items-center gap-1.5 rounded-full border border-black/[0.08] bg-[#FAFAFA] px-3 py-1 text-[11px] font-medium text-neutral-600 transition-colors hover:bg-neutral-100 hover:text-neutral-950 dark:border-white/[0.09] dark:bg-[#141417] dark:text-neutral-300 dark:hover:bg-[#1C1C20] dark:hover:text-white"
+          >
+            展开更早的 {hiddenTopCount} 条已加载消息
+          </button>
+        </div>
+      )}
+
       {stepsHasMore && loadingOlderSteps && (
         <div className="flex justify-center py-1 text-[11px] text-neutral-400 dark:text-neutral-500">
           <span className="inline-flex items-center gap-1.5">
@@ -186,8 +248,8 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
         </div>
       )}
 
-      {renderedItems.map((item, idx) => {
-        const isLastItem = idx === renderedItems.length - 1
+      {visibleItems.map((item, idx) => {
+        const isLastItem = idx === visibleItems.length - 1
 
         if (item.type === 'trace_group') {
           return (

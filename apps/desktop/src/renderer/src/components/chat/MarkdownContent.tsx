@@ -6,11 +6,26 @@ const MermaidDiagram = React.lazy(() =>
   import('../MermaidDiagram').then((m) => ({ default: m.MermaidDiagram }))
 )
 
+const LARGE_CODE_LINE_THRESHOLD = 120
+const LARGE_CODE_CHAR_THRESHOLD = 6000
+const COLLAPSED_PREVIEW_LINES = 60
+
 const CopyableCodeBlock: React.FC<{ code: string; lang?: string }> = ({
   code,
   lang
 }) => {
   const [copied, setCopied] = useState(false)
+  const [expanded, setExpanded] = useState(false)
+
+  const lines = useMemo(() => code.split('\n'), [code])
+  const isLarge =
+    lines.length > LARGE_CODE_LINE_THRESHOLD ||
+    code.length > LARGE_CODE_CHAR_THRESHOLD
+  const displayCode = useMemo(() => {
+    if (!isLarge || expanded) return code
+    const preview = lines.slice(0, COLLAPSED_PREVIEW_LINES).join('\n')
+    return preview.length > 3200 ? `${preview.slice(0, 3200)}\n…` : preview
+  }, [code, isLarge, expanded, lines])
 
   const handleCopy = () => {
     void navigator.clipboard?.writeText(code)
@@ -21,9 +36,16 @@ const CopyableCodeBlock: React.FC<{ code: string; lang?: string }> = ({
   return (
     <div className="my-2 min-w-0 max-w-full overflow-hidden rounded-xl border border-black/[0.07] bg-[#FAFAFA] dark:border-white/[0.08] dark:bg-[#0F0F12]">
       <div className="flex items-center justify-between border-b border-black/[0.06] px-3 py-1 text-[10px] text-neutral-400 dark:border-white/[0.06] dark:text-neutral-500">
-        <span className="font-mono uppercase tracking-wider">
-          {lang || 'code'}
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="font-mono uppercase tracking-wider">
+            {lang || 'code'}
+          </span>
+          {isLarge && (
+            <span className="font-mono text-[10px] opacity-70">
+              {lines.length} lines
+            </span>
+          )}
+        </div>
         <button
           type="button"
           onClick={handleCopy}
@@ -43,8 +65,19 @@ const CopyableCodeBlock: React.FC<{ code: string; lang?: string }> = ({
         </button>
       </div>
       <pre className="max-w-full overflow-x-auto p-3 font-mono text-[12px] leading-relaxed text-neutral-800 dark:text-neutral-200">
-        <code>{code}</code>
+        <code>{displayCode}</code>
       </pre>
+      {isLarge && (
+        <button
+          type="button"
+          onClick={() => setExpanded((v) => !v)}
+          className="flex w-full items-center justify-center border-t border-black/[0.06] bg-black/[0.02] py-1.5 text-[11px] font-medium text-neutral-600 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:border-white/[0.06] dark:bg-white/[0.02] dark:text-neutral-300 dark:hover:bg-white/[0.06] dark:hover:text-white"
+        >
+          {expanded
+            ? '收起代码块'
+            : `展开全部（共 ${lines.length} 行）`}
+        </button>
+      )}
     </div>
   )
 }

@@ -217,6 +217,31 @@ export const MermaidDiagram: React.FC<MermaidDiagramProps> = React.memo(
 
     const inlineViewportRef = useRef<HTMLDivElement | null>(null)
     const modalViewportRef = useRef<HTMLDivElement | null>(null)
+    const [nearViewport, setNearViewport] = useState<boolean>(
+      () =>
+        Boolean(getCachedSvg(cacheKey)) ||
+        typeof IntersectionObserver === 'undefined'
+    )
+
+    useEffect(() => {
+      if (nearViewport) return
+      const el = inlineViewportRef.current
+      if (!el || typeof IntersectionObserver === 'undefined') {
+        setNearViewport(true)
+        return
+      }
+      const io = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((e) => e.isIntersecting)) {
+            setNearViewport(true)
+            io.disconnect()
+          }
+        },
+        { rootMargin: '320px 0px' }
+      )
+      io.observe(el)
+      return () => io.disconnect()
+    }, [nearViewport])
 
     const diagramLabel = useMemo(() => detectDiagramLabel(trimmed), [trimmed])
 
@@ -261,6 +286,9 @@ export const MermaidDiagram: React.FC<MermaidDiagramProps> = React.memo(
         setSvg(null)
         return
       }
+      if (!nearViewport && !fullscreen) {
+        return
+      }
 
       let cancelled = false
       // Slight debounce prevents thrashing while a diagram is still streaming token-by-token
@@ -290,7 +318,7 @@ export const MermaidDiagram: React.FC<MermaidDiagramProps> = React.memo(
         cancelled = true
         window.clearTimeout(timer)
       }
-    }, [cacheKey, isDark, reactId, trimmed])
+    }, [cacheKey, isDark, reactId, trimmed, nearViewport, fullscreen])
 
     useEffect(() => {
       if (!fullscreen) return

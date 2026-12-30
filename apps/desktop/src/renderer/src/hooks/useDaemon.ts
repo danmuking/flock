@@ -28,6 +28,8 @@ const LOCAL_DEFAULT_HTTP = 'http://127.0.0.1:17420'
 
 const MAX_RENDERER_STEPS = 4000
 const MAX_RENDERER_STEP_CHARS = 16 * 1024 * 1024
+const DEFAULT_WINDOW_STEPS = 80
+const MAX_EXPANDED_HISTORY_BOTS = 4
 const MAX_VIEWPORT_FRAMES = 4
 const MAX_TERMINAL_BOTS = 16
 const STREAM_DRAFT_FLUSH_MS = 120
@@ -194,6 +196,91 @@ export function useDaemon() {
   const [nodes, setNodes] = useState<DeviceNode[]>([])
   const botsRef = useRef<BotState[]>([])
   botsRef.current = bots
+
+  // Per-Bot subscription store & LRU background history recycler
+  const botByIdRef = useRef<Map<string, BotState>>(new Map())
+  const botSubscribersRef = useRef<Map<string, Set<() => void>>>(new Map())
+  const recentBotIdsRef = useRef<string[]>([])
+
+  useEffect(() => {
+    const prevMap = botByIdRef.current
+    const nextMap = new Map<string, BotState>()
+    const changedIds: string[] = []
+    for (const b of bots) {
+      nextMap.set(b.id, b)
+      if (prevMap.get(b.id) !== b) {
+        changedIds.push(b.id)
+      }
+    }
+    for (const id of prevMap.keys()) {
+      if (!nextMap.has(id)) {
+        changedIds.push(id)
+      }
+    }
+    botByIdRef.current = nextMap
+    if (changedIds.length > 0 && botSubscribersRef.current.size > 0) {
+      for (const id of changedIds) {
+        const subs = botSubscribersRef.current.get(id)
+        if (!subs) continue
+        for (const fn of subs) {
+          fn()
+        }
+      }
+    }
+  }, [bots])
+
+  const subscribeBot = useCallback((botId: string, listener: () => void) => {
+    let subs = botSubscribersRef.current.get(botId)
+    if (!subs) {
+      subs = new Set()
+      botSubscribersRef.current.set(botId, subs)
+    }
+    subs.add(listener)
+    return () => {
+      const current = botSubscribersRef.current.get(botId)
+      if (!current) return
+      current.delete(listener)
+      if (current.size === 0) {
+        botSubscribersRef.current.delete(botId)
+      }
+    }
+  }, [])
+
+  const getBotById = useCallback(
+    (botId: string): BotState | undefined => botByIdRef.current.get(botId),
+    []
+  )
+
+  const markBotActive = useCallback((botId: string) => {
+    if (!botId) return
+    const nextLru = [
+      botId,
+      ...recentBotIdsRef.current.filter((id) => id !== botId)
+    ].slice(0, MAX_EXPANDED_HISTORY_BOTS)
+    recentBotIdsRef.current = nextLru
+    const keepSet = new Set(nextLru)
+
+    startTransition(() => {
+      setBots((prev) => {
+        let changed = false
+        const next = prev.map((b) => {
+          if (keepSet.has(b.id) || b.steps.length <= DEFAULT_WINDOW_STEPS) {
+            return b
+          }
+          changed = true
+          const trimmed = b.steps.slice(-DEFAULT_WINDOW_STEPS)
+          const total = Math.max(b.steps_total ?? b.steps.length, b.steps.length)
+          return {
+            ...b,
+            steps: trimmed,
+            steps_total: total,
+            steps_has_more: true
+          }
+        })
+        return changed ? next : prev
+      })
+    })
+  }, [])
   const [terminalLogs, setTerminalLogs] = useState<Record<string, string>>({})
   const [viewportFrames, setViewportFrames] = useState<Record<string, string>>(
     {}
@@ -1353,12 +1440,14 @@ export function useDaemon() {
           if (b.id !== botId) return b
           const existingIds = new Set(b.steps.map((s) => s.id))
           const freshOlder = page.steps.filter((s) => !existingIds.has(s.id))
-          const merged = [...freshOlder, ...b.steps]
+          const combined = [...freshOlder, ...b.steps]
+          const merged = trimStepsToBudget(combined)
+          const trimmedOldest = merged.length < combined.length
           return {
             ...b,
             steps: merged,
-            steps_total: Math.max(page.total, merged.length),
-            steps_has_more: page.has_more && freshOlder.length > 0
+            steps_total: Math.max(page.total, combined.length),
+            steps_has_more: trimmedOldest || (page.has_more && freshOlder.length > 0)
           }
         })
       )
@@ -1744,6 +1833,9 @@ export function useDaemon() {
     sendMessage,
     fetchOlderSteps,
     fetchBotStep,
+    subscribeBot,
+    getBotById,
+    markBotActive,
     steerBot,
     compactBot,
     clearQueue,

@@ -8,6 +8,56 @@ use crate::bot_manager::BotManager;
 use crate::files;
 use crate::node_hub::NodeHub;
 
+#[derive(Deserialize)]
+pub(crate) struct DirsQuery {
+    #[serde(default)]
+    path: Option<String>,
+    #[serde(default)]
+    node_id: Option<String>,
+}
+
+pub(crate) async fn list_dirs_handler(
+    State(hub): State<NodeHub>,
+    Query(query): Query<DirsQuery>,
+) -> impl IntoResponse {
+    let target_node = query
+        .node_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != "hub" && *s != "local");
+
+    if let Some(node_id) = target_node {
+        return match hub
+            .rpc(
+                node_id,
+                "list_dirs",
+                serde_json::json!({ "path": query.path }),
+            )
+            .await
+        {
+            Ok(val) => (StatusCode::OK, Json(val)).into_response(),
+            Err(err) => (
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response(),
+        };
+    }
+
+    let path = query.path;
+    let res = tokio::task::spawn_blocking(move || files::list_directories(path.as_deref()))
+        .await
+        .unwrap_or_else(|e| Err(format!("list_dirs task failed: {e}")));
+    match res {
+        Ok(data) => (StatusCode::OK, Json(data)).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
 pub(crate) async fn list_files_handler(
     State(manager): State<BotManager>,
     State(hub): State<NodeHub>,

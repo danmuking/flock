@@ -652,4 +652,106 @@ mod tests {
 
         let _ = std::fs::remove_dir_all(&base);
     }
+
+    #[test]
+    fn lists_directories_and_detects_git_repos() {
+        let base = std::env::temp_dir().join(format!("flock-dirs-test-{}", uuid::Uuid::new_v4()));
+        let git_proj = base.join("alpha-repo");
+        let plain_dir = base.join("beta-docs");
+        let hidden_dir = base.join(".hidden");
+        std::fs::create_dir_all(git_proj.join(".git")).unwrap();
+        std::fs::create_dir_all(&plain_dir).unwrap();
+        std::fs::create_dir_all(&hidden_dir).unwrap();
+        std::fs::write(base.join("README.md"), "ignore file").unwrap();
+
+        let res = list_directories(base.to_str()).unwrap();
+        assert_eq!(res.current_path, std::fs::canonicalize(&base).unwrap().to_string_lossy());
+        assert!(res.parent_path.is_some());
+        assert_eq!(res.entries.len(), 2);
+        assert_eq!(res.entries[0].name, "alpha-repo");
+        assert!(res.entries[0].is_git);
+        assert_eq!(res.entries[1].name, "beta-docs");
+        assert!(!res.entries[1].is_git);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DirectoryEntry {
+    pub name: String,
+    pub path: String,
+    pub is_git: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct DirectoryListResponse {
+    pub current_path: String,
+    pub parent_path: Option<String>,
+    pub entries: Vec<DirectoryEntry>,
+}
+
+/// Lists immediate child directories of `raw_path` (defaulting to home dir / cwd) so the UI can
+/// browse folders on either the Hub or a connected remote DeviceNode.
+pub fn list_directories(raw_path: Option<&str>) -> Result<DirectoryListResponse, String> {
+    let candidate = raw_path
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| {
+            if let Some(rest) = s.strip_prefix("~/") {
+                dirs::home_dir()
+                    .map(|h| h.join(rest))
+                    .unwrap_or_else(|| PathBuf::from(s))
+            } else if s == "~" {
+                dirs::home_dir().unwrap_or_else(|| PathBuf::from(s))
+            } else {
+                PathBuf::from(s)
+            }
+        })
+        .or_else(dirs::home_dir)
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("/"));
+
+    let resolved = std::fs::canonicalize(&candidate)
+        .map_err(|e| format!("Cannot open directory `{}`: {e}", candidate.display()))?;
+    if !resolved.is_dir() {
+        return Err(format!("Not a directory: `{}`", resolved.display()));
+    }
+
+    let mut entries = Vec::new();
+    let rd = std::fs::read_dir(&resolved)
+        .map_err(|e| format!("Failed to read directory `{}`: {e}", resolved.display()))?;
+    for item in rd.flatten() {
+        let path = item.path();
+        let Ok(meta) = item.metadata() else {
+            continue;
+        };
+        if !meta.is_dir() {
+            continue;
+        }
+        let name = item.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        let is_git = path.join(".git").exists();
+        entries.push(DirectoryEntry {
+            name,
+            path: path.to_string_lossy().to_string(),
+            is_git,
+        });
+    }
+    entries.sort_by_key(|a| a.name.to_lowercase());
+    entries.truncate(MAX_ENTRIES_PER_DIR);
+
+    let parent_path = resolved
+        .parent()
+        .map(|p| p.to_string_lossy().to_string())
+        .filter(|p| p != &resolved.to_string_lossy());
+
+    Ok(DirectoryListResponse {
+        current_path: resolved.to_string_lossy().to_string(),
+        parent_path,
+        entries,
+    })
+}
+

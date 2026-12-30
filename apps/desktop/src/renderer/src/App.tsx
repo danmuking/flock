@@ -114,6 +114,7 @@ export const App: React.FC = () => {
     deleteChannel,
     fetchChannelBindings,
     deleteChannelBinding,
+    listDirectories,
     createRoutine,
     updateRoutine,
     toggleRoutine,
@@ -788,10 +789,12 @@ export const App: React.FC = () => {
               bots={bots}
               nodes={nodes}
               defaultNodeId={selectedNodeFilter}
+              serverUrl={serverUrl}
               runtimes={runtimes}
               settings={settings}
               onRefreshRuntimes={refreshRuntimes}
               onFetchWorkspaceInfo={fetchWorkspaceInfo}
+              onListDirectories={listDirectories}
               onOpenSettings={() => {
                 setNewBotModalOpen(false)
                 setSettingsOpen(true)

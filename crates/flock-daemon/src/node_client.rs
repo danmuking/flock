@@ -319,6 +319,18 @@ async fn dispatch_node_rpc(
                 .await?;
             serde_json::to_value(dispatch).map_err(|e| e.to_string())
         }
+        "list_dirs" => {
+            let path = payload
+                .get("path")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            let res = tokio::task::spawn_blocking(move || {
+                crate::files::list_directories(path.as_deref())
+            })
+            .await
+            .map_err(|e| format!("list_dirs task failed: {e}"))??;
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
         "list_bot_steps" => {
             let bot_id = req_str(&payload, "bot_id")?;
             let before = payload.get("before").and_then(|v| v.as_str());

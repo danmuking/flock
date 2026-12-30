@@ -526,6 +526,7 @@ pub fn build_router(state: AppState) -> Router {
             "/api/channels/{id}/bindings/{chat_id}",
             axum::routing::delete(delete_channel_binding_handler),
         )
+        .route("/api/fs/dirs", get(list_dirs_handler))
         .route("/api/workspace/info", get(workspace_info_handler))
         .route("/ws", get(ws_handler))
         .route("/ws/node", get(ws_node_handler))

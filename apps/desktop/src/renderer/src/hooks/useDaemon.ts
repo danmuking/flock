@@ -1710,6 +1710,17 @@ export function useDaemon() {
         const text = await res.text().catch(() => '')
         throw new Error(text || 'Failed to remove binding')
       }
+    },
+    listDirectories: async (path?: string, nodeId?: string) => {
+      const params = new URLSearchParams()
+      if (path && path.trim()) params.set('path', path.trim())
+      if (nodeId && nodeId.trim() && nodeId !== 'hub' && nodeId !== 'local') {
+        params.set('node_id', nodeId.trim())
+      }
+      const qs = params.toString() ? `?${params.toString()}` : ''
+      const res = await apiFetch(`/api/fs/dirs${qs}`)
+      const data = await readJsonSafe(res, 'Failed to list directories')
+      return data as unknown as import('../types/protocol').DirectoryListResponse
     }
   }
 }

@@ -659,6 +659,18 @@ export interface UpdateChannelRequest {
   config?: Record<string, unknown>
 }
 
+export interface DirectoryEntry {
+  name: string
+  path: string
+  is_git: boolean
+}
+
+export interface DirectoryListResponse {
+  current_path: string
+  parent_path?: string | null
+  entries: DirectoryEntry[]
+}
+
 declare global {
   interface Window {
     flockNative?: {

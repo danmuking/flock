@@ -24,6 +24,7 @@ import {
   type CoordinatorMode,
   type CreateBotRequest,
   type DeviceNode,
+  type DirectoryListResponse,
   type ReasoningEffort,
   type RuntimeInfo,
   type SandboxMode,
@@ -31,6 +32,7 @@ import {
 } from '../types/protocol'
 import type { FlockSettings } from '../hooks/useSettings'
 import { FALLBACK_RUNTIMES, getModelsForRuntime } from '../utils/models'
+import { RemoteFolderBrowser } from './RemoteFolderBrowser'
 import { UiSelect, type UiSelectOption } from './UiSelect'
 
 interface NewBotModalProps {
@@ -40,16 +42,46 @@ interface NewBotModalProps {
   bots: BotState[]
   nodes?: DeviceNode[]
   defaultNodeId?: string
+  serverUrl?: string
   runtimes: RuntimeInfo[]
   settings: FlockSettings
   onRefreshRuntimes: () => Promise<void>
   onFetchWorkspaceInfo: (path?: string) => Promise<WorkspaceGitInfo | null>
+  onListDirectories?: (
+    path?: string,
+    nodeId?: string
+  ) => Promise<DirectoryListResponse>
   onOpenSettings: () => void
   onClose: () => void
   onCreate: (req: CreateBotRequest) => void
 }
 
 const REPO_STORAGE_KEY = 'flock:last_repo_path'
+
+export function isLoopbackServerUrl(url?: string): boolean {
+  if (!url) return true
+  try {
+    const host = new URL(url).hostname.toLowerCase()
+    return host === '127.0.0.1' || host === 'localhost' || host === '::1' || host === '[::1]'
+  } catch {
+    return true
+  }
+}
+
+export function shouldUseNativeDirectoryPicker(
+  selectedNode: DeviceNode | null,
+  serverUrl?: string
+): boolean {
+  if (typeof window === 'undefined' || !window.flockNative?.pickDirectory) {
+    return false
+  }
+  const serverIsLocal = isLoopbackServerUrl(serverUrl)
+  if (!selectedNode) {
+    return serverIsLocal
+  }
+  const nodeIsHub = selectedNode.is_local || selectedNode.id === 'hub'
+  return nodeIsHub && serverIsLocal
+}
 
 export const NewBotModal: React.FC<NewBotModalProps> = ({
   open,
@@ -58,10 +90,12 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
   bots,
   nodes = [],
   defaultNodeId,
+  serverUrl,
   runtimes,
   settings,
   onRefreshRuntimes,
   onFetchWorkspaceInfo,
+  onListDirectories,
   onOpenSettings,
   onClose,
   onCreate
@@ -69,6 +103,7 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
   const nameInputRef = useRef<HTMLInputElement | null>(null)
   const [name, setName] = useState('')
   const [nameError, setNameError] = useState(false)
+  const [remoteBrowserOpen, setRemoteBrowserOpen] = useState(false)
   const [selectedNodeId, setSelectedNodeId] = useState<string>(
     defaultNodeId && defaultNodeId !== 'all' ? defaultNodeId : 'hub'
   )
@@ -171,12 +206,18 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
     }
   }
 
+  const useNativePicker = shouldUseNativeDirectoryPicker(selectedNode, serverUrl)
+
   const handlePickRepo = async () => {
-    if (window.flockNative?.pickDirectory) {
+    if (useNativePicker && window.flockNative?.pickDirectory) {
       const picked = await window.flockNative.pickDirectory()
       if (picked) {
         updateRepoPath(picked)
       }
+      return
+    }
+    if (onListDirectories) {
+      setRemoteBrowserOpen(true)
     }
   }
 
@@ -298,7 +339,7 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
                 onChange={(nextNodeId) => {
                   setSelectedNodeId(nextNodeId)
                   const target = nodes.find((n) => n.id === nextNodeId)
-                  if (target?.default_workdir && !target.is_local) {
+                  if (target?.default_workdir) {
                     setRepoPath(target.default_workdir)
                   }
                 }}
@@ -545,10 +586,15 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
                 }
                 className="flex-1 rounded-xl border border-black/[0.09] bg-[#FAFAFA] px-3 py-2 font-mono text-xs text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-900/35 focus:bg-white focus:outline-none dark:border-white/[0.09] dark:bg-[#121216] dark:text-neutral-100 dark:placeholder:text-neutral-500 dark:focus:border-white/30"
               />
-              {window.flockNative?.pickDirectory && (
+              {(useNativePicker || Boolean(onListDirectories)) && (
                 <button
                   type="button"
                   onClick={() => void handlePickRepo()}
+                  title={
+                    useNativePicker
+                      ? 'Browse local folder'
+                      : `Browse folders on ${selectedNode?.name ?? 'target device'}`
+                  }
                   className="shrink-0 rounded-xl border border-black/[0.09] bg-white px-3 py-2 text-xs font-medium text-neutral-700 transition-colors hover:bg-black/[0.04] dark:border-white/[0.09] dark:bg-[#121216] dark:text-neutral-300 dark:hover:bg-white/[0.06]"
                 >
                   Browse
@@ -717,6 +763,18 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
           </button>
         </div>
       </form>
+
+      {onListDirectories && (
+        <RemoteFolderBrowser
+          open={remoteBrowserOpen}
+          nodeId={selectedNode?.id ?? 'hub'}
+          nodeLabel={selectedNode?.name ?? 'Server'}
+          initialPath={repoPath || selectedNode?.default_workdir || undefined}
+          onListDirectories={onListDirectories}
+          onSelect={(picked) => updateRepoPath(picked)}
+          onClose={() => setRemoteBrowserOpen(false)}
+        />
+      )}
     </div>
   )
 }

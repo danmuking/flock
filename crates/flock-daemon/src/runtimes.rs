@@ -644,7 +644,7 @@ fn discover_models_for_runtime(
             let acp_models = probe_acp_models(
                 bin,
                 &["--trust", "--disable-auto-update", "acp"],
-                Duration::from_secs(15),
+                Duration::from_secs(28),
             );
             if !acp_models.is_empty() {
                 return Some((acp_models, "acp"));

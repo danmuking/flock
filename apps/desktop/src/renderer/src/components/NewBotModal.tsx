@@ -479,6 +479,14 @@ export const NewBotModal: React.FC<NewBotModalProps> = ({
                       from config
                     </span>
                   )}
+                  {selectedRuntimeInfo?.models_source === 'fallback' && (
+                    <span
+                      className="rounded bg-amber-500/12 px-1.5 py-0.25 text-[9px] font-medium text-amber-700 dark:bg-amber-500/20 dark:text-amber-300"
+                      title="Live ACP/CLI model discovery failed or timed out; showing built-in fallback models. Click Refresh to retry."
+                    >
+                      fallback
+                    </span>
+                  )}
                 </div>
                 {runtime !== 'shell' && (
                   <button

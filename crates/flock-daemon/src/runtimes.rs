@@ -638,6 +638,16 @@ fn discover_models_for_runtime(
 ) -> Option<(Vec<String>, &'static str)> {
     match id {
         AgentRuntime::CursorCli => {
+            // 1. Prefer live ACP handshake so dropdown model IDs match what `session/set_model` accepts.
+            let acp_models = probe_acp_models(
+                bin,
+                &["--trust", "--disable-auto-update", "acp"],
+                Duration::from_secs(8),
+            );
+            if !acp_models.is_empty() {
+                return Some((acp_models, "acp"));
+            }
+            // 2. Fallback to CLI model listing when ACP handshake yields no models.
             for args in [&["models"][..], &["--list-models"][..]] {
                 if let Some(out) = run_cli_with_timeout(bin, args, CLI_PROBE_TIMEOUT) {
                     let models = parse_cursor_models_output(&out);

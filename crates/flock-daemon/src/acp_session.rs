@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot};
-use tracing::{info, warn};
+use tracing::info;
 
 use crate::protocol::{AgentRuntime, CoordinatorMode, SandboxMode};
 use crate::sandbox::build_std_command;
@@ -406,27 +406,45 @@ impl AcpSession {
             .ok_or_else(|| "ACP session/new response missing `sessionId`".to_string())?;
         session.session_id = session_id.clone();
 
-        // Handshake Step 3: optional session/set_model
+        // Handshake Step 3: optional session/set_model (NEVER silently swallow failures)
         if let Some(m) = model
             .map(str::trim)
             .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"))
         {
+            let resolved_model_id = match resolve_acp_model_id(m, &sess_res) {
+                Ok(id) => id,
+                Err(err) => {
+                    session.terminate();
+                    return Err(format!("ACP_MODEL_ERROR: {err}"));
+                }
+            };
+            if resolved_model_id != m {
+                info!(
+                    "Mapped requested model '{m}' to ACP modelId '{resolved_model_id}' for {:?}",
+                    runtime
+                );
+            }
             if let Err(err) = session
                 .call_rpc(
                     "session/set_model",
                     json!({
                         "sessionId": session_id,
-                        "modelId": m
+                        "modelId": resolved_model_id
                     }),
                     Duration::from_secs(6),
                 )
                 .await
             {
-                warn!(
-                    "ACP session/set_model({m}) unsupported or failed for {:?}: {err}",
+                session.terminate();
+                return Err(format!(
+                    "ACP_MODEL_ERROR: session/set_model('{resolved_model_id}', requested='{m}') failed for {:?}: {err}",
                     runtime
-                );
+                ));
             }
+            info!(
+                "Applied ACP model '{}' to session {} for {:?}",
+                resolved_model_id, session_id, runtime
+            );
         }
 
         info!(
@@ -839,6 +857,140 @@ pub fn parse_acp_session_update(params: Option<&Value>) -> Option<AcpTurnEvent> 
     }
 }
 
+fn normalize_model_key(raw: &str) -> String {
+    raw.trim()
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| match c {
+            '_' | '.' | ' ' | '\t' => '-',
+            other => other,
+        })
+        .collect::<String>()
+        .split('-')
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
+}
+
+/// Extracts `(model_id, optional_display_name)` pairs from an ACP `session/new` response.
+pub fn extract_acp_available_models(session_new_result: &Value) -> Vec<(String, Option<String>)> {
+    let arr = session_new_result
+        .get("models")
+        .and_then(|m| m.get("availableModels"))
+        .and_then(|v| v.as_array())
+        .or_else(|| {
+            session_new_result
+                .get("availableModels")
+                .and_then(|v| v.as_array())
+        });
+
+    let Some(items) = arr else {
+        return Vec::new();
+    };
+
+    let mut out = Vec::new();
+    for item in items {
+        if let Some(s) = item.as_str() {
+            let trimmed = s.trim();
+            if !trimmed.is_empty() {
+                out.push((trimmed.to_string(), None));
+            }
+            continue;
+        }
+        let Some(obj) = item.as_object() else {
+            continue;
+        };
+        let id = obj
+            .get("modelId")
+            .or_else(|| obj.get("id"))
+            .or_else(|| obj.get("value"))
+            .or_else(|| obj.get("name"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let Some(id) = id else {
+            continue;
+        };
+        let name = obj
+            .get("name")
+            .or_else(|| obj.get("label"))
+            .or_else(|| obj.get("title"))
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && *s != id)
+            .map(String::from);
+        out.push((id.to_string(), name));
+    }
+    out
+}
+
+/// Resolves a requested model ID/name against the authoritative `availableModels`
+/// returned by ACP `session/new`.
+///
+/// If the server did not advertise `availableModels`, passes `requested` through
+/// unchanged so `session/set_model` can validate it directly.
+pub fn resolve_acp_model_id(
+    requested: &str,
+    session_new_result: &Value,
+) -> Result<String, String> {
+    let req = requested.trim();
+    if req.is_empty() {
+        return Err("Requested model ID is empty".to_string());
+    }
+    let available = extract_acp_available_models(session_new_result);
+    if available.is_empty() {
+        return Ok(req.to_string());
+    }
+
+    // 1. Exact case-insensitive match on modelId
+    if let Some((id, _)) = available
+        .iter()
+        .find(|(id, _)| id.eq_ignore_ascii_case(req))
+    {
+        return Ok(id.clone());
+    }
+
+    // 2. Exact case-insensitive match on display name
+    if let Some((id, _)) = available.iter().find(|(_, name)| {
+        name.as_deref()
+            .is_some_and(|n| n.eq_ignore_ascii_case(req))
+    }) {
+        return Ok(id.clone());
+    }
+
+    // 3. Unique normalized match (`_`, `.`, whitespace -> `-`) on modelId or display name
+    let req_norm = normalize_model_key(req);
+    let mut norm_matches: Vec<&str> = available
+        .iter()
+        .filter(|(id, name)| {
+            normalize_model_key(id) == req_norm
+                || name
+                    .as_deref()
+                    .is_some_and(|n| normalize_model_key(n) == req_norm)
+        })
+        .map(|(id, _)| id.as_str())
+        .collect();
+    norm_matches.dedup();
+    if norm_matches.len() == 1 {
+        return Ok(norm_matches[0].to_string());
+    }
+
+    let preview: Vec<&str> = available
+        .iter()
+        .take(12)
+        .map(|(id, _)| id.as_str())
+        .collect();
+    let suffix = if available.len() > preview.len() {
+        format!(", ... (+{} more)", available.len() - preview.len())
+    } else {
+        String::new()
+    };
+    Err(format!(
+        "Model '{req}' is not available in this ACP session. Available models: [{}{suffix}]",
+        preview.join(", ")
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1008,5 +1160,97 @@ for line in sys.stdin:
             "toolCall": { "kind": "other", "title": "mcp__flock-core__flock_spawn_bot" }
         })))
         .is_none());
+    }
+
+    #[test]
+    fn resolves_acp_model_id_across_namespaces() {
+        let session_res = json!({
+            "sessionId": "sess-1",
+            "models": {
+                "availableModels": [
+                    { "modelId": "gemini-helium-300k-medium", "name": "Gemini Helium 300K Medium" },
+                    { "modelId": "deepseek-v4.1-flash-1017-high", "name": "DeepSeek V4.1 Flash 1017 High" },
+                    { "id": "claude_sonnet_4", "label": "Claude Sonnet 4" }
+                ]
+            }
+        });
+
+        // Exact modelId (case-insensitive)
+        assert_eq!(
+            resolve_acp_model_id("GEMINI-HELIUM-300K-MEDIUM", &session_res).unwrap(),
+            "gemini-helium-300k-medium"
+        );
+        // Display name match
+        assert_eq!(
+            resolve_acp_model_id("Gemini Helium 300K Medium", &session_res).unwrap(),
+            "gemini-helium-300k-medium"
+        );
+        // Normalized match (dots/underscores/spaces -> `-`)
+        assert_eq!(
+            resolve_acp_model_id("deepseek-v4-1-flash-1017-high", &session_res).unwrap(),
+            "deepseek-v4.1-flash-1017-high"
+        );
+        assert_eq!(
+            resolve_acp_model_id("claude-sonnet-4", &session_res).unwrap(),
+            "claude_sonnet_4"
+        );
+        // Unknown model returns explicit error listing available models
+        let err = resolve_acp_model_id("gemini-helium-medium", &session_res)
+            .expect_err("unknown model should fail");
+        assert!(err.contains("gemini-helium-medium"));
+        assert!(err.contains("gemini-helium-300k-medium"));
+
+        // When availableModels is absent, pass through so server validates it
+        let no_models = json!({ "sessionId": "sess-2" });
+        assert_eq!(
+            resolve_acp_model_id("custom-model", &no_models).unwrap(),
+            "custom-model"
+        );
+    }
+
+    #[tokio::test]
+    async fn acp_connect_fails_loudly_when_set_model_is_rejected() {
+        let python = if crate::runtimes::find_binary("python3").is_some() {
+            "python3"
+        } else {
+            return;
+        };
+
+        let script = r#"
+import sys, json
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    m = msg.get("method")
+    rid = msg.get("id")
+    if m == "initialize":
+        print(json.dumps({"jsonrpc":"2.0","id":rid,"result":{"protocolVersion":1}}), flush=True)
+    elif m == "session/new":
+        print(json.dumps({"jsonrpc":"2.0","id":rid,"result":{"sessionId":"acp-sess-err"}}), flush=True)
+    elif m == "session/set_model":
+        print(json.dumps({"jsonrpc":"2.0","id":rid,"error":{"code":-32602,"message":"Invalid params"}}), flush=True)
+"#;
+
+        let err = AcpSession::connect_with_command(
+            "bot-model-err",
+            AgentRuntime::CursorCli,
+            python,
+            &["-u".into(), "-c".into(), script.into()],
+            &[],
+            Some("gemini-helium-medium"),
+            SandboxMode::AutoApprove,
+            CoordinatorMode::Direct,
+            Path::new("/tmp"),
+            17420,
+            &[],
+        )
+        .await
+        .err()
+        .expect("connect should fail loudly when session/set_model returns Invalid params");
+
+        assert!(err.starts_with("ACP_MODEL_ERROR:"), "got: {err}");
+        assert!(err.contains("Invalid params"), "got: {err}");
     }
 }

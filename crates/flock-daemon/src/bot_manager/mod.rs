@@ -1068,6 +1068,23 @@ impl BotManager {
                         s
                     }
                     Err(err) => {
+                        if err.starts_with("ACP_MODEL_ERROR:") {
+                            let clean = err.trim_start_matches("ACP_MODEL_ERROR:").trim();
+                            warn!(
+                                "ACP model selection rejected for {:?} (bot {}): {}",
+                                runtime, bot_id, clean
+                            );
+                            manager
+                                .push_step(
+                                    &bot_id,
+                                    "system",
+                                    format!("Model switch rejected by ACP: {clean}"),
+                                    Some(BotStatus::Error),
+                                    Some(format!("Model error: {}", truncate(clean, 80))),
+                                )
+                                .await;
+                            return;
+                        }
                         warn!(
                             "ACP connect failed for {:?} (bot {}), falling back cleanly: {}",
                             runtime, bot_id, err

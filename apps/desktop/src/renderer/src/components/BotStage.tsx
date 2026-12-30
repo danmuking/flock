@@ -995,26 +995,61 @@ export const BotStage: React.FC<BotStageProps> = ({
     }
   }, [])
 
-  const attachImageFiles = async (files: FileList | File[]) => {
-    const imageFiles = Array.from(files).filter((f) =>
-      f.type.startsWith('image/')
-    )
-    if (imageFiles.length === 0) return
+  const pendingFileSizesRef = useRef<Record<string, number>>({})
+
+  const formatFileSize = (bytes: number): string => {
+    if (bytes < 1024) return `${bytes} B`
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`
+    return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  }
+
+  const getFileExtLabel = (filename: string, mime?: string): string => {
+    const dot = filename.lastIndexOf('.')
+    if (dot > 0 && dot < filename.length - 1) {
+      return filename.slice(dot + 1).slice(0, 4).toUpperCase()
+    }
+    if (mime && mime.includes('/')) {
+      const sub = mime.split('/')[1]?.split('+')[0]?.trim()
+      if (sub && sub !== 'octet-stream') return sub.slice(0, 4).toUpperCase()
+    }
+    return 'FILE'
+  }
+
+  const attachFiles = async (files: FileList | File[]) => {
+    const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
+    const incoming = Array.from(files).filter((f) => f && f.size > 0)
+    if (incoming.length === 0) return
+
+    const accepted: File[] = []
+    for (const f of incoming) {
+      if (f.size > MAX_ATTACHMENT_BYTES) {
+        flashToast(`"${f.name || 'File'}" exceeds 10 MB limit`)
+      } else {
+        accepted.push(f)
+      }
+    }
+    if (accepted.length === 0) return
     const targetBotId = bot.id
 
-    // Optimistic zero-copy previews via URL.createObjectURL so paste appears instantaneously
-    const tasks = imageFiles.map((file) => {
+    // Optimistic previews: blob URL for images, metadata chip for other files
+    const tasks = accepted.map((file) => {
+      const isImage = file.type.startsWith('image/')
       const tempId = `pending-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
-      const blobUrl = URL.createObjectURL(file)
-      previewUrlsRef.current[tempId] = blobUrl
+      const blobUrl = isImage ? URL.createObjectURL(file) : null
+      if (blobUrl) {
+        previewUrlsRef.current[tempId] = blobUrl
+      }
+      pendingFileSizesRef.current[tempId] = file.size
       pendingUploadIdsRef.current.add(tempId)
+      const fallbackName = isImage ? 'pasted-image.png' : 'pasted-file'
+      const fallbackMime = isImage ? 'image/png' : 'application/octet-stream'
       const placeholder: StepAttachment = {
         id: tempId,
-        filename: file.name || 'pasted-image.png',
-        mime_type: file.type || 'image/png',
+        filename: file.name || fallbackName,
+        mime_type: file.type || fallbackMime,
         path: ''
       }
-      return { file, tempId, blobUrl, placeholder }
+      return { file, isImage, tempId, blobUrl, placeholder }
     })
 
     if (activeDraftBotIdRef.current === targetBotId) {
@@ -1042,24 +1077,28 @@ export const BotStage: React.FC<BotStageProps> = ({
     const INLINE_DATA_URL_MAX_BYTES = 16 * 1024
 
     await Promise.all(
-      tasks.map(async ({ file, tempId, blobUrl }) => {
+      tasks.map(async ({ file, isImage, tempId, blobUrl }) => {
         try {
           const dataUrl = await new Promise<string>((resolve, reject) => {
             const reader = new FileReader()
             reader.onload = () => resolve(String(reader.result || ''))
-            reader.onerror = () => reject(new Error('Failed to read image'))
+            reader.onerror = () => reject(new Error('Failed to read file'))
             reader.readAsDataURL(file)
           })
           const commaIdx = dataUrl.indexOf(',')
           const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl
           const uploaded = await onUploadAttachment(
-            file.name || 'pasted-image.png',
-            file.type || 'image/png',
+            file.name || (isImage ? 'pasted-image.png' : 'pasted-file'),
+            file.type || (isImage ? 'image/png' : 'application/octet-stream'),
             base64
           )
-          // Keep blob preview mapped to the real ID so the thumbnail never flickers or stores multi-MB base64 in state
-          previewUrlsRef.current[uploaded.id] = blobUrl
-          delete previewUrlsRef.current[tempId]
+          // Keep blob preview mapped to the real ID so image thumbnails never flicker
+          if (blobUrl) {
+            previewUrlsRef.current[uploaded.id] = blobUrl
+            delete previewUrlsRef.current[tempId]
+          }
+          pendingFileSizesRef.current[uploaded.id] = file.size
+          delete pendingFileSizesRef.current[tempId]
           pendingUploadIdsRef.current.delete(tempId)
 
           const nextAtt: StepAttachment = {
@@ -1067,7 +1106,7 @@ export const BotStage: React.FC<BotStageProps> = ({
             filename: uploaded.filename,
             mime_type: uploaded.mime_type,
             path: uploaded.path,
-            ...(file.size <= INLINE_DATA_URL_MAX_BYTES
+            ...(isImage && file.size <= INLINE_DATA_URL_MAX_BYTES
               ? { data_url: dataUrl }
               : {})
           }
@@ -1087,6 +1126,7 @@ export const BotStage: React.FC<BotStageProps> = ({
           }
         } catch (err) {
           pendingUploadIdsRef.current.delete(tempId)
+          delete pendingFileSizesRef.current[tempId]
           revokePreviewUrl(tempId)
           const removeFromList = (list: StepAttachment[]) =>
             list.filter((a) => a.id !== tempId)
@@ -1103,7 +1143,7 @@ export const BotStage: React.FC<BotStageProps> = ({
             }
           }
           flashToast(
-            err instanceof Error ? err.message : 'Failed to attach image'
+            err instanceof Error ? err.message : 'Failed to attach file'
           )
         } finally {
           activeUploadCountRef.current = Math.max(
@@ -1120,13 +1160,16 @@ export const BotStage: React.FC<BotStageProps> = ({
 
   const handleComposerPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const items = Array.from(e.clipboardData?.items ?? [])
-    const imageFiles = items
-      .filter((item) => item.type.startsWith('image/'))
+    let pastedFiles = items
+      .filter((item) => item.kind === 'file')
       .map((item) => item.getAsFile())
       .filter((f): f is File => f !== null)
-    if (imageFiles.length > 0) {
+    if (pastedFiles.length === 0 && e.clipboardData?.files?.length) {
+      pastedFiles = Array.from(e.clipboardData.files)
+    }
+    if (pastedFiles.length > 0) {
       e.preventDefault()
-      void attachImageFiles(imageFiles)
+      void attachFiles(pastedFiles)
     }
   }
 
@@ -1241,12 +1284,15 @@ export const BotStage: React.FC<BotStageProps> = ({
     if (
       pendingAttachments.some((a) => pendingUploadIdsRef.current.has(a.id))
     ) {
-      flashToast('Uploading image, please wait a moment…')
+      flashToast('Uploading attachment, please wait a moment…')
       return
     }
+    const allImages = pendingAttachments.every((a) =>
+      a.mime_type.startsWith('image/')
+    )
     const msg =
       chatInput.trim() ||
-      `Please inspect the attached image${pendingAttachments.length > 1 ? 's' : ''}.`
+      `Please inspect the attached ${allImages ? 'image' : 'file'}${pendingAttachments.length > 1 ? 's' : ''}.`
     const now = Date.now()
     if (
       pendingAttachments.length === 0 &&
@@ -1265,6 +1311,7 @@ export const BotStage: React.FC<BotStageProps> = ({
     setReplyTarget(null)
     for (const att of sentAttachments) {
       revokePreviewUrl(att.id)
+      delete pendingFileSizesRef.current[att.id]
     }
     setIsMultilineComposer(false)
     setMentionTrigger(null)
@@ -2530,7 +2577,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                       e.preventDefault()
                       setDragOverComposer(false)
                       if (e.dataTransfer?.files?.length) {
-                        void attachImageFiles(e.dataTransfer.files)
+                        void attachFiles(e.dataTransfer.files)
                       }
                     }}
                     className={`relative mb-[env(safe-area-inset-bottom)] flex flex-col rounded-[22px] border transition-colors ${
@@ -2560,16 +2607,15 @@ export const BotStage: React.FC<BotStageProps> = ({
                       onSelect={selectSlashOption}
                     />
 
-                    {/* Hidden image file picker */}
+                    {/* Hidden file & image picker */}
                     <input
                       ref={imageInputRef}
                       type="file"
-                      accept="image/*"
                       multiple
                       className="hidden"
                       onChange={(e) => {
                         if (e.target.files?.length) {
-                          void attachImageFiles(e.target.files)
+                          void attachFiles(e.target.files)
                           e.target.value = ''
                         }
                       }}
@@ -2604,20 +2650,29 @@ export const BotStage: React.FC<BotStageProps> = ({
                       </div>
                     )}
 
-                    {/* Pending attached image thumbnails */}
+                    {/* Pending attached image thumbnails & file cards */}
                     {pendingAttachments.length > 0 && (
                       <div className="flex flex-wrap items-center gap-2 px-4 pt-2.5">
                         {pendingAttachments.map((att) => {
+                          const isImage = att.mime_type.startsWith('image/')
                           const thumbSrc =
-                            previewUrlsRef.current[att.id] || att.data_url
+                            isImage
+                              ? previewUrlsRef.current[att.id] || att.data_url
+                              : undefined
                           const isPendingUpload =
                             pendingUploadIdsRef.current.has(att.id)
+                          const sizeBytes = pendingFileSizesRef.current[att.id]
+                          const extLabel = getFileExtLabel(
+                            att.filename,
+                            att.mime_type
+                          )
                           return (
                             <div
                               key={att.id}
-                              className="group/att relative overflow-hidden rounded-lg border border-black/[0.08] bg-white dark:border-white/[0.1] dark:bg-[#0F0F12]"
+                              className="flock-pop-in group/att relative overflow-hidden rounded-lg border border-black/[0.08] bg-white shadow-2xs dark:border-white/[0.1] dark:bg-[#0F0F12]"
+                              title={att.filename}
                             >
-                              {thumbSrc ? (
+                              {isImage && thumbSrc ? (
                                 <img
                                   src={thumbSrc}
                                   alt={att.filename}
@@ -2627,11 +2682,32 @@ export const BotStage: React.FC<BotStageProps> = ({
                                   }`}
                                 />
                               ) : (
-                                <div className="flex h-12 items-center px-2 font-mono text-[10px] text-neutral-500">
-                                  {att.filename}
+                                <div
+                                  className={`flex h-12 max-w-[210px] items-center gap-2.5 px-2.5 pr-6 transition-opacity ${
+                                    isPendingUpload ? 'opacity-65' : 'opacity-100'
+                                  }`}
+                                >
+                                  <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-black/[0.05] text-neutral-600 dark:bg-white/[0.08] dark:text-neutral-300">
+                                    {isPendingUpload ? (
+                                      <RefreshCw className="h-3.5 w-3.5 animate-spin" />
+                                    ) : (
+                                      <FileText className="h-3.5 w-3.5" />
+                                    )}
+                                  </div>
+                                  <div className="min-w-0 flex-1">
+                                    <div className="truncate text-[11.5px] font-medium leading-4 text-neutral-800 dark:text-neutral-100">
+                                      {att.filename}
+                                    </div>
+                                    <div className="flex items-center gap-1.5 font-mono text-[9.5px] leading-3 text-neutral-400 dark:text-neutral-500">
+                                      <span>{extLabel}</span>
+                                      {typeof sizeBytes === 'number' && (
+                                        <span>· {formatFileSize(sizeBytes)}</span>
+                                      )}
+                                    </div>
+                                  </div>
                                 </div>
                               )}
-                              {isPendingUpload && (
+                              {isImage && isPendingUpload && (
                                 <div
                                   className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/20"
                                   title="Uploading…"
@@ -2643,13 +2719,14 @@ export const BotStage: React.FC<BotStageProps> = ({
                                 type="button"
                                 onClick={() => {
                                   pendingUploadIdsRef.current.delete(att.id)
+                                  delete pendingFileSizesRef.current[att.id]
                                   revokePreviewUrl(att.id)
                                   setPendingAttachments((prev) =>
                                     prev.filter((a) => a.id !== att.id)
                                   )
                                 }}
-                                className="absolute right-0.5 top-0.5 flex h-4 w-4 items-center justify-center rounded-full bg-black/70 text-white opacity-0 transition-opacity hover:bg-black group-hover/att:opacity-100"
-                                title="Remove image"
+                                className="flock-press absolute right-1 top-1 flex h-4 w-4 items-center justify-center rounded-full bg-black/70 text-white opacity-0 transition-opacity hover:bg-black group-hover/att:opacity-100"
+                                title={isImage ? 'Remove image' : 'Remove file'}
                               >
                                 <X className="h-2.5 w-2.5" />
                               </button>

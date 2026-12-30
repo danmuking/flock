@@ -43,19 +43,137 @@ pub fn normalize_author_label(kind: &str, bot_name: &str) -> String {
     truncate_chars(label, REPLY_AUTHOR_MAX_CHARS)
 }
 
+/// Strips a leading Flock or Orca reply-quote preamble so quoting a message that
+/// itself quoted an earlier message keeps only the message's own words.
+fn strip_leading_nested_quote(text: &str) -> &str {
+    let normalized = text.trim_start();
+    let is_flock_head = normalized.starts_with("[Replying to previous message from ");
+    let is_orca_head = normalized.starts_with("> Replying to ");
+    if !is_flock_head && !is_orca_head {
+        return text;
+    }
+    let mut offset = 0usize;
+    let mut passed_header = false;
+    for chunk in normalized.split_inclusive('\n') {
+        let line = chunk.trim_end_matches(['\r', '\n']);
+        if !passed_header {
+            passed_header = true;
+            offset += chunk.len();
+            continue;
+        }
+        if line.trim_start().starts_with('>') {
+            offset += chunk.len();
+            continue;
+        }
+        if line.trim().is_empty() {
+            offset += chunk.len();
+            break;
+        }
+        break;
+    }
+    if passed_header && offset > 0 && offset <= normalized.len() {
+        &normalized[offset..]
+    } else {
+        text
+    }
+}
+
+/// Cleans a message body for quotation (Orca `nativeChatReplyOwnWords`-aligned):
+/// removes nested reply preambles, code-fence delimiters (preserving code indentation),
+/// and leading Markdown headings/blockquotes/list bullets outside code blocks.
+pub fn clean_reply_excerpt(raw: &str) -> String {
+    let own = strip_leading_nested_quote(raw);
+    let mut in_fence = false;
+    let mut fence_char = '\0';
+    let mut fence_len = 0usize;
+    let mut lines: Vec<String> = Vec::new();
+
+    for line in own.replace("\r\n", "\n").lines() {
+        let trimmed_start = line.trim_start();
+        if let Some(first) = trimmed_start.chars().next() {
+            if first == '`' || first == '~' {
+                let run_len = trimmed_start.chars().take_while(|&c| c == first).count();
+                if run_len >= 3 {
+                    if !in_fence {
+                        in_fence = true;
+                        fence_char = first;
+                        fence_len = run_len;
+                        continue;
+                    } else if first == fence_char
+                        && run_len >= fence_len
+                        && trimmed_start[run_len..].trim().is_empty()
+                    {
+                        in_fence = false;
+                        continue;
+                    }
+                }
+            }
+        }
+
+        if in_fence {
+            lines.push(line.to_string());
+        } else {
+            let cleaned = strip_leading_markdown_marker(line);
+            if !lines.is_empty() {
+                lines.push(cleaned.to_string());
+            } else if !cleaned.trim().is_empty() {
+                lines.push(cleaned.trim_start().to_string());
+            }
+        }
+    }
+
+    lines.join("\n").trim_end().to_string()
+}
+
+fn strip_leading_markdown_marker(line: &str) -> &str {
+    // Allow up to 3 leading spaces per CommonMark
+    let leading_spaces = line.bytes().take_while(|&b| b == b' ').count().min(3);
+    let rest = &line[leading_spaces..];
+    // Heading: #{1,6} followed by space
+    let hash_count = rest.bytes().take_while(|&b| b == b'#').count();
+    if (1..=6).contains(&hash_count) {
+        if let Some(after) = rest.get(hash_count..).and_then(|s| s.strip_prefix(' ')) {
+            return after.trim_start();
+        }
+    }
+    // Blockquote: > or > 
+    if let Some(after) = rest.strip_prefix('>') {
+        return after.strip_prefix(' ').unwrap_or(after);
+    }
+    // Unordered list bullet: -, *, + followed by space
+    if let Some(after) = rest
+        .strip_prefix("- ")
+        .or_else(|| rest.strip_prefix("* "))
+        .or_else(|| rest.strip_prefix("+ "))
+    {
+        return after;
+    }
+    line
+}
+
 /// Builds a server-authoritative [`StepReplyTo`] snapshot from a target historical step.
 pub fn build_reply_to(target: &BotTimelineStep, bot_name: &str) -> StepReplyTo {
-    let source_text = if !target.text.trim().is_empty() {
-        target.text.as_str()
+    let owned_source: String = if !target.text.trim().is_empty() {
+        clean_reply_excerpt(&target.text)
     } else if !target.attachments.is_empty() {
-        "[Attachment]"
+        let names: Vec<&str> = target
+            .attachments
+            .iter()
+            .map(|a| a.filename.trim())
+            .filter(|n| !n.is_empty())
+            .collect();
+        if names.is_empty() {
+            "[Attachment]".to_string()
+        } else {
+            format!("[Attachment: {}]", names.join(", "))
+        }
     } else {
-        ""
+        String::new()
     };
     StepReplyTo {
         step_id: target.id.clone(),
         author_label: normalize_author_label(&target.kind, bot_name),
-        excerpt: truncate_chars(source_text, REPLY_EXCERPT_MAX_CHARS),
+        excerpt: truncate_chars(&owned_source, REPLY_EXCERPT_MAX_CHARS),
         timestamp: Some(target.timestamp),
     }
 }
@@ -69,7 +187,13 @@ pub fn format_reply_context_prompt(reply: &StepReplyTo) -> String {
         reply
             .excerpt
             .lines()
-            .map(|line| format!("> {line}"))
+            .map(|line| {
+                if line.trim().is_empty() {
+                    ">".to_string()
+                } else {
+                    format!("> {line}")
+                }
+            })
             .collect::<Vec<_>>()
             .join("\n")
     };
@@ -130,5 +254,46 @@ mod tests {
         let prompt = format_reply_context_prompt(&reply);
         assert!(prompt.contains("[Replying to previous message from Reviewer (step-42)]:"));
         assert!(prompt.contains("> First line\n> Second line"));
+    }
+
+    #[test]
+    fn clean_reply_excerpt_strips_nested_quote_fences_and_markers() {
+        let nested = "[Replying to previous message from You (step-1)]:\n> old question\n\n# Summary\n- item one\n```ts\n  const x = 1;\n```\n> quoted note";
+        assert_eq!(
+            clean_reply_excerpt(nested),
+            "Summary\nitem one\n  const x = 1;\nquoted note"
+        );
+
+        let orca_nested = "> Replying to the earlier message from Coder:\n> old\n\nLooks good now";
+        assert_eq!(clean_reply_excerpt(orca_nested), "Looks good now");
+    }
+
+    #[test]
+    fn build_reply_to_formats_pure_attachment_filenames() {
+        let step = BotTimelineStep {
+            id: "step-att".into(),
+            kind: "user".into(),
+            text: "   ".into(),
+            attachments: vec![
+                crate::protocol::StepAttachment {
+                    id: "a1".into(),
+                    filename: "report.pdf".into(),
+                    mime_type: "application/pdf".into(),
+                    path: "/tmp/report.pdf".into(),
+                    data_url: None,
+                },
+                crate::protocol::StepAttachment {
+                    id: "a2".into(),
+                    filename: "shot.png".into(),
+                    mime_type: "image/png".into(),
+                    path: "/tmp/shot.png".into(),
+                    data_url: None,
+                },
+            ],
+            reply_to: None,
+            timestamp: Utc::now(),
+        };
+        let reply = build_reply_to(&step, "Coder");
+        assert_eq!(reply.excerpt, "[Attachment: report.pdf, shot.png]");
     }
 }

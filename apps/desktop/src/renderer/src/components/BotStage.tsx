@@ -74,6 +74,12 @@ import type {
   VisualTraceFrame
 } from '../types/protocol'
 import {
+  buildClientReplyExcerpt,
+  loadSavedReplyTargets,
+  persistReplyTargets,
+  type StoredReplyTarget
+} from './chat/replyUtils'
+import {
   CONTEXT_WINDOW_PRESETS,
   REASONING_EFFORT_OPTIONS,
   supportsNativeReasoningEffort
@@ -893,17 +899,36 @@ const BotStageInner: React.FC<BotStageProps> = ({
   const [pendingAttachments, setPendingAttachments] = useState<
     StepAttachment[]
   >([])
-  const [replyTarget, setReplyTarget] = useState<StepReplyTo | null>(null)
+  const replyTargetByBotRef = useRef<Record<string, StoredReplyTarget | null>>(
+    loadSavedReplyTargets()
+  )
+  const replyCustodyByBotRef = useRef<Record<string, number>>({})
+  const replySeqRef = useRef(0)
+  const [replyTarget, setReplyTarget] = useState<StoredReplyTarget | null>(
+    () => replyTargetByBotRef.current[bot.id] ?? null
+  )
   const [highlightedStepId, setHighlightedStepId] = useState<string | null>(null)
   const highlightTimerRef = useRef<number | null>(null)
-  const replyTargetByBotRef = useRef<Record<string, StepReplyTo | null>>({})
-  const replyTargetLatestRef = useRef<StepReplyTo | null>(replyTarget)
+  const replyTargetLatestRef = useRef<StoredReplyTarget | null>(replyTarget)
   replyTargetLatestRef.current = replyTarget
   const [uploadingImage, setUploadingImage] = useState(false)
   const [dragOverComposer, setDragOverComposer] = useState(false)
   const [composerMenuOpen, setComposerMenuOpen] = useState(false)
   const [checkpointsOpen, setCheckpointsOpen] = useState(false)
   const [rewindingId, setRewindingId] = useState<string | null>(null)
+
+  const assignReplyTarget = (
+    targetBotId: string,
+    next: StoredReplyTarget | null
+  ) => {
+    replyCustodyByBotRef.current[targetBotId] =
+      (replyCustodyByBotRef.current[targetBotId] ?? 0) + 1
+    replyTargetByBotRef.current[targetBotId] = next
+    persistReplyTargets(replyTargetByBotRef.current)
+    if (targetBotId === activeDraftBotIdRef.current) {
+      setReplyTarget(next)
+    }
+  }
 
   const handleReplyToStep = (step: BotTimelineStep) => {
     const authorLabel =
@@ -918,14 +943,15 @@ const BotStageInner: React.FC<BotStageProps> = ({
               : step.kind === 'error'
                 ? 'Error'
                 : 'System'
-    const rawText = step.text.trim() || (step.attachments?.length ? '[Attachment]' : '')
-    const excerpt =
-      rawText.length > 160 ? `${rawText.slice(0, 159)}…` : rawText
-    setReplyTarget({
+    replySeqRef.current += 1
+    const excerpt = buildClientReplyExcerpt(step.text, step.attachments, 160)
+    assignReplyTarget(bot.id, {
       step_id: step.id,
       author_label: authorLabel,
       excerpt,
-      timestamp: step.timestamp
+      timestamp: step.timestamp,
+      client_id: `${Date.now().toString(36)}-${replySeqRef.current}`,
+      saved_at: Date.now()
     })
     window.requestAnimationFrame(() => chatInputRef.current?.focus())
   }
@@ -933,16 +959,17 @@ const BotStageInner: React.FC<BotStageProps> = ({
   const handleJumpToStep = (stepId: string) => {
     const container = chatScrollRef.current
     if (!container) return
-    const escaped =
-      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
-        ? CSS.escape(stepId)
-        : stepId.replace(/"/g, '\\"')
-    const target = container.querySelector(`[data-step-id="${escaped}"]`) as HTMLElement | null
-    if (!target) {
-      flashToast('Quoted message is not loaded yet — scroll up to load earlier history')
+    const existsInLoaded = bot.steps.some((s) => s.id === stepId)
+    if (!existsInLoaded) {
+      flashToast(
+        bot.steps_has_more
+          ? 'Quoted message is in earlier history — scroll up to load more'
+          : 'Quoted message is no longer available'
+      )
       return
     }
-    target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    // Always set highlightedStepId FIRST so ChatMessageStream shifts/expands its
+    // sliding DOM window if the target row was recycled out of the DOM.
     setHighlightedStepId(stepId)
     if (highlightTimerRef.current !== null) {
       window.clearTimeout(highlightTimerRef.current)
@@ -950,6 +977,24 @@ const BotStageInner: React.FC<BotStageProps> = ({
     highlightTimerRef.current = window.setTimeout(() => {
       setHighlightedStepId((curr) => (curr === stepId ? null : curr))
     }, 2000)
+
+    const escaped =
+      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(stepId)
+        : stepId.replace(/"/g, '\\"')
+    const tryScroll = (attemptsLeft: number) => {
+      const target = container.querySelector(
+        `[data-step-id="${escaped}"]`
+      ) as HTMLElement | null
+      if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'center' })
+        return
+      }
+      if (attemptsLeft > 0) {
+        window.requestAnimationFrame(() => tryScroll(attemptsLeft - 1))
+      }
+    }
+    tryScroll(6)
   }
 
   useEffect(() => {
@@ -1375,12 +1420,22 @@ const BotStageInner: React.FC<BotStageProps> = ({
     }
     lastSubmitRef.current = { text: msg, at: now }
     const sentAttachments = pendingAttachments
-    const sentReplyToStepId = replyTarget?.step_id
+    const isBareCompact =
+      sentAttachments.length === 0 &&
+      msg.toLowerCase() === '/compact' &&
+      bot.runtime !== 'shell'
+    const capturedReply = isBareCompact ? null : replyTarget
+    const sentReplyToStepId = capturedReply?.step_id
     draftsByBotRef.current[bot.id] = { text: '', attachments: [] }
-    replyTargetByBotRef.current[bot.id] = null
     setChatInput('')
     setPendingAttachments([])
-    setReplyTarget(null)
+    if (
+      capturedReply &&
+      (!capturedReply.client_id ||
+        replyTargetByBotRef.current[bot.id]?.client_id === capturedReply.client_id)
+    ) {
+      assignReplyTarget(bot.id, null)
+    }
     for (const att of sentAttachments) {
       revokePreviewUrl(att.id)
       delete pendingFileSizesRef.current[att.id]
@@ -1390,12 +1445,7 @@ const BotStageInner: React.FC<BotStageProps> = ({
     if (chatInputRef.current) {
       chatInputRef.current.style.height = 'auto'
     }
-    if (
-      sentAttachments.length === 0 &&
-      !sentReplyToStepId &&
-      msg.toLowerCase() === '/compact' &&
-      bot.runtime !== 'shell'
-    ) {
+    if (isBareCompact) {
       void onCompact()
         .then(() => flashToast('Context compacted into fresh session'))
         .catch((err) =>
@@ -2775,7 +2825,10 @@ const BotStageInner: React.FC<BotStageProps> = ({
                         </button>
                         <button
                           type="button"
-                          onClick={() => setReplyTarget(null)}
+                          onClick={() => {
+                            assignReplyTarget(bot.id, null)
+                            flashToast('Reply cancelled')
+                          }}
                           className="shrink-0 rounded p-0.5 text-neutral-400 transition-colors hover:bg-black/[0.06] hover:text-neutral-900 dark:hover:bg-white/[0.08] dark:hover:text-white"
                           title="Cancel reply (Esc)"
                           aria-label="Cancel reply"
@@ -3097,7 +3150,8 @@ const BotStageInner: React.FC<BotStageProps> = ({
                             replyTarget
                           ) {
                             e.preventDefault()
-                            setReplyTarget(null)
+                            assignReplyTarget(bot.id, null)
+                            flashToast('Reply cancelled')
                             return
                           }
                           if (e.key === 'Enter' && !e.shiftKey) {

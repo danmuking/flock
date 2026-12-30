@@ -331,6 +331,93 @@ async fn dispatch_node_rpc(
             .map_err(|e| format!("list_dirs task failed: {e}"))??;
             serde_json::to_value(res).map_err(|e| e.to_string())
         }
+        "memory_get" => {
+            let bot_id = req_str(&payload, "bot_id")?;
+            let bot = manager
+                .get_bot(&bot_id)
+                .await
+                .ok_or_else(|| format!("Bot '{bot_id}' not found"))?;
+            let snapshot = manager
+                .memory()
+                .get_snapshot(&bot.id, &bot.name, &bot.goal)
+                .await?;
+            serde_json::to_value(snapshot).map_err(|e| e.to_string())
+        }
+        "memory_write" => {
+            let bot_id = req_str(&payload, "bot_id")?;
+            let path = req_str(&payload, "path")?;
+            let content = payload
+                .get("content")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string();
+            let bot = manager
+                .get_bot(&bot_id)
+                .await
+                .ok_or_else(|| format!("Bot '{bot_id}' not found"))?;
+            let snapshot = manager
+                .memory()
+                .write_file(&bot.id, &bot.name, &bot.goal, &path, &content)
+                .await?;
+            serde_json::to_value(snapshot).map_err(|e| e.to_string())
+        }
+        "memory_delete" => {
+            let bot_id = req_str(&payload, "bot_id")?;
+            let path = req_str(&payload, "path")?;
+            let bot = manager
+                .get_bot(&bot_id)
+                .await
+                .ok_or_else(|| format!("Bot '{bot_id}' not found"))?;
+            let snapshot = manager
+                .memory()
+                .delete_file(&bot.id, &bot.name, &bot.goal, &path)
+                .await?;
+            serde_json::to_value(snapshot).map_err(|e| e.to_string())
+        }
+        "memory_tidy" => {
+            let bot_id = req_str(&payload, "bot_id")?;
+            let bot = manager
+                .get_bot(&bot_id)
+                .await
+                .ok_or_else(|| format!("Bot '{bot_id}' not found"))?;
+            let res = manager
+                .memory()
+                .run_tidy(
+                    &bot.id,
+                    &bot.name,
+                    &bot.goal,
+                    bot.runtime,
+                    bot.model.as_deref(),
+                )
+                .await;
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
+        "memory_history" => {
+            let bot_id = req_str(&payload, "bot_id")?;
+            let limit = payload
+                .get("limit")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(50)
+                .clamp(1, 200) as usize;
+            let history = manager.memory().list_history(&bot_id, limit)?;
+            Ok(serde_json::json!({ "history": history }))
+        }
+        "memory_undo" => {
+            let bot_id = req_str(&payload, "bot_id")?;
+            let history_id = payload
+                .get("history_id")
+                .and_then(|v| v.as_str())
+                .map(|s| s.to_string());
+            let bot = manager
+                .get_bot(&bot_id)
+                .await
+                .ok_or_else(|| format!("Bot '{bot_id}' not found"))?;
+            let snapshot = manager
+                .memory()
+                .undo(&bot.id, &bot.name, &bot.goal, history_id.as_deref())
+                .await?;
+            serde_json::to_value(snapshot).map_err(|e| e.to_string())
+        }
         "list_bot_steps" => {
             let bot_id = req_str(&payload, "bot_id")?;
             let before = payload.get("before").and_then(|v| v.as_str());

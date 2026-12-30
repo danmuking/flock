@@ -178,3 +178,80 @@ select:disabled {
     transform: none !important;
   }
 }
+
+/* Syntax highlighting tokens for Markdown code blocks (Geist Light & Stealth Dark) */
+.flock-tok-kw {
+  color: #7c3aed;
+  font-weight: 500;
+}
+.flock-tok-str {
+  color: #047857;
+}
+.flock-tok-cmt {
+  color: #737373;
+  font-style: italic;
+}
+.flock-tok-num {
+  color: #b45309;
+}
+.flock-tok-fn {
+  color: #1d4ed8;
+}
+.flock-tok-type {
+  color: #0f766e;
+}
+.flock-tok-key {
+  color: #0369a1;
+}
+.flock-tok-diff-add {
+  display: inline-block;
+  width: 100%;
+  background: rgba(16, 185, 129, 0.12);
+  color: #047857;
+}
+.flock-tok-diff-del {
+  display: inline-block;
+  width: 100%;
+  background: rgba(244, 63, 94, 0.12);
+  color: #be123c;
+}
+.flock-tok-diff-hunk {
+  display: inline-block;
+  width: 100%;
+  color: #0369a1;
+  font-weight: 500;
+}
+
+.dark .flock-tok-kw {
+  color: #c4b5fd;
+}
+.dark .flock-tok-str {
+  color: #6ee7b7;
+}
+.dark .flock-tok-cmt {
+  color: #71717a;
+}
+.dark .flock-tok-num {
+  color: #fcd34d;
+}
+.dark .flock-tok-fn {
+  color: #93c5fd;
+}
+.dark .flock-tok-type {
+  color: #5eead4;
+}
+.dark .flock-tok-key {
+  color: #7dd3fc;
+}
+.dark .flock-tok-diff-add {
+  background: rgba(16, 185, 129, 0.16);
+  color: #6ee7b7;
+}
+.dark .flock-tok-diff-del {
+  background: rgba(244, 63, 94, 0.16);
+  color: #fda4af;
+}
+.dark .flock-tok-diff-hunk {
+  color: #7dd3fc;
+}
+

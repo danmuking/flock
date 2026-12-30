@@ -512,7 +512,7 @@ export const RoutinesDrawer: React.FC<RoutinesDrawerProps> = ({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="flex h-[640px] max-h-[88vh] w-full max-w-[960px] flex-col overflow-hidden rounded-2xl border border-black/[0.08] bg-white shadow-2xl dark:border-white/[0.08] dark:bg-[#09090B]"
+        className="flock-pop-in flex h-[640px] max-h-[88vh] w-full max-w-[960px] flex-col overflow-hidden rounded-2xl border border-black/[0.08] bg-white shadow-2xl dark:border-white/[0.08] dark:bg-[#09090B]"
       >
         {/* Top Modal Header */}
         <div className="flex h-13 shrink-0 items-center justify-between gap-3 border-b border-black/[0.06] bg-[#FAFAFA] px-5 dark:border-white/[0.06] dark:bg-[#0F0F12]">

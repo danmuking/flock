@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react'
+import { AnimatePresence, motion } from 'framer-motion'
 import {
   AlertTriangle,
   Bot,
@@ -17,6 +18,7 @@ import {
   Trash2,
   X
 } from 'lucide-react'
+import { EASE_OUT_FAST, SPRING_SNAPPY } from '../utils/motion'
 import type {
   AccountUsageSnapshot,
   BotState,
@@ -671,26 +673,37 @@ export const BotSidebar: React.FC<BotSidebarProps> = React.memo(({
         </div>
 
         {/* Nested Task Tree Branch (collapsed after 5 items) */}
-        {hasVisibleChildren && !isCollapsed && (
-          <div className="ml-4 mt-0.5 flex flex-col gap-0.5 border-l border-black/[0.08] pl-2 dark:border-white/[0.08]">
-            {displayedChildren.map((child) => renderNode(child, depth + 1))}
-            {visibleChildren.length > MAX_VISIBLE_CHILD_TASKS && (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation()
-                  setExpandedAllChildrenIds((prev) => ({
-                    ...prev,
-                    [bot.id]: !prev[bot.id]
-                  }))
-                }}
-                className="rounded px-2 py-0.5 text-left text-[10.5px] text-neutral-500 transition-colors hover:bg-black/[0.04] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
-              >
-                {isExpandedAll ? '收起' : `展开剩余 ${hiddenCount} 个`}
-              </button>
-            )}
-          </div>
-        )}
+        <AnimatePresence initial={false}>
+          {hasVisibleChildren && !isCollapsed && (
+            <motion.div
+              key={`${bot.id}-children`}
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: 'auto', opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={EASE_OUT_FAST}
+              className="overflow-hidden"
+            >
+              <div className="ml-4 mt-0.5 flex flex-col gap-0.5 border-l border-black/[0.08] pl-2 dark:border-white/[0.08]">
+                {displayedChildren.map((child) => renderNode(child, depth + 1))}
+                {visibleChildren.length > MAX_VISIBLE_CHILD_TASKS && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation()
+                      setExpandedAllChildrenIds((prev) => ({
+                        ...prev,
+                        [bot.id]: !prev[bot.id]
+                      }))
+                    }}
+                    className="flock-press rounded px-2 py-0.5 text-left text-[10.5px] text-neutral-500 transition-colors hover:bg-black/[0.04] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+                  >
+                    {isExpandedAll ? '收起' : `展开剩余 ${hiddenCount} 个`}
+                  </button>
+                )}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </div>
     )
   }
@@ -788,7 +801,7 @@ export const BotSidebar: React.FC<BotSidebarProps> = React.memo(({
           <div className="mb-1 flex items-center justify-between px-2 text-[10px] font-medium uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
             <span>Devices</span>
             <span className="inline-flex items-center gap-1 font-mono text-[9.5px] font-normal lowercase tracking-normal text-neutral-400 dark:text-neutral-500">
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+              <span className="flock-status-breath h-1.5 w-1.5 rounded-full bg-emerald-500" />
               {nodes.filter((n) => n.online).length}/{nodes.length} online
             </span>
           </div>
@@ -796,19 +809,26 @@ export const BotSidebar: React.FC<BotSidebarProps> = React.memo(({
             <button
               type="button"
               onClick={() => onSelectNodeFilter('all')}
-              className={`flex h-7 w-full items-center justify-between gap-2 rounded-lg px-2 text-left text-[11.5px] transition-colors ${
+              className={`flock-press relative flex h-7 w-full items-center justify-between gap-2 rounded-lg px-2 text-left text-[11.5px] transition-colors ${
                 selectedNodeFilter === 'all'
-                  ? 'bg-black/[0.06] font-medium text-neutral-950 dark:bg-white/[0.09] dark:text-neutral-50'
+                  ? 'font-medium text-neutral-950 dark:text-neutral-50'
                   : 'text-neutral-600 hover:bg-black/[0.035] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100'
               }`}
             >
-              <span className="flex min-w-0 items-center gap-2">
+              {selectedNodeFilter === 'all' && (
+                <motion.span
+                  layoutId="sidebar-device-pill"
+                  transition={SPRING_SNAPPY}
+                  className="pointer-events-none absolute inset-0 rounded-lg bg-black/[0.06] dark:bg-white/[0.09]"
+                />
+              )}
+              <span className="relative z-10 flex min-w-0 items-center gap-2">
                 <span className="flex h-3 w-3 shrink-0 items-center justify-center">
                   <span className="h-1.5 w-1.5 rounded-full bg-neutral-400 dark:bg-neutral-500" />
                 </span>
                 <span className="truncate">All Devices</span>
               </span>
-              <span className="shrink-0 font-mono text-[10px] tabular-nums text-neutral-400 dark:text-neutral-500">
+              <span className="relative z-10 shrink-0 font-mono text-[10px] tabular-nums text-neutral-400 dark:text-neutral-500">
                 {allRootBots.length}
               </span>
             </button>
@@ -823,13 +843,20 @@ export const BotSidebar: React.FC<BotSidebarProps> = React.memo(({
                   type="button"
                   onClick={() => onSelectNodeFilter(node.id)}
                   title={`${node.name} (${node.os}/${node.arch})`}
-                  className={`flex h-7 w-full items-center justify-between gap-2 rounded-lg px-2 text-left text-[11.5px] transition-colors ${
+                  className={`flock-press relative flex h-7 w-full items-center justify-between gap-2 rounded-lg px-2 text-left text-[11.5px] transition-colors ${
                     active
-                      ? 'bg-black/[0.06] font-medium text-neutral-950 dark:bg-white/[0.09] dark:text-neutral-50'
+                      ? 'font-medium text-neutral-950 dark:text-neutral-50'
                       : 'text-neutral-600 hover:bg-black/[0.035] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100'
                   }`}
                 >
-                  <span className="flex min-w-0 items-center gap-2">
+                  {active && (
+                    <motion.span
+                      layoutId="sidebar-device-pill"
+                      transition={SPRING_SNAPPY}
+                      className="pointer-events-none absolute inset-0 rounded-lg bg-black/[0.06] dark:bg-white/[0.09]"
+                    />
+                  )}
+                  <span className="relative z-10 flex min-w-0 items-center gap-2">
                     <span className="flex h-3 w-3 shrink-0 items-center justify-center">
                       <span
                         className={`h-1.5 w-1.5 rounded-full ${
@@ -841,7 +868,7 @@ export const BotSidebar: React.FC<BotSidebarProps> = React.memo(({
                     </span>
                     <span className="truncate">{node.name}</span>
                   </span>
-                  <span className="shrink-0 font-mono text-[10px] tabular-nums text-neutral-400 dark:text-neutral-500">
+                  <span className="relative z-10 shrink-0 font-mono text-[10px] tabular-nums text-neutral-400 dark:text-neutral-500">
                     {nodeBotCount}
                   </span>
                 </button>

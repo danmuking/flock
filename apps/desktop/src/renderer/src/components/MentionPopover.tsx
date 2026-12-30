@@ -123,7 +123,7 @@ export const MentionPopover: React.FC<MentionPopoverProps> = ({
   }
 
   return (
-    <div className="absolute bottom-full left-0 z-40 mb-2 w-full max-w-md overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-xl dark:border-white/15 dark:bg-slate-900">
+    <div className="flock-pop-in absolute bottom-full left-0 z-40 mb-2 w-full max-w-md overflow-hidden rounded-xl border border-slate-200/90 bg-white shadow-xl dark:border-white/15 dark:bg-slate-900">
       <div className="flex items-center justify-between border-b border-slate-100 px-3 py-1.5 text-[10px] font-medium text-slate-400 dark:border-white/5">
         <span>Attach context with @</span>
         <span>↑↓ · Enter / Tab</span>

@@ -98,7 +98,7 @@ export const SlashCommandPopover: React.FC<SlashCommandPopoverProps> = ({
   if (!open || options.length === 0) return null
 
   return (
-    <div className="absolute right-0 bottom-full left-0 z-40 mb-1.5 w-full max-w-md overflow-hidden rounded-xl border border-black/[0.08] bg-white shadow-xl dark:border-white/[0.12] dark:bg-[#141417]">
+    <div className="flock-pop-in absolute right-0 bottom-full left-0 z-40 mb-1.5 w-full max-w-md overflow-hidden rounded-xl border border-black/[0.08] bg-white shadow-xl dark:border-white/[0.12] dark:bg-[#141417]">
       <div className="flex items-center justify-between border-b border-black/[0.06] px-3 py-1.5 text-[10px] font-medium text-neutral-400 dark:border-white/[0.06]">
         <span>Run command or skill with /</span>
         <span>↑↓ · Enter / Tab</span>

@@ -1,4 +1,6 @@
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { AnimatePresence, motion } from 'framer-motion'
+import { EASE_OUT_MICRO, SPRING_SNAPPY } from '../utils/motion'
 import {
   AlertTriangle,
   ArrowUp,
@@ -1573,26 +1575,40 @@ export const BotStage: React.FC<BotStageProps> = ({
                 <button
                   type="button"
                   onClick={() => setCenterTab('chat')}
-                  className={`flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors ${
+                  className={`flock-press relative flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors ${
                     centerTab === 'chat'
-                      ? 'bg-white font-medium text-zinc-900 shadow-2xs dark:bg-white/10 dark:text-white'
+                      ? 'font-medium text-zinc-900 dark:text-white'
                       : 'text-zinc-500 hover:text-zinc-800 dark:text-zinc-400'
                   }`}
                 >
-                  <MessageSquare className="h-3 w-3" />
-                  Chat
+                  {centerTab === 'chat' && (
+                    <motion.span
+                      layoutId="bot-stage-center-tab"
+                      transition={SPRING_SNAPPY}
+                      className="pointer-events-none absolute inset-0 rounded-md bg-white shadow-2xs dark:bg-white/10"
+                    />
+                  )}
+                  <MessageSquare className="relative z-10 h-3 w-3" />
+                  <span className="relative z-10">Chat</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setCenterTab('terminal')}
-                  className={`flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors ${
+                  className={`flock-press relative flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors ${
                     centerTab === 'terminal'
-                      ? 'bg-white font-medium text-zinc-900 shadow-2xs dark:bg-white/10 dark:text-white'
+                      ? 'font-medium text-zinc-900 dark:text-white'
                       : 'text-zinc-500 hover:text-zinc-800 dark:text-zinc-400'
                   }`}
                 >
-                  <Terminal className="h-3 w-3" />
-                  Terminal
+                  {centerTab === 'terminal' && (
+                    <motion.span
+                      layoutId="bot-stage-center-tab"
+                      transition={SPRING_SNAPPY}
+                      className="pointer-events-none absolute inset-0 rounded-md bg-white shadow-2xs dark:bg-white/10"
+                    />
+                  )}
+                  <Terminal className="relative z-10 h-3 w-3" />
+                  <span className="relative z-10">Terminal</span>
                 </button>
               </div>
               {(bot.checkpoints?.length ?? 0) > 0 && (
@@ -1814,17 +1830,25 @@ export const BotStage: React.FC<BotStageProps> = ({
 
               {/* Anchored Center AI Composer */}
               <div className="relative shrink-0 border-t border-black/[0.06] bg-white px-6 pb-5 pt-3 dark:border-white/[0.06] dark:bg-[#09090B]">
-                {showJumpToBottom && (
-                  <button
-                    type="button"
-                    onClick={scrollToChatBottom}
-                    title="Jump to bottom (⌘↓ / Ctrl+End)"
-                    className="absolute -top-9 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1 rounded-full border border-black/[0.1] bg-white/95 px-3 py-1 text-[11px] font-medium text-neutral-700 shadow-sm backdrop-blur-sm transition-colors hover:bg-neutral-50 hover:text-neutral-950 dark:border-white/[0.12] dark:bg-[#18181B]/95 dark:text-neutral-200 dark:hover:bg-[#222226] dark:hover:text-white"
-                  >
-                    <ChevronDown className="h-3.5 w-3.5" />
-                    Jump to bottom
-                  </button>
-                )}
+                <AnimatePresence>
+                  {showJumpToBottom && (
+                    <motion.button
+                      key="jump-to-bottom"
+                      type="button"
+                      initial={{ opacity: 0, y: 8, scale: 0.96 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={{ opacity: 0, y: 6, scale: 0.96 }}
+                      transition={EASE_OUT_MICRO}
+                      whileTap={{ scale: 0.95 }}
+                      onClick={scrollToChatBottom}
+                      title="Jump to bottom (⌘↓ / Ctrl+End)"
+                      className="absolute -top-9 left-1/2 z-20 inline-flex -translate-x-1/2 items-center gap-1 rounded-full border border-black/[0.1] bg-white/95 px-3 py-1 text-[11px] font-medium text-neutral-700 shadow-sm backdrop-blur-sm transition-colors hover:bg-neutral-50 hover:text-neutral-950 dark:border-white/[0.12] dark:bg-[#18181B]/95 dark:text-neutral-200 dark:hover:bg-[#222226] dark:hover:text-white"
+                    >
+                      <ChevronDown className="h-3.5 w-3.5" />
+                      Jump to bottom
+                    </motion.button>
+                  )}
+                </AnimatePresence>
                 <div className="mx-auto w-full max-w-3xl">
                   {/* Cursor-style Pinned Delegated Tasks Bar */}
                   <PinnedTasksBar
@@ -3087,16 +3111,23 @@ export const BotStage: React.FC<BotStageProps> = ({
                 <button
                   type="button"
                   onClick={() => setRightPane('tasks')}
-                  className={`flex shrink-0 items-center gap-1 rounded-md px-2 py-1 transition-colors ${
+                  className={`flock-press relative flex shrink-0 items-center gap-1 rounded-md px-2 py-1 transition-colors ${
                     rightPane === 'tasks'
-                      ? 'bg-black/[0.06] font-medium text-neutral-950 dark:bg-white/[0.1] dark:text-neutral-100'
+                      ? 'font-medium text-neutral-950 dark:text-neutral-100'
                       : 'text-neutral-500 hover:bg-black/[0.03] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100'
                   }`}
                 >
-                  <ListTodo className="h-3 w-3 shrink-0" />
-                  <span>Tasks</span>
+                  {rightPane === 'tasks' && (
+                    <motion.span
+                      layoutId="bot-stage-right-tab"
+                      transition={SPRING_SNAPPY}
+                      className="pointer-events-none absolute inset-0 rounded-md bg-black/[0.06] dark:bg-white/[0.1]"
+                    />
+                  )}
+                  <ListTodo className="relative z-10 h-3 w-3 shrink-0" />
+                  <span className="relative z-10">Tasks</span>
                   {childTasks.length > 0 && (
-                    <span className="rounded bg-black/[0.06] px-1 font-mono text-[10px] dark:bg-white/[0.1]">
+                    <span className="relative z-10 rounded bg-black/[0.06] px-1 font-mono text-[10px] dark:bg-white/[0.1]">
                       {childTasks.length}
                     </span>
                   )}
@@ -3107,14 +3138,21 @@ export const BotStage: React.FC<BotStageProps> = ({
                   type="button"
                   onClick={() => setRightPane('memory')}
                   title="Bot 设置（记忆与当前 Bot 配置）"
-                  className={`flex shrink-0 items-center gap-1 rounded-md px-2 py-1 transition-colors ${
+                  className={`flock-press relative flex shrink-0 items-center gap-1 rounded-md px-2 py-1 transition-colors ${
                     rightPane === 'memory'
-                      ? 'bg-black/[0.06] font-medium text-neutral-950 dark:bg-white/[0.1] dark:text-neutral-100'
+                      ? 'font-medium text-neutral-950 dark:text-neutral-100'
                       : 'text-neutral-500 hover:bg-black/[0.03] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100'
                   }`}
                 >
-                  <SlidersHorizontal className="h-3 w-3 shrink-0" />
-                  <span>Bot 设置</span>
+                  {rightPane === 'memory' && (
+                    <motion.span
+                      layoutId="bot-stage-right-tab"
+                      transition={SPRING_SNAPPY}
+                      className="pointer-events-none absolute inset-0 rounded-md bg-black/[0.06] dark:bg-white/[0.1]"
+                    />
+                  )}
+                  <SlidersHorizontal className="relative z-10 h-3 w-3 shrink-0" />
+                  <span className="relative z-10">Bot 设置</span>
                 </button>
 
                 {/* Dynamic per-file & on-demand view tabs */}

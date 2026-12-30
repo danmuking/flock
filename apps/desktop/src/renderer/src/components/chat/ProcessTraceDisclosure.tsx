@@ -1,4 +1,5 @@
 import React, { useMemo, useState, useEffect } from 'react'
+import { AnimatePresence, motion } from 'framer-motion'
 import {
   Brain,
   CheckCircle2,
@@ -17,6 +18,7 @@ import {
   Wrench,
   XCircle
 } from 'lucide-react'
+import { EASE_OUT_FAST } from '../../utils/motion'
 import type { BotStatus, BotTimelineStep } from '../../types/protocol'
 
 /**
@@ -426,8 +428,17 @@ export const ProcessTraceDisclosure: React.FC<{
         )}
       </button>
 
-      {expanded && (
-        <div className="mt-1 flex flex-col gap-1 pl-3">
+      <AnimatePresence initial={false}>
+        {expanded && (
+          <motion.div
+            key="trace-body"
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={EASE_OUT_FAST}
+            className="overflow-hidden"
+          >
+            <div className="mt-1 flex flex-col gap-1 pl-3">
           {/* Optional thinking paragraphs */}
           {thoughtSteps.map((s) => (
             <div
@@ -563,8 +574,10 @@ export const ProcessTraceDisclosure: React.FC<{
               )}
             </div>
           )}
-        </div>
-      )}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   )
 }
@@ -590,9 +603,9 @@ export const LiveStatusIndicator: React.FC<{
         : 'Thinking…'
 
   return (
-    <div className="ml-10 flex items-center gap-2 py-0.5 text-[12px] text-neutral-400 dark:text-neutral-500">
+    <div className="flock-fade-up ml-10 flex items-center gap-2 py-0.5 text-[12px] text-neutral-400 dark:text-neutral-500">
       <Loader2 className="h-3 w-3 shrink-0 animate-spin text-emerald-500" />
-      <span>{label}</span>
+      <span className="flock-shimmer-text">{label}</span>
       {elapsedSec > 0 && (
         <span className="font-mono text-[10px] opacity-70">{elapsedSec}s</span>
       )}

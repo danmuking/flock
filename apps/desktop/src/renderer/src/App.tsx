@@ -277,6 +277,19 @@ export const App: React.FC = () => {
     })
   }
 
+  const handleReorderTabs = (sourceId: string, targetId: string) => {
+    if (!sourceId || !targetId || sourceId === targetId) return
+    setOpenTabIds((prev) => {
+      const fromIdx = prev.indexOf(sourceId)
+      const toIdx = prev.indexOf(targetId)
+      if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return prev
+      const next = [...prev]
+      const [moved] = next.splice(fromIdx, 1)
+      next.splice(toIdx, 0, moved)
+      return next
+    })
+  }
+
   const refreshRuntimes = async () => {
     const list = await fetchRuntimes(true)
     setRuntimes(list)
@@ -668,6 +681,7 @@ export const App: React.FC = () => {
               openTabIds={openTabIds}
               onSelectBot={selectSession}
               onCloseTab={handleCloseTab}
+              onReorderTabs={handleReorderTabs}
               onNewBot={() => {
                 setSettingsOpen(false)
                 setNewBotModalOpen(true)

@@ -159,6 +159,7 @@ interface BotStageProps {
   openTabIds: string[]
   onSelectBot: (botId: string) => void
   onCloseTab: (botId: string) => void
+  onReorderTabs?: (sourceId: string, targetId: string) => void
   onNewBot: () => void
   onDelegateTask: (req: CreateBotRequest) => void
   onSendBotMessage: (botId: string, text: string) => void
@@ -266,6 +267,7 @@ export const BotStage: React.FC<BotStageProps> = ({
   openTabIds,
   onSelectBot,
   onCloseTab,
+  onReorderTabs,
   onNewBot,
   onDelegateTask,
   onSendBotMessage,
@@ -466,6 +468,24 @@ export const BotStage: React.FC<BotStageProps> = ({
   const addTabMenuRef = useRef<HTMLDivElement | null>(null)
 
   const dynamicTabs = dynamicTabsByBot[bot.id] ?? []
+  const [dragBotTabId, setDragBotTabId] = useState<string | null>(null)
+  const [dragOverBotTabId, setDragOverBotTabId] = useState<string | null>(null)
+  const [dragFileTabId, setDragFileTabId] = useState<string | null>(null)
+  const [dragOverFileTabId, setDragOverFileTabId] = useState<string | null>(null)
+
+  const reorderDynamicTab = (sourceId: string, targetId: string) => {
+    if (!sourceId || !targetId || sourceId === targetId) return
+    setDynamicTabsByBot((prev) => {
+      const cur = prev[bot.id] ?? []
+      const fromIdx = cur.findIndex((t) => t.id === sourceId)
+      const toIdx = cur.findIndex((t) => t.id === targetId)
+      if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return prev
+      const next = [...cur]
+      const [moved] = next.splice(fromIdx, 1)
+      next.splice(toIdx, 0, moved)
+      return { ...prev, [bot.id]: next }
+    })
+  }
   const activeFileTabPath = activeFileTabPathByBot[bot.id] ?? null
 
   const openDynamicTab = (tab: InspectorDynamicTab) => {
@@ -1603,15 +1623,56 @@ export const BotStage: React.FC<BotStageProps> = ({
                   tabBot.status === 'coding' ||
                   tabBot.status === 'inspecting_ui'
 
+                const isDraggingTab = dragBotTabId === tabBot.id
+                const isDropTargetTab =
+                  dragOverBotTabId === tabBot.id &&
+                  dragBotTabId !== null &&
+                  dragBotTabId !== tabBot.id
+
                 return (
                   <div
                     key={tabBot.id}
+                    draggable
+                    onDragStart={(e) => {
+                      setDragBotTabId(tabBot.id)
+                      e.dataTransfer.effectAllowed = 'move'
+                      e.dataTransfer.setData('text/plain', tabBot.id)
+                    }}
+                    onDragOver={(e) => {
+                      if (!dragBotTabId || dragBotTabId === tabBot.id) return
+                      e.preventDefault()
+                      e.dataTransfer.dropEffect = 'move'
+                      if (dragOverBotTabId !== tabBot.id) {
+                        setDragOverBotTabId(tabBot.id)
+                      }
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverBotTabId === tabBot.id) {
+                        setDragOverBotTabId(null)
+                      }
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault()
+                      if (dragBotTabId && dragBotTabId !== tabBot.id) {
+                        onReorderTabs?.(dragBotTabId, tabBot.id)
+                      }
+                      setDragBotTabId(null)
+                      setDragOverBotTabId(null)
+                    }}
+                    onDragEnd={() => {
+                      setDragBotTabId(null)
+                      setDragOverBotTabId(null)
+                    }}
                     onClick={() => onSelectBot(tabBot.id)}
                     title={`${tabBot.name}${isTaskTab ? ' (Task)' : ''} · ${tabStatus.label}`}
-                    className={`group flex h-7 max-w-[168px] shrink-0 cursor-pointer items-center gap-1.5 rounded-md px-2 text-xs transition-colors ${
+                    className={`group flex h-7 max-w-[168px] shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-md px-2 text-xs transition-colors ${
                       isCurrent
                         ? 'bg-black/[0.06] font-medium text-neutral-950 dark:bg-white/[0.1] dark:text-neutral-50'
                         : 'text-neutral-500 hover:bg-black/[0.035] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100'
+                    } ${isDraggingTab ? 'opacity-45' : ''} ${
+                      isDropTargetTab
+                        ? 'ring-2 ring-inset ring-neutral-900/40 dark:ring-neutral-100/50'
+                        : ''
                     }`}
                   >
                     {isTaskTab ? (
@@ -3321,9 +3382,45 @@ export const BotStage: React.FC<BotStageProps> = ({
                     (tab.kind !== 'file' &&
                       tab.kind !== 'files' &&
                       rightPane === tab.kind)
+                  const isDraggingFileTab = dragFileTabId === tab.id
+                  const isDropTargetFileTab =
+                    dragOverFileTabId === tab.id &&
+                    dragFileTabId !== null &&
+                    dragFileTabId !== tab.id
                   return (
                     <div
                       key={tab.id}
+                      draggable
+                      onDragStart={(e) => {
+                        setDragFileTabId(tab.id)
+                        e.dataTransfer.effectAllowed = 'move'
+                        e.dataTransfer.setData('text/plain', tab.id)
+                      }}
+                      onDragOver={(e) => {
+                        if (!dragFileTabId || dragFileTabId === tab.id) return
+                        e.preventDefault()
+                        e.dataTransfer.dropEffect = 'move'
+                        if (dragOverFileTabId !== tab.id) {
+                          setDragOverFileTabId(tab.id)
+                        }
+                      }}
+                      onDragLeave={() => {
+                        if (dragOverFileTabId === tab.id) {
+                          setDragOverFileTabId(null)
+                        }
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault()
+                        if (dragFileTabId && dragFileTabId !== tab.id) {
+                          reorderDynamicTab(dragFileTabId, tab.id)
+                        }
+                        setDragFileTabId(null)
+                        setDragOverFileTabId(null)
+                      }}
+                      onDragEnd={() => {
+                        setDragFileTabId(null)
+                        setDragOverFileTabId(null)
+                      }}
                       onClick={() => {
                         if (tab.kind === 'file' && tab.path) {
                           openFileTab(tab.path, true)
@@ -3338,10 +3435,14 @@ export const BotStage: React.FC<BotStageProps> = ({
                         }
                       }}
                       title={tab.path || tab.label}
-                      className={`group flex max-w-[168px] shrink-0 cursor-pointer items-center gap-1 rounded-md py-1 pl-2 pr-1 transition-colors ${
+                      className={`group flex max-w-[168px] shrink-0 cursor-pointer select-none items-center gap-1 rounded-md py-1 pl-2 pr-1 transition-colors ${
                         isActive
                           ? 'bg-black/[0.06] font-medium text-neutral-950 dark:bg-white/[0.1] dark:text-neutral-100'
                           : 'text-neutral-500 hover:bg-black/[0.035] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100'
+                      } ${isDraggingFileTab ? 'opacity-45' : ''} ${
+                        isDropTargetFileTab
+                          ? 'ring-2 ring-inset ring-neutral-900/40 dark:ring-neutral-100/50'
+                          : ''
                       }`}
                     >
                       {tab.kind === 'review' ? (

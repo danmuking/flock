@@ -3127,6 +3127,22 @@ const BotStageInner: React.FC<BotStageProps> = ({
                             Simulated · 未执行真实 CLI
                           </span>
                         )}
+                        {bot.resuming && (
+                          <span
+                            title="正在通过 ACP session/resume 或 session/load 恢复上下文…"
+                            className="inline-flex items-center gap-1 rounded-md border border-sky-500/40 bg-sky-500/10 px-2 py-0.5 text-[11px] font-medium text-sky-700 dark:border-sky-400/40 dark:bg-sky-400/10 dark:text-sky-300"
+                          >
+                            正在恢复会话…
+                          </span>
+                        )}
+                        {!bot.resuming && bot.hibernated && (
+                          <span
+                            title="进程已休眠以节省资源，聚焦或发送消息将自动恢复"
+                            className="inline-flex items-center gap-1 rounded-md border border-black/[0.08] bg-black/[0.04] px-2 py-0.5 text-[11px] font-medium text-neutral-600 dark:border-white/[0.12] dark:bg-white/[0.06] dark:text-neutral-300"
+                          >
+                            已休眠 · 自动恢复
+                          </span>
+                        )}
                         {bot.runtime !== 'shell' &&
                           bot.runtime !== 'simulated' && (() => {
                             const runtimeModels = getModelsForRuntime(

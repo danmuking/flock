@@ -96,6 +96,8 @@ pub fn window_bot_state(bot: &BotState, limit: usize) -> BotState {
         steps: windowed_steps,
         steps_total: total.max(bot.steps_total),
         steps_has_more: start > 0 || bot.steps_has_more,
+        hibernated: bot.hibernated,
+        resuming: bot.resuming,
         checkpoints: bot.checkpoints.clone(),
         annotations: bot.annotations.clone(),
         bot_highlights: bot.bot_highlights.clone(),

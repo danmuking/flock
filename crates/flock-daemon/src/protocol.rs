@@ -423,6 +423,13 @@ pub struct BotState {
     /// True when older steps exist before `steps[0]` and can be fetched via `GET /api/bots/{id}/steps`.
     #[serde(default)]
     pub steps_has_more: bool,
+    /// True when this Bot's live CLI/ACP subprocess was hibernated to save resources
+    /// and a valid `cli_session_id` is preserved for seamless resume/load on the next message.
+    #[serde(default)]
+    pub hibernated: bool,
+    /// True while a hibernated Bot is actively reconnecting/reloading its session.
+    #[serde(default)]
+    pub resuming: bool,
     #[serde(default)]
     pub checkpoints: Vec<BotCheckpoint>,
     pub annotations: Vec<VisualAnnotation>,
@@ -720,6 +727,13 @@ pub enum BrowserAction {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ClientCommand {
     Ping,
+    /// Opt-in WebSocket subscription filter: limits high-frequency streaming events
+    /// (`BotStreamDraft`, `BotTerminalChunk`, `BotViewportFrame`) to `bot_id`, while also
+    /// informing the daemon which Bots are actively viewed by a client.
+    Subscribe {
+        #[serde(default)]
+        bot_id: Option<String>,
+    },
     CreateBot {
         request: CreateBotRequest,
     },

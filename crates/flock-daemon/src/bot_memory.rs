@@ -2097,6 +2097,8 @@ mod tests {
             steps: vec![],
             steps_total: 0,
             steps_has_more: false,
+            hibernated: false,
+            resuming: false,
             checkpoints: vec![],
             annotations: vec![],
             bot_highlights: vec![],

@@ -1,3 +1,4 @@
+mod acp_pool;
 mod acp_session;
 mod bot_manager;
 mod bot_memory;
@@ -397,6 +398,7 @@ pub fn build_router(state: AppState) -> Router {
         .route("/api/bots/{id}/steer", post(steer_bot_handler))
         .route("/api/bots/{id}/compact", post(compact_bot_handler))
         .route("/api/bots/{id}/hibernate", post(hibernate_bot_handler))
+        .route("/api/bots/{id}/prewarm", post(prewarm_bot_handler))
         .route("/api/bots/{id}/dispatches", get(list_bot_dispatches_handler))
         .route("/api/dispatches/{id}/send", post(send_dispatch_follow_up_handler))
         .route(
@@ -601,6 +603,7 @@ async fn get_settings_handler(State(state): State<AppState>) -> impl IntoRespons
     Json(serde_json::json!({
         "max_concurrency": state.manager.max_concurrency(),
         "idle_hibernate_minutes": state.manager.idle_hibernate_minutes(),
+        "acp_pool": state.manager.pool_stats(),
         "chrome_available": cdp::find_chrome_binary().is_some(),
         "version": env!("CARGO_PKG_VERSION"),
         "auth_required": state.auth_token.is_some(),
@@ -621,6 +624,7 @@ async fn update_settings_handler(
     Json(serde_json::json!({
         "max_concurrency": state.manager.max_concurrency(),
         "idle_hibernate_minutes": state.manager.idle_hibernate_minutes(),
+        "acp_pool": state.manager.pool_stats(),
         "chrome_available": cdp::find_chrome_binary().is_some(),
         "version": env!("CARGO_PKG_VERSION"),
         "auth_required": state.auth_token.is_some(),
@@ -636,6 +640,7 @@ async fn health_handler(State(state): State<AppState>) -> impl IntoResponse {
         "chrome_available": cdp::find_chrome_binary().is_some(),
         "max_concurrency": state.manager.max_concurrency(),
         "idle_hibernate_minutes": state.manager.idle_hibernate_minutes(),
+        "acp_pool": state.manager.pool_stats(),
         "mcp_endpoint": "/mcp",
         "auth_required": state.auth_token.is_some(),
         "web_ui_served": state.web_dir.is_some(),
@@ -1558,6 +1563,20 @@ async fn ws_node_handler(
         })
 }
 
+/// Returns true if `event` should be forwarded to a WS client whose active subscription
+/// is `subscribed_bot_id` (`None` = no filter set yet, forward everything for compatibility).
+fn should_forward_ws_event(event: &ServerEvent, subscribed_bot_id: Option<&str>) -> bool {
+    let Some(target) = subscribed_bot_id else {
+        return true;
+    };
+    match event {
+        ServerEvent::BotStreamDraft { bot_id, .. }
+        | ServerEvent::BotTerminalChunk { bot_id, .. }
+        | ServerEvent::BotViewportFrame { bot_id, .. } => bot_id == target,
+        _ => true,
+    }
+}
+
 async fn handle_socket(socket: WebSocket, manager: BotManager, hub: NodeHub) {
     let (mut sender, mut receiver) = socket.split();
     let mut rx = manager.subscribe();
@@ -1577,6 +1596,13 @@ async fn handle_socket(socket: WebSocket, manager: BotManager, hub: NodeHub) {
         let _ = sender.send(Message::Text(json.into())).await;
     }
 
+    // Opt-in subscription filter: `None` means client has not sent `subscribe` yet (legacy mode).
+    // Once client sends `{ "type": "subscribe", "bot_id": "..." }`, high-frequency stream events
+    // are filtered to that Bot ID, and `viewed_counts` tracks it for early unviewed idle release.
+    let sub_bot: std::sync::Arc<std::sync::Mutex<Option<String>>> =
+        std::sync::Arc::new(std::sync::Mutex::new(None));
+    let sub_bot_send = sub_bot.clone();
+
     let send_task = tokio::spawn(async move {
         loop {
             let event = match rx.recv().await {
@@ -1587,6 +1613,12 @@ async fn handle_socket(socket: WebSocket, manager: BotManager, hub: NodeHub) {
                 }
                 Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
             };
+            {
+                let filter = sub_bot_send.lock().ok().and_then(|g| g.clone());
+                if !should_forward_ws_event(&event, filter.as_deref()) {
+                    continue;
+                }
+            }
             let wire_event = match event {
                 ServerEvent::BotUpdated { bot } => {
                     if bot.steps.len() > steps_window::DEFAULT_STEPS_WINDOW_LIMIT {
@@ -1613,6 +1645,18 @@ async fn handle_socket(socket: WebSocket, manager: BotManager, hub: NodeHub) {
     while let Some(Ok(msg)) = receiver.next().await {
         if let Message::Text(text) = msg {
             match serde_json::from_str::<ClientCommand>(&text) {
+                Ok(ClientCommand::Subscribe { bot_id }) => {
+                    let prev = sub_bot
+                        .lock()
+                        .ok()
+                        .and_then(|mut g| std::mem::replace(&mut *g, bot_id.clone()));
+                    if let Some(old_id) = prev {
+                        manager.mark_bot_unviewed(&old_id);
+                    }
+                    if let Some(new_id) = bot_id {
+                        manager.mark_bot_viewed(&new_id);
+                    }
+                }
                 Ok(cmd) => {
                     if let Err(err) = dispatch_command(&manager, &hub, cmd).await {
                         warn!("Command error: {err}");
@@ -1625,6 +1669,9 @@ async fn handle_socket(socket: WebSocket, manager: BotManager, hub: NodeHub) {
         }
     }
 
+    if let Some(old_id) = sub_bot.lock().ok().and_then(|mut g| g.take()) {
+        manager.mark_bot_unviewed(&old_id);
+    }
     send_task.abort();
 }
 
@@ -1635,6 +1682,7 @@ async fn dispatch_command(
 ) -> Result<(), String> {
     match cmd {
         ClientCommand::Ping => Ok(()),
+        ClientCommand::Subscribe { .. } => Ok(()),
         ClientCommand::CreateBot { request } => {
             if let Some(remote_node_id) = hub.resolve_target_node(request.node_id.as_deref()).await?
             {
@@ -1805,6 +1853,24 @@ async fn hibernate_bot_handler(
         Ok(hibernated) => (
             StatusCode::OK,
             Json(serde_json::json!({ "ok": true, "hibernated": hibernated })),
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn prewarm_bot_handler(
+    State(manager): State<BotManager>,
+    Path(bot_id): Path<String>,
+) -> impl IntoResponse {
+    match manager.prewarm_bot(&bot_id).await {
+        Ok(warmed) => (
+            StatusCode::OK,
+            Json(serde_json::json!({ "ok": true, "warmed": warmed })),
         )
             .into_response(),
         Err(err) => (

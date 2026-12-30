@@ -276,6 +276,8 @@ export interface BotState {
   steps: BotTimelineStep[]
   steps_total?: number
   steps_has_more?: boolean
+  hibernated?: boolean
+  resuming?: boolean
   checkpoints?: BotCheckpoint[]
   annotations: VisualAnnotation[]
   bot_highlights?: BotOverlayHighlight[]

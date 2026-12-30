@@ -84,6 +84,12 @@ pub struct BotManager {
     /// Minutes an idle, settled Bot retains its live ACP/PTY subprocess (default 30, 0 = never).
     /// Matches Orca's `DEFAULT_NATIVE_CHAT_IDLE_STOP_MINUTES = 30`.
     idle_hibernate_minutes: Arc<AtomicUsize>,
+    /// Lease-counted shared ACP server pool (Orca-aligned, 60s idle stop).
+    acp_pool: crate::acp_pool::AcpSharedServerPool,
+    /// Bounded warm sidecar pool for short tool-free tasks (max 2 workers, 5m idle, circuit breaker).
+    warm_sidecar_pool: crate::acp_pool::AcpWarmSidecarPool,
+    /// Reference counts of WebSocket clients currently viewing each Bot ID.
+    viewed_counts: Arc<StdMutex<HashMap<String, usize>>>,
     /// Coalesces simultaneous incoming mailbox wakes per recipient Bot ID.
     pending_wakes: Arc<StdMutex<HashSet<String>>>,
     /// Per-Bot Markdown memory manager (SOUL.md, USER.md, MEMORY.md, memory/*.md).
@@ -92,10 +98,19 @@ pub struct BotManager {
 
 impl BotManager {
     pub fn new(storage: Arc<Storage>, daemon_port: u16) -> Self {
-        let max_concurrency = std::env::var("FLOCK_MAX_CONCURRENCY")
+        let persisted_concurrency = storage
+            .get_app_setting("max_concurrency")
             .ok()
-            .and_then(|v| v.parse::<usize>().ok())
-            .filter(|&n| n >= 1)
+            .flatten()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .filter(|&n| n >= 1);
+        let max_concurrency = persisted_concurrency
+            .or_else(|| {
+                std::env::var("FLOCK_MAX_CONCURRENCY")
+                    .ok()
+                    .and_then(|v| v.parse::<usize>().ok())
+                    .filter(|&n| n >= 1)
+            })
             .unwrap_or(4);
         Self::with_max_concurrency(storage, daemon_port, max_concurrency)
     }
@@ -116,10 +131,16 @@ impl BotManager {
                     persisted.len(),
                     max_concurrency
                 );
-                for bot in persisted {
+                for mut bot in persisted {
                     let already_done = bot.status == BotStatus::Done;
                     let had_steps = !bot.steps.is_empty();
                     let restored_sid = persisted_sids.get(&bot.id).cloned();
+                    bot.hibernated = restored_sid
+                        .as_deref()
+                        .is_some_and(crate::protocol::is_safe_cli_session_id)
+                        && Self::is_resumable_runtime(&bot.runtime)
+                        && matches!(bot.status, BotStatus::Done | BotStatus::Idle);
+                    bot.resuming = false;
                     initial_map.insert(
                         bot.id.clone(),
                         LiveBotEntry {
@@ -144,9 +165,17 @@ impl BotManager {
             Err(err) => warn!("Failed to load persisted bots: {err}"),
         }
 
-        let idle_hibernate_minutes = std::env::var("FLOCK_HIBERNATE_IDLE_MINUTES")
+        let persisted_idle = storage
+            .get_app_setting("idle_hibernate_minutes")
             .ok()
-            .and_then(|v| v.trim().parse::<usize>().ok())
+            .flatten()
+            .and_then(|v| v.trim().parse::<usize>().ok());
+        let idle_hibernate_minutes = persisted_idle
+            .or_else(|| {
+                std::env::var("FLOCK_HIBERNATE_IDLE_MINUTES")
+                    .ok()
+                    .and_then(|v| v.trim().parse::<usize>().ok())
+            })
             .unwrap_or(Self::DEFAULT_IDLE_HIBERNATE_MINUTES);
         let memory = crate::bot_memory::BotMemoryManager::new(storage.clone(), events.clone());
         Self {
@@ -156,6 +185,9 @@ impl BotManager {
             daemon_port,
             max_concurrency: Arc::new(AtomicUsize::new(max_concurrency.max(1))),
             idle_hibernate_minutes: Arc::new(AtomicUsize::new(idle_hibernate_minutes)),
+            acp_pool: crate::acp_pool::AcpSharedServerPool::default(),
+            warm_sidecar_pool: crate::acp_pool::AcpWarmSidecarPool::default(),
+            viewed_counts: Arc::new(StdMutex::new(HashMap::new())),
             pending_wakes: Arc::new(StdMutex::new(HashSet::new())),
             memory,
         }
@@ -220,7 +252,153 @@ impl BotManager {
     pub async fn set_max_concurrency(&self, limit: usize) {
         let clamped = limit.clamp(1, 16);
         self.max_concurrency.store(clamped, Ordering::Relaxed);
+        let _ = self
+            .storage
+            .set_app_setting("max_concurrency", &clamped.to_string());
         self.schedule_queued_bots().await;
+    }
+
+    pub fn mark_bot_viewed(&self, bot_id: &str) {
+        if let Ok(mut map) = self.viewed_counts.lock() {
+            *map.entry(bot_id.to_string()).or_insert(0) += 1;
+        }
+    }
+
+    pub fn mark_bot_unviewed(&self, bot_id: &str) {
+        if let Ok(mut map) = self.viewed_counts.lock() {
+            if let Some(count) = map.get_mut(bot_id) {
+                if *count <= 1 {
+                    map.remove(bot_id);
+                } else {
+                    *count -= 1;
+                }
+            }
+        }
+    }
+
+    pub fn is_bot_viewed(&self, bot_id: &str) -> bool {
+        self.viewed_counts
+            .lock()
+            .map(|m| m.get(bot_id).copied().unwrap_or(0) > 0)
+            .unwrap_or(false)
+    }
+
+    pub fn has_any_viewed_bots(&self) -> bool {
+        self.viewed_counts
+            .lock()
+            .map(|m| !m.is_empty())
+            .unwrap_or(false)
+    }
+
+    pub fn pool_stats(&self) -> crate::acp_pool::AcpPoolStats {
+        let (shared_servers, active_leases) = self.acp_pool.stats();
+        let (warm_sidecar_workers, warm_sidecar_open_breakers) =
+            self.warm_sidecar_pool.stats(std::time::Instant::now());
+        crate::acp_pool::AcpPoolStats {
+            shared_servers,
+            active_leases,
+            warm_sidecar_workers,
+            warm_sidecar_max_workers: self.warm_sidecar_pool.config().max_workers,
+            warm_sidecar_open_breakers,
+        }
+    }
+
+    /// Quietly warms up a hibernated Bot's ACP session in the background (e.g. on composer focus)
+    /// so the user's next message avoids cold-start latency.
+    pub async fn prewarm_bot(&self, bot_id: &str) -> Result<bool, String> {
+        let (runtime, model, sandbox_mode, coordinator_mode, workdir, resume_sid, model_params) = {
+            let mut map = self.bots.write().await;
+            let Some(entry) = map.get_mut(bot_id) else {
+                return Err(format!("Bot '{bot_id}' not found"));
+            };
+            if entry.acp.as_ref().is_some_and(|s| s.is_alive())
+                || entry.state.status.is_active()
+                || entry.state.resuming
+                || crate::acp_session::resolve_transport(
+                    &entry.state.runtime,
+                    entry.custom_command.as_deref(),
+                ) != crate::acp_session::AgentTransportKind::Acp
+            {
+                return Ok(false);
+            }
+            let Some(sid) = entry
+                .cli_session_id
+                .clone()
+                .filter(|s| crate::protocol::is_safe_cli_session_id(s))
+            else {
+                return Ok(false);
+            };
+            entry.state.resuming = true;
+            self.emit_bot_updated(&entry.state);
+            let params = crate::acp_session::AcpModelParams {
+                context_window_override: entry.state.context_window_override,
+                reasoning_effort: entry.state.reasoning_effort,
+                config_options: entry.state.model_config_values.clone(),
+            };
+            (
+                entry.state.runtime.clone(),
+                entry.state.model.clone(),
+                entry.state.sandbox_mode,
+                entry.state.coordinator_mode,
+                PathBuf::from(&entry.state.workdir),
+                sid,
+                params,
+            )
+        };
+
+        let all_mcp = self.list_mcp_servers();
+        let filtered_mcp = crate::extensions::filter_host_mcp_servers_for_runtime(
+            &all_mcp, &runtime, &workdir,
+        );
+        let mcp_digest = crate::extensions::compute_mcp_digest(&filtered_mcp);
+
+        let result = AcpSession::connect(
+            bot_id,
+            runtime,
+            model.as_deref(),
+            model_params,
+            sandbox_mode,
+            coordinator_mode,
+            &workdir,
+            self.daemon_port,
+            &filtered_mcp,
+            Some(&resume_sid),
+        )
+        .await;
+
+        let mut ok = false;
+        let new_sid_to_persist = {
+            let mut map = self.bots.write().await;
+            if let Some(entry) = map.get_mut(bot_id) {
+                entry.state.resuming = false;
+                match result {
+                    Ok(s) => {
+                        let new_sid = s.session_id.clone();
+                        let valid = crate::protocol::is_safe_cli_session_id(&new_sid);
+                        entry.acp = Some(s);
+                        entry.mcp_digest = Some(mcp_digest);
+                        entry.state.hibernated = false;
+                        if valid {
+                            entry.cli_session_id = Some(new_sid.clone());
+                        }
+                        ok = true;
+                        self.emit_bot_updated(&entry.state);
+                        if valid { Some(new_sid) } else { None }
+                    }
+                    Err(err) => {
+                        warn!("ACP prewarm failed for bot {}: {}", bot_id, err);
+                        self.emit_bot_updated(&entry.state);
+                        None
+                    }
+                }
+            } else {
+                None
+            }
+        };
+        if let Some(sid) = new_sid_to_persist {
+            let _ = self.storage.update_bot_cli_session_id(bot_id, Some(&sid));
+        }
+        Ok(ok)
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<ServerEvent> {
@@ -688,6 +866,8 @@ impl BotManager {
             steps: initial_step.iter().cloned().collect(),
             steps_total: usize::from(initial_step.is_some()),
             steps_has_more: false,
+            hibernated: false,
+            resuming: false,
             checkpoints: initial_checkpoint.iter().cloned().collect(),
             annotations: vec![],
             bot_highlights: vec![],
@@ -1195,6 +1375,8 @@ impl BotManager {
                         if let Some(entry) = manager.bots.write().await.get_mut(&bot_id) {
                             entry.acp = Some(s.clone());
                             entry.mcp_digest = Some(current_mcp_digest);
+                            entry.state.hibernated = false;
+                            entry.state.resuming = false;
                             if should_persist_sid {
                                 entry.cli_session_id = Some(new_sid.clone());
                             }
@@ -3412,6 +3594,8 @@ impl BotManager {
                     steps: vec![init_step.clone()],
                     steps_total: 1,
                     steps_has_more: false,
+                    hibernated: false,
+                    resuming: false,
                     checkpoints: vec![],
                     annotations: vec![],
                     bot_highlights: vec![],

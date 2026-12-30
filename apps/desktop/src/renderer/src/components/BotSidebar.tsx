@@ -620,6 +620,22 @@ export const BotSidebar: React.FC<BotSidebarProps> = React.memo(({
                   429
                 </span>
               )}
+              {bot.resuming && (
+                <span
+                  title="正在恢复会话…"
+                  className="inline-flex shrink-0 items-center rounded bg-sky-500/15 px-1 text-[9px] font-medium text-sky-700 dark:text-sky-300"
+                >
+                  恢复中
+                </span>
+              )}
+              {!bot.resuming && bot.hibernated && (
+                <span
+                  title="进程已休眠以节省资源，发送消息将自动恢复会话"
+                  className="inline-flex shrink-0 items-center rounded bg-black/[0.05] px-1 text-[9px] font-medium text-neutral-500 dark:bg-white/[0.08] dark:text-neutral-400"
+                >
+                  休眠
+                </span>
+              )}
             </div>
 
             <div className="flex h-5 shrink-0 items-center">
@@ -893,7 +909,17 @@ export const BotSidebar: React.FC<BotSidebarProps> = React.memo(({
             <div className="px-2.5 pb-1 pt-1 text-[10px] font-medium uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
               Bots
             </div>
-            {rootBots.map((bot) => renderNode(bot, 0))}
+            {rootBots.map((bot) => (
+              <div
+                key={bot.id}
+                style={{
+                  contentVisibility: 'auto',
+                  containIntrinsicSize: '0 44px'
+                }}
+              >
+                {renderNode(bot, 0)}
+              </div>
+            ))}
           </div>
         )}
       </div>

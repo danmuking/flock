@@ -1927,5 +1927,71 @@ async fn idle_hibernation_sweep_matches_orca_policy() {
     let map = manager.bots.read().await;
     let p = map.get(&parent.id).unwrap();
     assert!(p.pty.is_none());
+    assert!(p.state.hibernated);
     assert_eq!(p.cli_session_id.as_deref(), Some("sess-parent-1"));
 }
+
+#[tokio::test]
+async fn settings_persist_across_restart_and_unviewed_early_release() {
+    let store = Arc::new(Storage::open_in_memory().unwrap());
+    let mgr1 = BotManager::new(store.clone(), 17420);
+    mgr1.set_max_concurrency(9).await;
+    mgr1.set_idle_hibernate_minutes(60);
+
+    // Simulated daemon restart reusing the same SQLite store
+    let mgr2 = BotManager::new(store.clone(), 17420);
+    assert_eq!(mgr2.max_concurrency(), 9);
+    assert_eq!(mgr2.idle_hibernate_minutes(), 60);
+
+    // Unviewed settled Bot releases early (<= 5m) when another Bot is actively viewed
+    let viewed = mgr2
+        .create_bot(CreateBotRequest {
+            name: Some("Viewed-Bot".into()),
+            goal: String::new(),
+            runtime: Some(AgentRuntime::CursorCli),
+            repo_path: Some(".".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    let unviewed = mgr2
+        .create_bot(CreateBotRequest {
+            name: Some("Unviewed-Bot".into()),
+            goal: String::new(),
+            runtime: Some(AgentRuntime::CursorCli),
+            repo_path: Some(".".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    mgr2.mark_bot_viewed(&viewed.id);
+    let now = Utc::now();
+    let ten_mins_ago = now - chrono::Duration::minutes(10);
+    let attach_dummy_pty = |entry: &mut LiveBotEntry| {
+        let pair = portable_pty::native_pty_system()
+            .openpty(portable_pty::PtySize::default())
+            .expect("openpty");
+        let writer = pair.master.take_writer().expect("writer");
+        entry.pty = Some(PtyHandle {
+            writer: Arc::new(StdMutex::new(writer)),
+            master: Arc::new(StdMutex::new(pair.master)),
+        });
+    };
+    {
+        let mut map = mgr2.bots.write().await;
+        for (id, sid) in [(&viewed.id, "sid-viewed"), (&unviewed.id, "sid-unviewed")] {
+            let e = map.get_mut(id).unwrap();
+            e.state.status = BotStatus::Done;
+            e.state.updated_at = ten_mins_ago;
+            e.cli_session_id = Some(sid.into());
+            attach_dummy_pty(e);
+        }
+    }
+
+    let swept = mgr2.run_idle_hibernation_sweep(now).await;
+    assert_eq!(swept, vec![unviewed.id.clone()]);
+    assert!(mgr2.get_bot(&unviewed.id).await.unwrap().hibernated);
+    assert!(!mgr2.get_bot(&viewed.id).await.unwrap().hibernated);
+}
+

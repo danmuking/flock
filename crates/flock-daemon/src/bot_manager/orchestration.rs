@@ -235,11 +235,18 @@ impl BotManager {
         self.idle_hibernate_minutes.load(Ordering::Relaxed)
     }
 
-    /// Updates the idle hibernation timeout in minutes (`0` = never hibernate).
+    /// Shorter idle threshold (minutes) for settled Bots that no client is currently viewing
+    /// (matches Orca's `release()` early-stop behavior).
+    pub const UNVIEWED_EARLY_RELEASE_MINUTES: usize = 5;
+
+    /// Updates the idle hibernation timeout in minutes (`0` = never hibernate) and persists to SQLite.
     pub fn set_idle_hibernate_minutes(&self, minutes: usize) {
         let clamped = minutes.min(10_080);
         self.idle_hibernate_minutes
             .store(clamped, Ordering::Relaxed);
+        let _ = self
+            .storage
+            .set_app_setting("idle_hibernate_minutes", &clamped.to_string());
         info!("Updated idle Bot hibernation timeout to {clamped}m (0 = never)");
     }
 
@@ -288,6 +295,9 @@ impl BotManager {
             acp.terminate();
         }
         entry.pty = None;
+        entry.state.hibernated = true;
+        entry.state.resuming = false;
+        self.emit_bot_updated(&entry.state);
         info!(
             "Hibernated idle Bot '{}' ({}) — preserved cli_session_id for resume/load",
             entry.state.name, bot_id
@@ -296,13 +306,20 @@ impl BotManager {
     }
 
     /// Runs a single Orca-aligned idle hibernation sweep pass and returns the list of
-    /// Bot IDs that were hibernated.
+    /// Bot IDs that were hibernated. Also sweeps idle servers in `acp_pool` and `warm_sidecar_pool`.
     pub async fn run_idle_hibernation_sweep(&self, now: chrono::DateTime<Utc>) -> Vec<String> {
+        let mono_now = std::time::Instant::now();
+        let _ = self.acp_pool.sweep_idle(mono_now);
+        let _ = self.warm_sidecar_pool.sweep_idle(mono_now);
+
         let idle_mins = self.idle_hibernate_minutes();
         if idle_mins == 0 {
             return Vec::new();
         }
-        let cutoff = now - chrono::Duration::minutes(idle_mins as i64);
+        let any_viewed = self.has_any_viewed_bots();
+        let early_mins = idle_mins.min(Self::UNVIEWED_EARLY_RELEASE_MINUTES);
+        let default_cutoff = now - chrono::Duration::minutes(idle_mins as i64);
+        let early_cutoff = now - chrono::Duration::minutes(early_mins as i64);
         let candidates: Vec<String> = {
             let map = self.bots.read().await;
             let parents_with_active_children: std::collections::HashSet<&str> = map
@@ -316,6 +333,11 @@ impl BotManager {
 
             map.values()
                 .filter(|e| {
+                    let cutoff = if any_viewed && !self.is_bot_viewed(&e.state.id) {
+                        early_cutoff
+                    } else {
+                        default_cutoff
+                    };
                     matches!(e.state.status, BotStatus::Done | BotStatus::Idle)
                         && e.state.updated_at <= cutoff
                         && (e.acp.is_some() || e.pty.is_some())

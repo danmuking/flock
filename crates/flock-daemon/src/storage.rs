@@ -320,6 +320,12 @@ impl Storage {
             CREATE INDEX IF NOT EXISTS idx_bot_dispatches_parent_created
                 ON bot_dispatches (parent_bot_id, created_at DESC);
 
+            CREATE TABLE IF NOT EXISTS app_settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS job_sources (
                 id TEXT PRIMARY KEY,
                 kind TEXT NOT NULL,
@@ -705,6 +711,8 @@ impl Storage {
                     steps: Vec::new(),
                     steps_total: 0,
                     steps_has_more: false,
+                    hibernated: false,
+                    resuming: false,
                     checkpoints: Vec::new(),
                     annotations: Vec::new(),
                     bot_highlights: Vec::new(),
@@ -1404,6 +1412,39 @@ impl Storage {
             params![cli_session_id, bot_id],
         )
         .map_err(|e| format!("Failed to persist cli_session_id: {e}"))?;
+        Ok(())
+    }
+
+    /// Reads a persisted key-value daemon setting from SQLite.
+    pub fn get_app_setting(&self, key: &str) -> Result<Option<String>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare("SELECT value FROM app_settings WHERE key = ?1")
+            .map_err(|e| format!("Failed to prepare get_app_setting: {e}"))?;
+        let mut rows = stmt
+            .query(params![key])
+            .map_err(|e| format!("Failed to query app_settings: {e}"))?;
+        if let Some(row) = rows
+            .next()
+            .map_err(|e| format!("Failed to read app_settings row: {e}"))?
+        {
+            Ok(Some(row.get::<_, String>(0).map_err(|e| e.to_string())?))
+        } else {
+            Ok(None)
+        }
+    }
+
+    /// Writes (upserts) a persisted key-value daemon setting to SQLite.
+    pub fn set_app_setting(&self, key: &str, value: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let now = Utc::now().to_rfc3339();
+        conn.execute(
+            "INSERT INTO app_settings (key, value, updated_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at",
+            params![key, value, now],
+        )
+        .map_err(|e| format!("Failed to persist app_setting '{key}': {e}"))?;
         Ok(())
     }
 
@@ -2257,6 +2298,8 @@ mod tests {
             steps: vec![],
             steps_total: 0,
             steps_has_more: false,
+            hibernated: false,
+            resuming: false,
             checkpoints: vec![],
             annotations: vec![],
             bot_highlights: vec![],

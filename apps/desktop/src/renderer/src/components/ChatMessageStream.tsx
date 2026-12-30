@@ -155,48 +155,69 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
   const VIRTUALIZE_THRESHOLD = 120
   const WINDOW_DEFAULT_COUNT = 80
   const WINDOW_EXPAND_STEP = 60
+  const MAX_MOUNTED_ROWS = 140
 
   const [visibleCount, setVisibleCount] = useState<number>(WINDOW_DEFAULT_COUNT)
+  const [windowStartOffset, setWindowStartOffset] = useState<number>(0)
   const expandSentinelRef = useRef<HTMLDivElement | null>(null)
 
   const shouldWindow = renderedItems.length > VIRTUALIZE_THRESHOLD
-  const hiddenTopCount = shouldWindow
-    ? Math.max(0, renderedItems.length - visibleCount)
+  const maxStart = shouldWindow
+    ? Math.max(0, renderedItems.length - MAX_MOUNTED_ROWS)
     : 0
+  const hiddenTopCount = shouldWindow
+    ? Math.max(0, renderedItems.length - visibleCount - windowStartOffset)
+    : 0
+  const clampedStart = Math.min(hiddenTopCount, Math.max(0, renderedItems.length - 1))
+  const windowEnd = shouldWindow
+    ? Math.min(renderedItems.length, clampedStart + MAX_MOUNTED_ROWS)
+    : renderedItems.length
+  const hiddenBottomCount = Math.max(0, renderedItems.length - windowEnd)
   const visibleItems = useMemo(
-    () => (hiddenTopCount > 0 ? renderedItems.slice(hiddenTopCount) : renderedItems),
-    [renderedItems, hiddenTopCount]
+    () =>
+      clampedStart > 0 || windowEnd < renderedItems.length
+        ? renderedItems.slice(clampedStart, windowEnd)
+        : renderedItems,
+    [renderedItems, clampedStart, windowEnd]
   )
 
-  // Automatically expand the DOM window when jumping to a quoted message earlier in loaded history
+  // Automatically shift/expand the DOM window when jumping to a quoted message outside the slice
   useEffect(() => {
-    if (!highlightedStepId || hiddenTopCount === 0) return
+    if (!highlightedStepId || (clampedStart === 0 && hiddenBottomCount === 0)) return
     const targetIdx = renderedItems.findIndex((item) =>
       item.type === 'step'
         ? item.step.id === highlightedStepId
         : item.steps.some((s) => s.id === highlightedStepId)
     )
-    if (targetIdx >= 0 && targetIdx < hiddenTopCount) {
-      setVisibleCount(renderedItems.length - targetIdx + 12)
+    if (targetIdx >= 0 && (targetIdx < clampedStart || targetIdx >= windowEnd)) {
+      const desiredStart = Math.max(0, targetIdx - 12)
+      setVisibleCount(Math.min(renderedItems.length, MAX_MOUNTED_ROWS))
+      setWindowStartOffset(Math.max(0, renderedItems.length - desiredStart - MAX_MOUNTED_ROWS))
     }
-  }, [highlightedStepId, hiddenTopCount, renderedItems])
+  }, [highlightedStepId, clampedStart, windowEnd, hiddenBottomCount, renderedItems])
 
-  // Expand DOM window upward as user scrolls near the top sentinel
+  // Slide DOM window upward as user scrolls near the top sentinel (recycling bottom rows past MAX_MOUNTED_ROWS)
   useEffect(() => {
-    if (hiddenTopCount <= 0) return
+    if (clampedStart <= 0) return
     const el = expandSentinelRef.current
     if (!el || typeof IntersectionObserver === 'undefined') return
     const io = new IntersectionObserver(
       (entries) => {
         if (entries.some((e) => e.isIntersecting)) {
-          setVisibleCount((cur) => Math.min(renderedItems.length, cur + WINDOW_EXPAND_STEP))
+          setVisibleCount((cur) => {
+            if (cur < MAX_MOUNTED_ROWS) {
+              return Math.min(renderedItems.length, Math.min(MAX_MOUNTED_ROWS, cur + WINDOW_EXPAND_STEP))
+            }
+            setWindowStartOffset((off) => Math.min(maxStart, off + WINDOW_EXPAND_STEP))
+            return cur
+          })
         }
       },
       { rootMargin: '200px 0px 0px 0px' }
     )
     io.observe(el)
     return () => io.disconnect()
-  }, [hiddenTopCount, renderedItems.length])
+  }, [clampedStart, maxStart, renderedItems.length])
 
   const lastItemIsTrace =
     renderedItems.length > 0 &&
@@ -563,6 +584,21 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
         !lastItemIsTrace &&
         !streamingThought?.trim() &&
         !streamingReply?.trim() && <LiveStatusIndicator status={botStatus} />}
+
+      {hiddenBottomCount > 0 && (
+        <div className="flex justify-center py-1">
+          <button
+            type="button"
+            onClick={() => {
+              setWindowStartOffset(0)
+              setVisibleCount(WINDOW_DEFAULT_COUNT)
+            }}
+            className="inline-flex items-center gap-1.5 rounded-full border border-black/[0.08] bg-[#FAFAFA] px-3 py-1 text-[11px] font-medium text-neutral-600 transition-colors hover:bg-neutral-100 hover:text-neutral-950 dark:border-white/[0.09] dark:bg-[#141417] dark:text-neutral-300 dark:hover:bg-[#1C1C20] dark:hover:text-white"
+          >
+            回到最新消息（下方已回收 {hiddenBottomCount} 条）
+          </button>
+        </div>
+      )}
 
       {/* Image Lightbox Modal */}
       {lightboxAtt && (

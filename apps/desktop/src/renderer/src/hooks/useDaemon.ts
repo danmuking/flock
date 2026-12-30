@@ -91,6 +91,8 @@ function isBotSnapshotEqual(a: BotState, b: BotState): boolean {
     a.steps.length !== b.steps.length ||
     (a.steps_total ?? 0) !== (b.steps_total ?? 0) ||
     Boolean(a.steps_has_more) !== Boolean(b.steps_has_more) ||
+    Boolean(a.hibernated) !== Boolean(b.hibernated) ||
+    Boolean(a.resuming) !== Boolean(b.resuming) ||
     (a.queued_prompts?.length ?? 0) !== (b.queued_prompts?.length ?? 0) ||
     (a.pending_approval?.prompt ?? null) !== (b.pending_approval?.prompt ?? null) ||
     (a.annotations?.length ?? 0) !== (b.annotations?.length ?? 0) ||
@@ -260,6 +262,14 @@ export function useDaemon() {
     recentBotIdsRef.current = nextLru
     const keepSet = new Set(nextLru)
 
+    // Notify daemon which Bot this client is actively viewing so high-frequency streams
+    // are filtered and unviewed settled Bots can be released earlier.
+    if (wsRef.current?.readyState === WebSocket.OPEN) {
+      wsRef.current.send(
+        JSON.stringify({ type: 'subscribe', bot_id: botId })
+      )
+    }
+
     startTransition(() => {
       setBots((prev) => {
         let changed = false
@@ -426,6 +436,10 @@ export function useDaemon() {
       setConnected(true)
       setAuthRequired(false)
       setAuthError(null)
+      const activeId = recentBotIdsRef.current[0]
+      if (activeId) {
+        ws.send(JSON.stringify({ type: 'subscribe', bot_id: activeId }))
+      }
     }
 
     ws.onclose = () => {

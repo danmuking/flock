@@ -336,6 +336,66 @@ pub fn mcp_tool_definitions() -> Value {
                 },
                 "required": ["bot_id"]
             }
+        },
+        {
+            "name": "flock_list_jobs",
+            "description": "List local Todo jobs and synced external issues (GitHub Issues, HTTP JSON feeds).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "status": { "type": "string", "enum": ["todo", "in_progress", "done"], "description": "Optional status filter" },
+                    "source_id": { "type": "string", "description": "Optional job source ID filter (e.g. 'local')" },
+                    "query": { "type": "string", "description": "Optional keyword filter across title, description, and labels" }
+                }
+            }
+        },
+        {
+            "name": "flock_create_job",
+            "description": "Create a new local Todo / Job item in SQLite.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string", "description": "Short task title" },
+                    "description": { "type": "string", "description": "Optional detailed specification" },
+                    "priority": { "type": "string", "enum": ["low", "normal", "high"] },
+                    "labels": { "type": "array", "items": { "type": "string" } }
+                },
+                "required": ["title"]
+            }
+        },
+        {
+            "name": "flock_update_job",
+            "description": "Update an existing local Job's title, description, status, priority, labels, or linked_bot_id.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "Local Job ID (e.g. job-...)" },
+                    "title": { "type": "string" },
+                    "description": { "type": "string" },
+                    "status": { "type": "string", "enum": ["todo", "in_progress", "done"] },
+                    "priority": { "type": "string", "enum": ["low", "normal", "high"] },
+                    "labels": { "type": "array", "items": { "type": "string" } },
+                    "linked_bot_id": { "type": "string" }
+                },
+                "required": ["id"]
+            }
+        },
+        {
+            "name": "flock_dispatch_job",
+            "description": "Dispatch a Job to either an existing idle Worker Bot (follow-up reuse) or a newly spawned Worker Bot.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "string", "description": "Job ID" },
+                    "target_bot_id": { "type": "string", "description": "Optional existing idle Worker Bot ID to reuse" },
+                    "parent_bot_id": { "type": "string", "description": "Optional Lead Bot ID ($FLOCK_BOT_ID)" },
+                    "runtime": { "type": "string" },
+                    "model": { "type": "string" },
+                    "repo_path": { "type": "string" },
+                    "node_id": { "type": "string" }
+                },
+                "required": ["id"]
+            }
         }
     ])
 }
@@ -789,6 +849,195 @@ async fn execute_tool(
             let msgs = manager.list_inbox(bot_id, pending_only, limit).await?;
             Ok(json!([{ "type": "text", "text": serde_json::to_string_pretty(&msgs).unwrap_or_default() }]))
         }
+        "flock_list_jobs" => {
+            let svc = crate::jobs::JobService::new(manager.storage());
+            let resp = svc.list_all().await?;
+            let status_filter = args.get("status").and_then(|v| v.as_str());
+            let source_filter = args.get("source_id").and_then(|v| v.as_str());
+            let query = args
+                .get("query")
+                .and_then(|v| v.as_str())
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty());
+            let filtered: Vec<_> = resp
+                .jobs
+                .into_iter()
+                .filter(|j| status_filter.is_none_or(|s| j.status.as_str() == s))
+                .filter(|j| source_filter.is_none_or(|s| j.source_id == s))
+                .filter(|j| {
+                    query.as_ref().is_none_or(|q| {
+                        j.title.to_ascii_lowercase().contains(q)
+                            || j.description.to_ascii_lowercase().contains(q)
+                            || j.labels.iter().any(|l| l.to_ascii_lowercase().contains(q))
+                    })
+                })
+                .collect();
+            Ok(json!([{
+                "type": "text",
+                "text": serde_json::to_string_pretty(&json!({
+                    "jobs": filtered,
+                    "errors": resp.errors,
+                })).unwrap_or_default()
+            }]))
+        }
+        "flock_create_job" => {
+            let title = args
+                .get("title")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing required argument `title`".to_string())?;
+            let svc = crate::jobs::JobService::new(manager.storage());
+            let labels = args
+                .get("labels")
+                .and_then(|v| v.as_array())
+                .map(|arr| {
+                    arr.iter()
+                        .filter_map(|x| x.as_str().map(String::from))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let job = svc.create_local_job(crate::jobs::CreateJobRequest {
+                title: title.to_string(),
+                description: args
+                    .get("description")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string(),
+                priority: args.get("priority").and_then(|v| v.as_str()).map(String::from),
+                labels,
+                source_id: None,
+            })?;
+            Ok(json!([{ "type": "text", "text": serde_json::to_string_pretty(&job).unwrap_or_default() }]))
+        }
+        "flock_update_job" => {
+            let id = args
+                .get("id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing required argument `id`".to_string())?;
+            let svc = crate::jobs::JobService::new(manager.storage());
+            let labels = args.get("labels").and_then(|v| v.as_array()).map(|arr| {
+                arr.iter()
+                    .filter_map(|x| x.as_str().map(String::from))
+                    .collect()
+            });
+            let updated = svc.update_local_job(
+                id,
+                crate::jobs::UpdateJobRequest {
+                    title: args.get("title").and_then(|v| v.as_str()).map(String::from),
+                    description: args
+                        .get("description")
+                        .and_then(|v| v.as_str())
+                        .map(String::from),
+                    status: args.get("status").and_then(|v| v.as_str()).map(String::from),
+                    priority: args.get("priority").and_then(|v| v.as_str()).map(String::from),
+                    labels,
+                    linked_bot_id: args
+                        .get("linked_bot_id")
+                        .and_then(|v| v.as_str())
+                        .map(String::from),
+                },
+            )?;
+            Ok(json!([{ "type": "text", "text": serde_json::to_string_pretty(&updated).unwrap_or_default() }]))
+        }
+        "flock_dispatch_job" => {
+            let id = args
+                .get("id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| "Missing required argument `id`".to_string())?;
+            let svc = crate::jobs::JobService::new(manager.storage());
+            let job = svc
+                .get_local_job(id)?
+                .ok_or_else(|| format!("Local job `{id}` not found"))?;
+            let goal = if job.description.trim().is_empty() {
+                job.title.clone()
+            } else {
+                format!("{}\n\n{}", job.title, job.description)
+            };
+            let parent_bot_id = args
+                .get("parent_bot_id")
+                .and_then(|v| v.as_str())
+                .map(String::from);
+            if let Some(target_id) = args
+                .get("target_bot_id")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                let prompt = format!("[JOB {id}] {goal}");
+                let dispatch = if let Some(node_id) = hub.find_bot_node(target_id).await {
+                    hub.rpc(
+                        &node_id,
+                        "dispatch_send",
+                        json!({
+                            "target_id": target_id,
+                            "prompt": prompt,
+                            "from_bot_id": parent_bot_id,
+                        }),
+                    )
+                    .await?
+                } else {
+                    let d = manager
+                        .claim_dispatch_follow_up(target_id, prompt, parent_bot_id)
+                        .await?;
+                    serde_json::to_value(d).map_err(|e| e.to_string())?
+                };
+                let updated = svc
+                    .update_local_job(
+                        id,
+                        crate::jobs::UpdateJobRequest {
+                            title: None,
+                            description: None,
+                            status: Some("in_progress".into()),
+                            priority: None,
+                            labels: None,
+                            linked_bot_id: Some(target_id.to_string()),
+                        },
+                    )
+                    .ok();
+                return Ok(json!([{
+                    "type": "text",
+                    "text": serde_json::to_string_pretty(&json!({
+                        "reused_bot_id": target_id,
+                        "dispatch": dispatch,
+                        "job": updated,
+                    })).unwrap_or_default()
+                }]));
+            }
+            let runtime = match args.get("runtime").and_then(|v| v.as_str()) {
+                Some(raw) => Some(AgentRuntime::try_from_str(raw)?),
+                None => None,
+            };
+            let req = CreateBotRequest {
+                name: Some(job.title.chars().take(48).collect()),
+                goal,
+                runtime,
+                model: args.get("model").and_then(|v| v.as_str()).map(String::from),
+                parent_bot_id,
+                repo_path: args.get("repo_path").and_then(|v| v.as_str()).map(String::from),
+                node_id: args.get("node_id").and_then(|v| v.as_str()).map(String::from),
+                ..Default::default()
+            };
+            let bot = manager.create_bot(req).await?;
+            let updated = svc
+                .update_local_job(
+                    id,
+                    crate::jobs::UpdateJobRequest {
+                        title: None,
+                        description: None,
+                        status: Some("in_progress".into()),
+                        priority: None,
+                        labels: None,
+                        linked_bot_id: Some(bot.id.clone()),
+                    },
+                )
+                .ok();
+            Ok(json!([{
+                "type": "text",
+                "text": serde_json::to_string_pretty(&json!({
+                    "bot_id": bot.id,
+                    "job": updated,
+                })).unwrap_or_default()
+            }]))
+        }
         "flock_browser_navigate" => {
             let bot_id = require_bot_id(args)?;
             let url = args
@@ -908,7 +1157,75 @@ mod tests {
         )
         .await;
         let tools = list.pointer("/result/tools").and_then(|v| v.as_array()).unwrap();
-        assert_eq!(tools.len(), 16);
+        assert_eq!(tools.len(), 20);
+
+        // Verify Jobs MCP CRUD tools
+        let created_job = handle_mcp_request(
+            &mgr,
+            &hub,
+            McpRequest {
+                jsonrpc: Some("2.0".into()),
+                id: Some(json!(10)),
+                method: "tools/call".into(),
+                params: json!({
+                    "name": "flock_create_job",
+                    "arguments": {
+                        "title": "Fix login bug",
+                        "description": "Handle empty token gracefully",
+                        "priority": "high",
+                        "labels": ["auth", "bug"]
+                    }
+                }),
+            },
+        )
+        .await;
+        let created_text = created_job
+            .pointer("/result/content/0/text")
+            .and_then(|v| v.as_str())
+            .expect("flock_create_job text");
+        let created_val: Value = serde_json::from_str(created_text).unwrap();
+        let job_id = created_val["id"].as_str().unwrap().to_string();
+        assert_eq!(created_val["priority"], "high");
+
+        let listed_jobs = handle_mcp_request(
+            &mgr,
+            &hub,
+            McpRequest {
+                jsonrpc: Some("2.0".into()),
+                id: Some(json!(11)),
+                method: "tools/call".into(),
+                params: json!({
+                    "name": "flock_list_jobs",
+                    "arguments": { "query": "login" }
+                }),
+            },
+        )
+        .await;
+        let listed_text = listed_jobs
+            .pointer("/result/content/0/text")
+            .and_then(|v| v.as_str())
+            .unwrap();
+        assert!(listed_text.contains(&job_id));
+
+        let updated_job = handle_mcp_request(
+            &mgr,
+            &hub,
+            McpRequest {
+                jsonrpc: Some("2.0".into()),
+                id: Some(json!(12)),
+                method: "tools/call".into(),
+                params: json!({
+                    "name": "flock_update_job",
+                    "arguments": { "id": job_id, "status": "done" }
+                }),
+            },
+        )
+        .await;
+        let updated_text = updated_job
+            .pointer("/result/content/0/text")
+            .and_then(|v| v.as_str())
+            .unwrap();
+        assert!(updated_text.contains("\"status\": \"done\""));
 
         let spawned = handle_mcp_request(
             &mgr,

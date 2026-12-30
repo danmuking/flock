@@ -1993,6 +1993,17 @@ impl Storage {
         Ok(())
     }
 
+    /// Marks any non-done local jobs linked to `bot_id` as `done`.
+    pub fn complete_local_jobs_for_bot(&self, bot_id: &str) -> Result<usize, String> {
+        let conn = self.conn.lock().map_err(|_| "DB lock poisoned".to_string())?;
+        let now = Utc::now().to_rfc3339();
+        conn.execute(
+            "UPDATE jobs SET status = 'done', updated_at = ?2 WHERE linked_bot_id = ?1 AND status != 'done'",
+            params![bot_id, now],
+        )
+        .map_err(|e| format!("Failed to auto-complete linked jobs: {e}"))
+    }
+
     // ─── Multi-source Inbound Channels ───────────────────────────────────────
 
     pub fn list_channels(&self) -> Result<Vec<crate::channels::ChannelConfig>, String> {

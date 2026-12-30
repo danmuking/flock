@@ -391,19 +391,28 @@ impl JobService {
         let mut jobs = self.storage.list_local_jobs()?;
         let mut errors = Vec::new();
 
-        for source in sources.iter().filter(|s| !s.built_in && s.enabled) {
-            let fetched = match source.kind.as_str() {
-                "github" => fetch_github_issues(source).await,
-                "webhook" => fetch_webhook_jobs(&self.client, source).await,
-                other => Err(format!("Unsupported provider kind: {other}")),
-            };
-            match fetched {
-                Ok(items) => jobs.extend(items),
-                Err(msg) => errors.push(JobSourceError {
-                    source_id: source.id.clone(),
-                    source_name: source.name.clone(),
-                    message: msg,
-                }),
+        let mut join_set = tokio::task::JoinSet::new();
+        for source in sources.iter().filter(|s| !s.built_in && s.enabled).cloned() {
+            let client = self.client.clone();
+            join_set.spawn(async move {
+                let fetched = match source.kind.as_str() {
+                    "github" => fetch_github_issues(&source).await,
+                    "webhook" => fetch_webhook_jobs(&client, &source).await,
+                    other => Err(format!("Unsupported provider kind: {other}")),
+                };
+                (source, fetched)
+            });
+        }
+        while let Some(joined) = join_set.join_next().await {
+            if let Ok((source, fetched)) = joined {
+                match fetched {
+                    Ok(items) => jobs.extend(items),
+                    Err(msg) => errors.push(JobSourceError {
+                        source_id: source.id,
+                        source_name: source.name,
+                        message: msg,
+                    }),
+                }
             }
         }
 

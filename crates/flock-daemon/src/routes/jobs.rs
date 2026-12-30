@@ -83,6 +83,8 @@ pub(crate) struct DispatchJobRequest {
     runtime: Option<crate::protocol::AgentRuntime>,
     #[serde(default)]
     model: Option<String>,
+    #[serde(default)]
+    node_id: Option<String>,
 }
 
 pub(crate) async fn dispatch_job_handler(
@@ -186,19 +188,66 @@ pub(crate) async fn dispatch_job_handler(
         };
     }
 
-    match state
-        .manager
-        .create_bot(CreateBotRequest {
-            name: Some(title.chars().take(48).collect()),
-            goal,
-            runtime: req.runtime,
-            model: req.model,
-            parent_bot_id: req.parent_bot_id,
-            repo_path: req.repo_path,
-            ..Default::default()
-        })
+    let create_req = CreateBotRequest {
+        name: Some(title.chars().take(48).collect()),
+        goal,
+        runtime: req.runtime,
+        model: req.model,
+        parent_bot_id: req.parent_bot_id,
+        repo_path: req.repo_path,
+        node_id: req.node_id,
+        ..Default::default()
+    };
+
+    if let Ok(Some(remote_node_id)) = state
+        .hub
+        .resolve_target_node(create_req.node_id.as_deref())
         .await
     {
+        let payload = serde_json::to_value(&create_req).unwrap_or_default();
+        return match state.hub.rpc(&remote_node_id, "create_bot", payload).await {
+            Ok(bot_val) => {
+                let bot_id = bot_val
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .map(String::from);
+                let updated_job = if local_job.is_some() {
+                    if let Some(bid) = bot_id {
+                        state
+                            .jobs
+                            .update_local_job(
+                                &id,
+                                crate::jobs::UpdateJobRequest {
+                                    title: None,
+                                    description: None,
+                                    status: Some("in_progress".into()),
+                                    priority: None,
+                                    labels: None,
+                                    linked_bot_id: Some(bid),
+                                },
+                            )
+                            .ok()
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
+                (
+                    StatusCode::CREATED,
+                    Json(serde_json::json!({ "bot": bot_val, "job": updated_job })),
+                )
+                    .into_response()
+            }
+            Err(err) => (
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response(),
+        };
+    }
+
+    match state.manager.create_bot(create_req).await {
         Ok(bot) => {
             let updated_job = if local_job.is_some() {
                 state

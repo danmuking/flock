@@ -58,7 +58,7 @@ describe('JobsDrawer', () => {
     expect(select.textContent).not.toContain('BusyWorker')
 
     fireEvent.change(select, { target: { value: 'worker-42' } })
-    fireEvent.click(screen.getByTitle('Dispatch to a new Worker Bot'))
+    fireEvent.click(screen.getByTitle('Dispatch to selected Worker Bot'))
 
     await waitFor(() => {
       expect(onDispatchJob).toHaveBeenCalledWith(sampleJob, {

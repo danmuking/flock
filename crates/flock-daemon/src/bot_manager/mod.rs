@@ -197,6 +197,10 @@ impl BotManager {
         &self.memory
     }
 
+    pub fn storage(&self) -> Arc<Storage> {
+        self.storage.clone()
+    }
+
     /// Spawns a background task that checks every 60 minutes for Bots due for nightly Tidy-up,
     /// staggering each Bot by a deterministic offset derived from its ID.
     pub fn spawn_memory_tidy_scheduler(&self) {
@@ -3760,6 +3764,9 @@ impl BotManager {
                 let _ = self.storage.insert_step(bot_id, &step);
                 self.emit_bot_updated(&entry.state);
             }
+        }
+        if reached_done {
+            let _ = self.storage.complete_local_jobs_for_bot(bot_id);
         }
         if reached_done || reached_error {
             let mgr = self.clone();

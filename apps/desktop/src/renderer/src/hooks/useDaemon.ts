@@ -1679,6 +1679,7 @@ export function useDaemon() {
       title: string
       description?: string
       priority?: JobPriority
+      labels?: string[]
     }): Promise<JobItem> => {
       const res = await apiFetch('/api/jobs', {
         method: 'POST',
@@ -1694,7 +1695,13 @@ export function useDaemon() {
   const updateJob = useCallback(
     async (
       id: string,
-      req: { status?: JobStatus; priority?: JobPriority; title?: string }
+      req: {
+        status?: JobStatus
+        priority?: JobPriority
+        title?: string
+        description?: string
+        labels?: string[]
+      }
     ): Promise<JobItem> => {
       const res = await apiFetch(`/api/jobs/${encodeURIComponent(id)}`, {
         method: 'PATCH',

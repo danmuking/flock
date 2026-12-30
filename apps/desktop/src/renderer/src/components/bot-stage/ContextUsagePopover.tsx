@@ -6,6 +6,7 @@ import {
   type ReasoningEffort,
   type SkillConfig
 } from '../../types/protocol'
+import { getModelFastParam, setModelFastParam } from '../../utils/models'
 
 interface ContextUsagePopoverProps {
   bot: BotState
@@ -18,6 +19,7 @@ interface ContextUsagePopoverProps {
   activeEffort: ReasoningEffort
   nativeEffortSupported: boolean
   fmt: (n: number) => string
+  onUpdateModel?: (model: string | null) => Promise<void>
   onUpdateModelConfig: (patch: {
     context_window?: number
     reasoning_effort?: ReasoningEffort
@@ -37,6 +39,7 @@ export const ContextUsagePopover: React.FC<ContextUsagePopoverProps> = ({
   activeEffort,
   nativeEffortSupported,
   fmt,
+  onUpdateModel,
   onUpdateModelConfig,
   onToast,
   onClose
@@ -226,7 +229,9 @@ export const ContextUsagePopover: React.FC<ContextUsagePopoverProps> = ({
                   {nativeEffortSupported
                     ? bot.runtime === 'claude_code'
                       ? '--effort'
-                      : 'codex config'
+                      : bot.runtime === 'codex'
+                        ? 'codex config'
+                        : 'ACP'
                     : 'CLI default'}
                 </span>
               </div>
@@ -264,6 +269,49 @@ export const ContextUsagePopover: React.FC<ContextUsagePopoverProps> = ({
                 ))}
               </div>
             </div>
+
+            {onUpdateModel &&
+              bot.model &&
+              (() => {
+                const fastVal = getModelFastParam(bot.model)
+                if (fastVal === null) return null
+                return (
+                  <div className="flex items-center justify-between border-t border-black/[0.05] pt-2 dark:border-white/[0.06]">
+                    <div className="flex flex-col">
+                      <span className="text-[10.5px] font-medium text-neutral-700 dark:text-neutral-300">
+                        Fast Mode
+                      </span>
+                      <span className="font-mono text-[9.5px] text-neutral-400">
+                        ACP model param
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nextModel = setModelFastParam(bot.model!, !fastVal)
+                        void onUpdateModel(nextModel)
+                          .then(() =>
+                            onToast(`Fast mode: ${!fastVal ? 'ON' : 'OFF'}`)
+                          )
+                          .catch((err) =>
+                            onToast(
+                              err instanceof Error
+                                ? err.message
+                                : 'Failed to toggle fast mode'
+                            )
+                          )
+                      }}
+                      className={`flock-press rounded-md px-2.5 py-0.5 font-mono text-[10px] font-medium transition-colors ${
+                        fastVal
+                          ? 'bg-emerald-600 text-white dark:bg-emerald-500'
+                          : 'border border-black/[0.08] bg-[#FAFAFA] text-neutral-600 hover:text-neutral-950 dark:border-white/[0.08] dark:bg-[#0F0F12] dark:text-neutral-300 dark:hover:text-white'
+                      }`}
+                    >
+                      {fastVal ? 'ON' : 'OFF'}
+                    </button>
+                  </div>
+                )
+              })()}
           </div>
         </details>
       </div>

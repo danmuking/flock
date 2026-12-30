@@ -2452,6 +2452,7 @@ export const BotStage: React.FC<BotStageProps> = ({
                                 activeEffort={activeEffort}
                                 nativeEffortSupported={nativeEffortSupported}
                                 fmt={fmt}
+                                onUpdateModel={onUpdateModel}
                                 onUpdateModelConfig={onUpdateModelConfig}
                                 onToast={flashToast}
                                 onClose={() => setContextPopoverOpen(false)}

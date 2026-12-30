@@ -142,3 +142,35 @@ export function formatModelDisplayLabel(modelId: string): string {
   }
   return parts.length > 0 ? `${base} (${parts.join(' · ')})` : base
 }
+
+/** Reads `fast=true|false` from a parameterized ACP model ID, or `null` if absent. */
+export function getModelFastParam(modelId?: string | null): boolean | null {
+  if (!modelId) return null
+  const match = modelId.match(/^[^\[]+\[([^\]]+)\]$/)
+  if (!match) return null
+  for (const entry of match[1].split(',')) {
+    const [rawKey, rawVal] = entry.split('=').map((s) => s.trim().toLowerCase())
+    if (rawKey === 'fast') {
+      if (rawVal === 'true') return true
+      if (rawVal === 'false') return false
+    }
+  }
+  return null
+}
+
+/** Rewrites `fast=true|false` inside a parameterized ACP model ID, preserving all other keys. */
+export function setModelFastParam(modelId: string, fast: boolean): string {
+  const match = modelId.match(/^([^\[]+)\[([^\]]+)\]$/)
+  if (!match) return modelId
+  const [, base, rawParams] = match
+  const updated = rawParams.split(',').map((entry) => {
+    const eqIdx = entry.indexOf('=')
+    if (eqIdx < 0) return entry.trim()
+    const key = entry.slice(0, eqIdx).trim()
+    if (key.toLowerCase() === 'fast') {
+      return `${key}=${fast ? 'true' : 'false'}`
+    }
+    return `${key}=${entry.slice(eqIdx + 1).trim()}`
+  })
+  return `${base}[${updated.join(',')}]`
+}

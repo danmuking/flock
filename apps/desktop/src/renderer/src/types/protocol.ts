@@ -215,7 +215,15 @@ export const REASONING_EFFORT_OPTIONS: Array<{
 ]
 
 export function supportsNativeReasoningEffort(runtime: AgentRuntime): boolean {
-  return runtime === 'claude_code' || runtime === 'codex'
+  return (
+    runtime === 'claude_code' ||
+    runtime === 'codex' ||
+    runtime === 'cursor_cli' ||
+    runtime === 'codebuddy' ||
+    runtime === 'gemini_cli' ||
+    runtime === 'open_code' ||
+    runtime === 'antigravity'
+  )
 }
 
 export interface BotState {

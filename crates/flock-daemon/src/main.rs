@@ -417,7 +417,11 @@ pub fn build_router(state: AppState) -> Router {
             "/api/orchestration/inbox/{id}",
             get(orchestration_inbox_handler),
         )
-        .route("/api/bots/{id}/attachments", post(upload_attachment_handler))
+        .route(
+            "/api/bots/{id}/attachments",
+            post(upload_attachment_handler)
+                .layer(axum::extract::DefaultBodyLimit::max(32 * 1024 * 1024)),
+        )
         .route(
             "/api/bots/{id}/checkpoints/{checkpoint_id}/rewind",
             post(rewind_checkpoint_handler),
@@ -1159,9 +1163,38 @@ async fn orchestration_inbox_handler(
 
 async fn upload_attachment_handler(
     State(manager): State<BotManager>,
+    State(hub): State<NodeHub>,
     Path(bot_id): Path<String>,
     Json(req): Json<protocol::UploadAttachmentRequest>,
 ) -> impl IntoResponse {
+    if let Some(node_id) = hub.find_bot_node(&bot_id).await {
+        return match hub
+            .rpc(
+                &node_id,
+                "upload_attachment",
+                serde_json::json!({
+                    "bot_id": bot_id,
+                    "filename": req.filename,
+                    "mime_type": req.mime_type,
+                    "data_base64": req.data_base64,
+                }),
+            )
+            .await
+        {
+            Ok(res) => (StatusCode::CREATED, Json(res)).into_response(),
+            Err(err) if err.contains("not found") => (
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response(),
+            Err(err) => (
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response(),
+        };
+    }
+
     match manager.upload_attachment(&bot_id, req).await {
         Ok(res) => (StatusCode::CREATED, Json(res)).into_response(),
         Err(err) => (
@@ -1499,9 +1532,11 @@ async fn ws_node_handler(
     State(manager): State<BotManager>,
     State(hub): State<NodeHub>,
 ) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| async move {
-        hub.handle_node_socket(socket, manager).await;
-    })
+    ws.max_message_size(32 * 1024 * 1024)
+        .max_frame_size(32 * 1024 * 1024)
+        .on_upgrade(move |socket| async move {
+            hub.handle_node_socket(socket, manager).await;
+        })
 }
 
 async fn handle_socket(socket: WebSocket, manager: BotManager, hub: NodeHub) {
@@ -2288,6 +2323,27 @@ mod tests {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
         assert!(settled, "remote worker must complete cross-node follow-up without hanging");
+
+        // 3b. Uploading a pasted image attachment via Hub forwards to remote node
+        let tiny_png_b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        let att_res = client
+            .post(format!("{base}/api/bots/{worker_id}/attachments"))
+            .header(header::AUTHORIZATION, "Bearer hub-secret")
+            .json(&serde_json::json!({
+                "filename": "pasted.png",
+                "mime_type": "image/png",
+                "data_base64": tiny_png_b64
+            }))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(att_res.status(), StatusCode::CREATED);
+        let att_body: serde_json::Value = att_res.json().await.unwrap();
+        let saved_path = att_body["path"].as_str().unwrap_or("");
+        assert!(
+            std::path::Path::new(saved_path).is_file(),
+            "attachment must be persisted on the owning remote node: {saved_path}"
+        );
 
         // 4. Create a local Job and dispatch it to reuse the settled remote worker
         let job = hub_jobs

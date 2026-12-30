@@ -418,6 +418,20 @@ async fn dispatch_node_rpc(
                 .await?;
             serde_json::to_value(snapshot).map_err(|e| e.to_string())
         }
+        "upload_attachment" => {
+            let bot_id = req_str(&payload, "bot_id")?;
+            let req = crate::protocol::UploadAttachmentRequest {
+                filename: req_str(&payload, "filename")?,
+                mime_type: payload
+                    .get("mime_type")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("image/png")
+                    .to_string(),
+                data_base64: req_str(&payload, "data_base64")?,
+            };
+            let res = manager.upload_attachment(&bot_id, req).await?;
+            serde_json::to_value(res).map_err(|e| e.to_string())
+        }
         "list_bot_steps" => {
             let bot_id = req_str(&payload, "bot_id")?;
             let before = payload.get("before").and_then(|v| v.as_str());

@@ -215,6 +215,7 @@ interface BotStageProps {
   onDeleteFile: (path: string) => Promise<void>
   onSteer: (text: string) => Promise<void>
   onCompact: () => Promise<void>
+  onPrewarm?: () => Promise<boolean>
   onClearQueue: () => Promise<void>
   onUpdateQueuedPrompt: (itemId: string, text: string) => Promise<void>
   onRemoveQueuedPrompt: (itemId: string) => Promise<void>
@@ -311,6 +312,7 @@ const BotStageInner: React.FC<BotStageProps> = ({
   onDeleteFile,
   onSteer,
   onCompact,
+  onPrewarm,
   onClearQueue,
   onUpdateQueuedPrompt,
   onRemoveQueuedPrompt,
@@ -3167,6 +3169,19 @@ const BotStageInner: React.FC<BotStageProps> = ({
                             imeConfirmEnterAtRef.current = 0
                             submitChat()
                           }
+                        }}
+                        onFocus={() => {
+                          if (!bot.hibernated || bot.resuming || !onPrewarm) return
+                          const key = `flock:prewarm:${bot.id}`
+                          const last = Number(window.sessionStorage?.getItem(key) || '0')
+                          const now = Date.now()
+                          if (now - last < 15_000) return
+                          try {
+                            window.sessionStorage?.setItem(key, String(now))
+                          } catch {
+                            // Ignore storage errors
+                          }
+                          void onPrewarm()
                         }}
                         placeholder={`Message ${bot.name}…`}
                         className="order-first max-h-40 min-h-[34px] w-full basis-full resize-none overflow-x-hidden break-words bg-transparent px-1 pb-1.5 pt-0.5 text-sm leading-5 text-neutral-900 placeholder:text-neutral-400 focus:outline-none [overflow-wrap:anywhere] dark:text-neutral-100 dark:placeholder:text-neutral-500"

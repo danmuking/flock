@@ -76,6 +76,7 @@ export const App: React.FC = () => {
     fetchDiff,
     steerBot,
     compactBot,
+    prewarmBot,
     clearQueue,
     updateQueuedPrompt,
     removeQueuedPrompt,
@@ -812,6 +813,7 @@ export const App: React.FC = () => {
               onDeleteFile={(path) => deleteFile(selectedBot.id, path)}
               onSteer={(text) => steerBot(selectedBot.id, text)}
               onCompact={() => compactBot(selectedBot.id).then(() => undefined)}
+              onPrewarm={() => prewarmBot(selectedBot.id)}
               onClearQueue={() => clearQueue(selectedBot.id).then(() => undefined)}
               onUpdateQueuedPrompt={(itemId, text) =>
                 updateQueuedPrompt(selectedBot.id, itemId, text).then(

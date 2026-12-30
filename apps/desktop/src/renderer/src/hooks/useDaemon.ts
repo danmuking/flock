@@ -1361,6 +1361,18 @@ export function useDaemon() {
     [apiFetch]
   )
 
+  const prewarmBot = useCallback(
+    async (botId: string) => {
+      const res = await apiFetch(`/api/bots/${encodeURIComponent(botId)}/prewarm`, {
+        method: 'POST'
+      })
+      if (!res.ok) return false
+      const data = (await res.json().catch(() => ({}))) as { warmed?: boolean }
+      return Boolean(data.warmed)
+    },
+    [apiFetch]
+  )
+
   const clearQueue = useCallback(
     async (botId: string) => {
       const res = await apiFetch(`/api/bots/${botId}/queue`, {
@@ -1861,6 +1873,7 @@ export function useDaemon() {
     markBotActive,
     steerBot,
     compactBot,
+    prewarmBot,
     clearQueue,
     updateQueuedPrompt,
     removeQueuedPrompt,

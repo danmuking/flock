@@ -3,6 +3,7 @@ import {
   CONTEXT_WINDOW_PRESETS,
   REASONING_EFFORT_OPTIONS,
   type BotState,
+  type ModelCapability,
   type ReasoningEffort,
   type SkillConfig
 } from '../../types/protocol'
@@ -19,11 +20,13 @@ interface ContextUsagePopoverProps {
   activeEffort: ReasoningEffort
   nativeEffortSupported: boolean
   availableModels?: string[]
+  modelCapability?: ModelCapability | null
   fmt: (n: number) => string
   onUpdateModel?: (model: string | null) => Promise<void>
   onUpdateModelConfig: (patch: {
     context_window?: number
     reasoning_effort?: ReasoningEffort
+    config_options?: Record<string, string>
   }) => Promise<void>
   onToast: (msg: string) => void
   onClose: () => void
@@ -40,6 +43,7 @@ export const ContextUsagePopover: React.FC<ContextUsagePopoverProps> = ({
   activeEffort,
   nativeEffortSupported,
   availableModels = [],
+  modelCapability = null,
   fmt,
   onUpdateModel,
   onUpdateModelConfig,
@@ -173,18 +177,79 @@ export const ContextUsagePopover: React.FC<ContextUsagePopoverProps> = ({
           ))}
         </div>
 
-        <details className="mt-2 border-t border-black/[0.06] pt-2 dark:border-white/[0.08]">
+        <details
+          open={Boolean(modelCapability?.configOptions?.length)}
+          className="mt-2 border-t border-black/[0.06] pt-2 dark:border-white/[0.08]"
+        >
           <summary className="cursor-pointer select-none list-none text-[11px] font-medium text-neutral-400 transition-colors hover:text-neutral-700 dark:text-neutral-500 dark:hover:text-neutral-200">
-            {nativeEffortSupported
-              ? '调整窗口上限 / 推理强度'
-              : '调整压缩阈值'}{' '}
+            {modelCapability?.configOptions?.length
+              ? `模型参数 (${modelCapability.name})`
+              : nativeEffortSupported
+                ? '调整窗口上限 / 推理强度'
+                : '调整压缩阈值'}{' '}
             ({activeOverride === 0 ? `Auto · ${fmt(cap)}` : fmt(activeOverride)})
           </summary>
           <div className="mt-2.5 flex flex-col gap-2.5">
+            {modelCapability?.configOptions?.length ? (
+              modelCapability.configOptions.map((opt) => {
+                const activeVal =
+                  bot.model_config_values?.[opt.id] ?? opt.currentValue ?? ''
+                const activeLabel =
+                  opt.options.find((c) => c.value === activeVal)?.name ??
+                  activeVal
+                return (
+                  <div key={opt.id} className="flex flex-col gap-1">
+                    <div className="flex items-center justify-between text-[10.5px]">
+                      <span
+                        className="font-medium text-neutral-700 dark:text-neutral-300"
+                        title={opt.description}
+                      >
+                        {opt.name}
+                      </span>
+                      <span className="font-mono text-[10px] text-neutral-400">
+                        {activeLabel}
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-1">
+                      {opt.options.map((choice) => (
+                        <button
+                          key={choice.value}
+                          type="button"
+                          title={opt.description}
+                          onClick={() => {
+                            void onUpdateModelConfig({
+                              config_options: { [opt.id]: choice.value }
+                            })
+                              .then(() =>
+                                onToast(`${opt.name}: ${choice.name}`)
+                              )
+                              .catch((err) =>
+                                onToast(
+                                  err instanceof Error
+                                    ? err.message
+                                    : `Failed to update ${opt.name}`
+                                )
+                              )
+                          }}
+                          className={`rounded-md px-2 py-0.5 text-[10px] transition-colors ${
+                            activeVal === choice.value
+                              ? 'bg-neutral-950 font-medium text-white dark:bg-neutral-100 dark:text-neutral-950'
+                              : 'border border-black/[0.08] bg-[#FAFAFA] text-neutral-600 hover:text-neutral-950 dark:border-white/[0.08] dark:bg-[#0F0F12] dark:text-neutral-300 dark:hover:text-white'
+                          }`}
+                        >
+                          {choice.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )
+              })
+            ) : null}
+
             <div className="flex flex-col gap-1">
               <div className="flex items-center justify-between text-[10.5px]">
                 <span className="font-medium text-neutral-700 dark:text-neutral-300">
-                  {nativeEffortSupported
+                  {nativeEffortSupported && !modelCapability?.configOptions?.length
                     ? 'Context Window'
                     : '自动压缩阈值（Flock 本地）'}
                 </span>

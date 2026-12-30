@@ -413,6 +413,9 @@ pub struct BotState {
     /// Reasoning / thinking intensity preference for supported CLIs (Auto = CLI default).
     #[serde(default)]
     pub reasoning_effort: ReasoningEffort,
+    /// Per-model ACP config option selections (e.g. `context`, `reasoning_effort`, `reasoning`, `fast`, `optimize_for`).
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub model_config_values: std::collections::BTreeMap<String, String>,
     pub steps: Vec<BotTimelineStep>,
     /// Total number of persisted timeline steps for this Bot (may exceed `steps.len()` when windowed).
     #[serde(default)]
@@ -427,6 +430,43 @@ pub struct BotState {
     pub bot_highlights: Vec<BotOverlayHighlight>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+}
+
+/// Single selectable option inside an ACP model `configOptions` entry.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelConfigChoice {
+    pub value: String,
+    pub name: String,
+}
+
+/// Dynamic parameter advertised by an ACP model (e.g. `context`, `reasoning_effort`, `reasoning`, `fast`, `optimize_for`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelConfigOption {
+    pub id: String,
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    #[serde(rename = "type", default = "default_select_type")]
+    pub option_type: String,
+    #[serde(rename = "currentValue", default, skip_serializing_if = "Option::is_none")]
+    pub current_value: Option<String>,
+    #[serde(default)]
+    pub options: Vec<ModelConfigChoice>,
+}
+
+fn default_select_type() -> String {
+    "select".to_string()
+}
+
+/// Capability matrix entry for a model returned by `cursor/list_available_models`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ModelCapability {
+    pub value: String,
+    pub name: String,
+    #[serde(rename = "configOptions", default)]
+    pub config_options: Vec<ModelConfigOption>,
 }
 
 /// Reasoning / thinking intensity level forwarded to CLIs that support it (e.g. Claude Code `--effort`, Codex `model_reasoning_effort`).

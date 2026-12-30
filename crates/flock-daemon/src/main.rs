@@ -814,6 +814,9 @@ struct UpdateBotModelConfigBody {
     context_window: Option<u64>,
     #[serde(default)]
     reasoning_effort: Option<crate::protocol::ReasoningEffort>,
+    /// Dynamic ACP `session/set_config_option` values (e.g. `{"context":"1m","reasoning_effort":"medium","fast":"true"}`).
+    #[serde(default)]
+    config_options: Option<std::collections::BTreeMap<String, String>>,
 }
 
 async fn update_bot_model_config_handler(
@@ -822,15 +825,23 @@ async fn update_bot_model_config_handler(
     Json(body): Json<UpdateBotModelConfigBody>,
 ) -> impl IntoResponse {
     match manager
-        .update_bot_model_config(&bot_id, body.context_window, body.reasoning_effort)
+        .update_bot_model_config(
+            &bot_id,
+            body.context_window,
+            body.reasoning_effort,
+            body.config_options,
+        )
         .await
     {
         Ok(bot) => (StatusCode::OK, Json(serde_json::to_value(bot).unwrap())).into_response(),
-        Err(err) => (
-            StatusCode::NOT_FOUND,
-            Json(serde_json::json!({ "error": err })),
-        )
-            .into_response(),
+        Err(err) => {
+            let status = if err.starts_with("Bot not found:") {
+                StatusCode::NOT_FOUND
+            } else {
+                StatusCode::BAD_REQUEST
+            };
+            (status, Json(serde_json::json!({ "error": err }))).into_response()
+        }
     }
 }
 

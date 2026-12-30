@@ -182,6 +182,7 @@ interface BotStageProps {
   onUpdateModelConfig: (patch: {
     context_window?: number
     reasoning_effort?: ReasoningEffort
+    config_options?: Record<string, string>
   }) => Promise<void>
   onUpdateSandbox: (mode: 'standard' | 'auto_approve') => Promise<void>
   onUpdateCoordinatorMode: (mode: CoordinatorMode) => Promise<void>
@@ -2494,6 +2495,13 @@ export const BotStage: React.FC<BotStageProps> = ({
                                   bot.runtime,
                                   runtimes
                                 )}
+                                modelCapability={
+                                  runtimes
+                                    .find((r) => r.id === bot.runtime)
+                                    ?.model_capabilities?.find(
+                                      (c) => c.value === bot.model
+                                    ) ?? null
+                                }
                                 fmt={fmt}
                                 onUpdateModel={onUpdateModel}
                                 onUpdateModelConfig={onUpdateModelConfig}

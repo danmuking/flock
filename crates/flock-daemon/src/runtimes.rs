@@ -28,8 +28,11 @@ pub struct RuntimeInfo {
     pub install_cmd: Option<String>,
     pub docs_url: Option<String>,
     pub models: Vec<String>,
-    /// Where `models` came from: `"cli"`, `"config"`, `"fallback"`, or `"none"`.
+    /// Where `models` came from: `"cli"`, `"config"`, `"fallback"`, `"acp"`, or `"none"`.
     pub models_source: String,
+    /// Per-model dynamic parameter matrix (e.g. from Cursor `cursor/list_available_models`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub model_capabilities: Vec<crate::protocol::ModelCapability>,
 }
 
 /// Returns hydrated PATH directories combining `PATH` with common user/macOS/Linux
@@ -485,6 +488,50 @@ fn parse_acp_models_response(val: &serde_json::Value) -> Vec<String> {
     out
 }
 
+/// Returns the ACP `initialize.params.clientCapabilities` declared for Cursor CLI
+/// so `cursor-agent` exposes pure model IDs and per-model `configOptions` instead
+/// of flattening variants into bracketed `[context=...,reasoning_effort=...]` IDs.
+pub fn cursor_acp_client_capabilities() -> serde_json::Value {
+    serde_json::json!({
+        "_meta": {
+            "parameterizedModelPicker": true
+        }
+    })
+}
+
+/// Parses a `cursor/list_available_models` JSON-RPC response into structured
+/// `ModelCapability` entries matching the raw Cursor ACP schema.
+pub fn parse_cursor_available_models_response(
+    val: &serde_json::Value,
+) -> Vec<crate::protocol::ModelCapability> {
+    let Some(models_arr) = val
+        .pointer("/result/models")
+        .or_else(|| val.get("models"))
+        .and_then(|v| v.as_array())
+    else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    for item in models_arr {
+        if let Ok(cap) = serde_json::from_value::<crate::protocol::ModelCapability>(item.clone()) {
+            let trimmed = cap.value.trim();
+            if !trimmed.is_empty() && seen.insert(trimmed.to_string()) {
+                out.push(crate::protocol::ModelCapability {
+                    value: trimmed.to_string(),
+                    name: if cap.name.trim().is_empty() {
+                        trimmed.to_string()
+                    } else {
+                        cap.name
+                    },
+                    config_options: cap.config_options,
+                });
+            }
+        }
+    }
+    out
+}
+
 /// Probes an ACP-capable CLI (e.g. `codebuddy --acp`) over stdio JSON-RPC (`initialize` → `session/new`)
 /// to discover live available models without consuming any LLM quota.
 fn probe_acp_models(bin: &Path, acp_args: &[&str], timeout: Duration) -> Vec<String> {
@@ -632,23 +679,185 @@ fn probe_acp_models(bin: &Path, acp_args: &[&str], timeout: Duration) -> Vec<Str
     models
 }
 
+/// Probes Cursor CLI over stdio JSON-RPC declaring `parameterizedModelPicker: true`,
+/// calling `cursor/list_available_models` for the full per-model `configOptions` matrix
+/// and falling back to `session/new` only if the extension returns no models.
+fn probe_cursor_acp_models(
+    bin: &Path,
+    acp_args: &[&str],
+    timeout: Duration,
+) -> (Vec<String>, Vec<crate::protocol::ModelCapability>) {
+    tracing::info!(
+        "Probing Cursor ACP models via {} {:?}",
+        bin.display(),
+        acp_args
+    );
+    let mut cmd = Command::new(bin);
+    cmd.args(acp_args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .env("NO_COLOR", "1")
+        .env("TERM", "dumb");
+
+    if let Ok(joined) = std::env::join_paths(hydrated_search_paths()) {
+        cmd.env("PATH", joined);
+    }
+
+    let mut child = match cmd.spawn() {
+        Ok(c) => c,
+        Err(err) => {
+            tracing::warn!("Failed to spawn Cursor ACP probe {}: {err}", bin.display());
+            return (Vec::new(), Vec::new());
+        }
+    };
+
+    let Some(mut stdin) = child.stdin.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return (Vec::new(), Vec::new());
+    };
+    let Some(stdout) = child.stdout.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        return (Vec::new(), Vec::new());
+    };
+    let stderr_handle = child.stderr.take().map(|mut err_pipe| {
+        std::thread::spawn(move || {
+            let mut buf = String::new();
+            let _ = err_pipe.read_to_string(&mut buf);
+            buf
+        })
+    });
+
+    let cwd = std::env::temp_dir().to_string_lossy().to_string();
+    let init_req = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {
+            "protocolVersion": 1,
+            "clientCapabilities": cursor_acp_client_capabilities(),
+            "clientInfo": { "name": "flock", "version": "0.2.0" }
+        }
+    });
+    let list_models_req = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 2,
+        "method": "cursor/list_available_models",
+        "params": {}
+    });
+    let session_req = serde_json::json!({
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "session/new",
+        "params": {
+            "cwd": cwd,
+            "mcpServers": []
+        }
+    });
+
+    let _ = writeln!(stdin, "{init_req}");
+    let _ = stdin.flush();
+
+    let (tx, rx) = mpsc::channel::<(Vec<String>, Vec<crate::protocol::ModelCapability>)>();
+    std::thread::spawn(move || {
+        let reader = BufReader::new(stdout);
+        let mut collected_models = Vec::new();
+        let mut collected_caps = Vec::new();
+        let mut sent_list = false;
+        let mut sent_session_new = false;
+        for line in reader.lines().map_while(Result::ok) {
+            let trimmed = line.trim();
+            if !trimmed.starts_with('{') {
+                continue;
+            }
+            if let Ok(val) = serde_json::from_str::<serde_json::Value>(trimmed) {
+                let id = val.get("id").and_then(|v| v.as_i64());
+                if let Some(err_obj) = val.get("error") {
+                    tracing::warn!("Cursor ACP JSON-RPC error (id={id:?}): {err_obj}");
+                }
+                if id == Some(1) && !sent_list {
+                    sent_list = true;
+                    let _ = writeln!(stdin, "{list_models_req}");
+                    let _ = stdin.flush();
+                } else if id == Some(2) {
+                    let caps = parse_cursor_available_models_response(&val);
+                    if !caps.is_empty() {
+                        collected_models = caps.iter().map(|c| c.value.clone()).collect();
+                        collected_caps = caps;
+                        break;
+                    }
+                    // Fallback to session/new if cursor/list_available_models is unavailable
+                    if !sent_session_new {
+                        sent_session_new = true;
+                        let _ = writeln!(stdin, "{session_req}");
+                        let _ = stdin.flush();
+                    }
+                } else if id == Some(3) {
+                    let found = parse_acp_models_response(&val);
+                    if !found.is_empty() {
+                        collected_models = found;
+                    }
+                    break;
+                }
+            }
+        }
+        drop(stdin);
+        let _ = tx.send((collected_models, collected_caps));
+    });
+
+    let result = match rx.recv_timeout(timeout) {
+        Ok(res) => res,
+        Err(_) => {
+            tracing::warn!(
+                "Cursor ACP probe {} timed out after {:?}",
+                bin.display(),
+                timeout
+            );
+            (Vec::new(), Vec::new())
+        }
+    };
+    let _ = child.kill();
+    let _ = child.wait();
+    if result.0.is_empty() {
+        if let Some(handle) = stderr_handle {
+            if let Ok(err_txt) = handle.join() {
+                let clean = err_txt.trim();
+                if !clean.is_empty() {
+                    tracing::warn!(
+                        "Cursor ACP probe {} stderr: {}",
+                        bin.display(),
+                        &clean[..clean.len().min(400)]
+                    );
+                }
+            }
+        }
+    } else {
+        tracing::info!(
+            "Cursor ACP probe {} discovered {} model(s) ({} with capability matrix)",
+            bin.display(),
+            result.0.len(),
+            result.1.len()
+        );
+    }
+    result
+}
+
 /// Queries an installed CLI (or its local model config) for live available models.
 fn discover_models_for_runtime(
     id: AgentRuntime,
     bin: &Path,
-) -> Option<(Vec<String>, &'static str)> {
+) -> Option<(Vec<String>, &'static str, Vec<crate::protocol::ModelCapability>)> {
     match id {
         AgentRuntime::CursorCli => {
-            // Only return models from live ACP `session/new` so dropdown IDs match what
-            // `session/set_model` accepts. Do NOT fall back to `cursor-agent models`,
-            // which uses a different ID namespace (e.g. `gemini-helium-medium`) that ACP rejects.
-            let acp_models = probe_acp_models(
+            let (acp_models, caps) = probe_cursor_acp_models(
                 bin,
                 &["--trust", "--disable-auto-update", "acp"],
                 Duration::from_secs(28),
             );
             if !acp_models.is_empty() {
-                return Some((acp_models, "acp"));
+                return Some((acp_models, "acp", caps));
             }
             tracing::warn!(
                 "CursorCli ACP model probe returned no models; omitting CLI model list to avoid incompatible IDs"
@@ -659,7 +868,7 @@ fn discover_models_for_runtime(
             if let Some(out) = run_cli_with_timeout(bin, &["models"], CLI_PROBE_TIMEOUT) {
                 let models = parse_opencode_models_output(&out);
                 if !models.is_empty() {
-                    return Some((models, "cli"));
+                    return Some((models, "cli", vec![]));
                 }
             }
             None
@@ -670,7 +879,7 @@ fn discover_models_for_runtime(
             {
                 let models = parse_aider_models_output(&out);
                 if !models.is_empty() {
-                    return Some((models, "cli"));
+                    return Some((models, "cli", vec![]));
                 }
             }
             None
@@ -720,7 +929,7 @@ fn discover_models_for_runtime(
             }
 
             if !out.is_empty() {
-                return Some((out, if from_cli { "cli" } else { "config" }));
+                return Some((out, if from_cli { "cli" } else { "config" }, vec![]));
             }
             None
         }
@@ -729,14 +938,14 @@ fn discover_models_for_runtime(
                 if let Some(out) = run_cli_with_timeout(bin, args, CLI_PROBE_TIMEOUT) {
                     let models = parse_cursor_models_output(&out);
                     if !models.is_empty() {
-                        return Some((models, "cli"));
+                        return Some((models, "cli", vec![]));
                     }
                 }
             }
             if let Some(home) = dirs::home_dir() {
                 let models = read_codex_config_models(&home);
                 if !models.is_empty() {
-                    return Some((models, "config"));
+                    return Some((models, "config", vec![]));
                 }
             }
             None
@@ -745,7 +954,7 @@ fn discover_models_for_runtime(
             if let Some(home) = dirs::home_dir() {
                 let models = read_json_models_file(&home.join(".claude/settings.json"));
                 if models.len() > 1 {
-                    return Some((models, "config"));
+                    return Some((models, "config", vec![]));
                 }
             }
             None
@@ -754,13 +963,13 @@ fn discover_models_for_runtime(
             if let Some(out) = run_cli_with_timeout(bin, &["models"], CLI_PROBE_TIMEOUT) {
                 let models = parse_cursor_models_output(&out);
                 if !models.is_empty() {
-                    return Some((models, "cli"));
+                    return Some((models, "cli", vec![]));
                 }
             }
             if let Some(home) = dirs::home_dir() {
                 let models = read_json_models_file(&home.join(".gemini/settings.json"));
                 if models.len() > 1 {
-                    return Some((models, "config"));
+                    return Some((models, "config", vec![]));
                 }
             }
             None
@@ -770,7 +979,7 @@ fn discover_models_for_runtime(
                 if let Some(out) = run_cli_with_timeout(bin, args, CLI_PROBE_TIMEOUT) {
                     let models = parse_cursor_models_output(&out);
                     if !models.is_empty() {
-                        return Some((models, "cli"));
+                        return Some((models, "cli", vec![]));
                     }
                 }
             }
@@ -926,11 +1135,22 @@ fn detect_runtimes_fresh() -> Vec<RuntimeInfo> {
                         }
                     }
 
-                    let (models, models_source) = if let Some(ref bin_path) = resolved {
-                        if let Some((live_models, src)) =
-                            discover_models_for_runtime(spec.id.clone(), bin_path)
-                        {
-                            (live_models, src.to_string())
+                    let (models, models_source, model_capabilities) =
+                        if let Some(ref bin_path) = resolved {
+                            if let Some((live_models, src, caps)) =
+                                discover_models_for_runtime(spec.id.clone(), bin_path)
+                            {
+                                (live_models, src.to_string(), caps)
+                            } else {
+                                (
+                                    spec.fallback_models
+                                        .iter()
+                                        .map(|m| (*m).to_string())
+                                        .collect(),
+                                    "fallback".to_string(),
+                                    Vec::new(),
+                                )
+                            }
                         } else {
                             (
                                 spec.fallback_models
@@ -938,17 +1158,9 @@ fn detect_runtimes_fresh() -> Vec<RuntimeInfo> {
                                     .map(|m| (*m).to_string())
                                     .collect(),
                                 "fallback".to_string(),
+                                Vec::new(),
                             )
-                        }
-                    } else {
-                        (
-                            spec.fallback_models
-                                .iter()
-                                .map(|m| (*m).to_string())
-                                .collect(),
-                            "fallback".to_string(),
-                        )
-                    };
+                        };
 
                     RuntimeInfo {
                         id: spec.id,
@@ -961,6 +1173,7 @@ fn detect_runtimes_fresh() -> Vec<RuntimeInfo> {
                         docs_url: spec.docs_url.map(ToString::to_string),
                         models,
                         models_source,
+                        model_capabilities,
                     }
                 })
             })
@@ -984,6 +1197,7 @@ fn detect_runtimes_fresh() -> Vec<RuntimeInfo> {
         docs_url: None,
         models: vec![],
         models_source: "none".to_string(),
+        model_capabilities: vec![],
     });
 
     out
@@ -1113,5 +1327,119 @@ echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1","models":{"currentModel
             models,
             vec!["deepseek-v4-pro", "claude-sonnet-4-6", "gpt-5.3-codex"]
         );
+    }
+
+    #[test]
+    fn parses_cursor_list_available_models_matrix() {
+        let caps_req = cursor_acp_client_capabilities();
+        assert_eq!(
+            caps_req.pointer("/_meta/parameterizedModelPicker"),
+            Some(&serde_json::Value::Bool(true))
+        );
+
+        let raw = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "result": {
+                "models": [
+                    {
+                        "value": "gemini-helium",
+                        "name": "Gemini Helium",
+                        "configOptions": [
+                            {
+                                "id": "context",
+                                "name": "Context",
+                                "description": "Context size the model has available.",
+                                "category": "model_config",
+                                "type": "select",
+                                "currentValue": "300k",
+                                "options": [
+                                    { "value": "300k", "name": "300K" },
+                                    { "value": "1m", "name": "1M" }
+                                ]
+                            },
+                            {
+                                "id": "reasoning_effort",
+                                "name": "Effort",
+                                "category": "thought_level",
+                                "type": "select",
+                                "currentValue": "high",
+                                "options": [
+                                    { "value": "minimal", "name": "Minimal" },
+                                    { "value": "low", "name": "Low" },
+                                    { "value": "medium", "name": "Medium" },
+                                    { "value": "high", "name": "High" },
+                                    { "value": "xhigh", "name": "Extra High" }
+                                ]
+                            }
+                        ]
+                    },
+                    {
+                        "value": "grok-4.7",
+                        "name": "Grok 4.7",
+                        "configOptions": [
+                            {
+                                "id": "fast",
+                                "name": "Fast",
+                                "category": "model_config",
+                                "type": "select",
+                                "currentValue": "true",
+                                "options": [
+                                    { "value": "false", "name": "Off" },
+                                    { "value": "true", "name": "Fast" }
+                                ]
+                            }
+                        ]
+                    },
+                    {
+                        "value": "gpt-6.2-sol",
+                        "name": "GPT-6.2 Sol",
+                        "configOptions": [
+                            {
+                                "id": "reasoning",
+                                "name": "Reasoning",
+                                "category": "thought_level",
+                                "type": "select",
+                                "currentValue": "high",
+                                "options": [
+                                    { "value": "low", "name": "Low" },
+                                    { "value": "max", "name": "Max" }
+                                ]
+                            }
+                        ]
+                    },
+                    {
+                        "value": "auto-smart",
+                        "name": "Auto",
+                        "configOptions": [
+                            {
+                                "id": "optimize_for",
+                                "name": "Optimize For",
+                                "category": "model_config",
+                                "type": "select",
+                                "currentValue": "balanced",
+                                "options": [
+                                    { "value": "intelligence", "name": "Intelligence" },
+                                    { "value": "balanced", "name": "Balance" },
+                                    { "value": "cost", "name": "Cost" }
+                                ]
+                            }
+                        ]
+                    }
+                ]
+            }
+        });
+
+        let parsed = parse_cursor_available_models_response(&raw);
+        assert_eq!(parsed.len(), 4);
+        assert_eq!(parsed[0].value, "gemini-helium");
+        assert_eq!(parsed[0].config_options[0].id, "context");
+        assert_eq!(parsed[0].config_options[0].options.len(), 2);
+        assert_eq!(parsed[0].config_options[0].options[1].value, "1m");
+        assert_eq!(parsed[1].config_options[0].id, "fast");
+        assert_eq!(parsed[1].config_options[0].current_value.as_deref(), Some("true"));
+        assert_eq!(parsed[2].config_options[0].id, "reasoning");
+        assert_eq!(parsed[3].config_options[0].id, "optimize_for");
+        assert_eq!(parsed[3].config_options[0].options.len(), 3);
     }
 }

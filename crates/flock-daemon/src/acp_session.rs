@@ -134,10 +134,12 @@ pub struct AcpSession {
 
 /// Optional per-Bot model parameter overrides forwarded to ACP sessions
 /// (via parameterized `modelId` rewriting and/or `session/set_config_option`).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct AcpModelParams {
     pub context_window_override: Option<u64>,
     pub reasoning_effort: ReasoningEffort,
+    /// Dynamic ACP `session/set_config_option` overrides (e.g. `context`, `reasoning_effort`, `reasoning`, `fast`, `optimize_for`).
+    pub config_options: std::collections::BTreeMap<String, String>,
 }
 
 impl AcpSession {
@@ -383,13 +385,18 @@ impl AcpSession {
         };
 
         // Handshake Step 1: initialize
+        let client_capabilities = if runtime == AgentRuntime::CursorCli {
+            crate::runtimes::cursor_acp_client_capabilities()
+        } else {
+            json!({})
+        };
         let _init = session
             .call_rpc(
                 "initialize",
                 json!({
                     "protocolVersion": 1,
                     "clientInfo": { "name": "flock", "version": "0.2.0" },
-                    "clientCapabilities": {}
+                    "clientCapabilities": client_capabilities
                 }),
                 Duration::from_secs(12),
             )
@@ -418,8 +425,8 @@ impl AcpSession {
         session.session_id = session_id.clone();
 
         // Handshake Step 3: optional session/set_model + session/set_config_option
-        // NEVER blindly rewrite a user-selected parameterized modelId into an unadvertised variant;
-        // send the exact advertised modelId verbatim and fail loudly if rejected.
+        // NEVER blindly rewrite a user-selected modelId into an unadvertised variant;
+        // send the exact modelId verbatim and fail loudly if rejected.
         let mut model_id_has_reasoning_param = false;
         if let Some(m) = model
             .map(str::trim)
@@ -463,23 +470,33 @@ impl AcpSession {
             );
         }
 
-        // Standard ACP v1 configOptions: apply reasoning effort only when advertised and not already encoded in modelId
-        if !model_id_has_reasoning_param && model_params.reasoning_effort != ReasoningEffort::Auto {
+        // Apply explicit dynamic configOptions (e.g. context='1m', reasoning_effort='medium', reasoning='high', fast='true', optimize_for='intelligence')
+        for (config_id, value) in &model_params.config_options {
+            if let Err(err) = session.set_config_option(config_id, value).await {
+                session.terminate();
+                return Err(format!(
+                    "ACP_MODEL_ERROR: session/set_config_option('{config_id}'='{value}') failed for {:?}: {err}",
+                    runtime
+                ));
+            }
+            info!(
+                "Applied ACP config option '{}'='{}' to session {} for {:?}",
+                config_id, value, session_id, runtime
+            );
+        }
+
+        // Legacy fallback: apply reasoning_effort only when not already set explicitly via config_options or encoded in modelId
+        let has_explicit_reasoning = model_params.config_options.contains_key("reasoning_effort")
+            || model_params.config_options.contains_key("reasoning")
+            || model_params.config_options.contains_key("thought_level");
+        if !has_explicit_reasoning
+            && !model_id_has_reasoning_param
+            && model_params.reasoning_effort != ReasoningEffort::Auto
+        {
             if let Some((config_id, value)) =
                 resolve_acp_reasoning_config_option(&sess_res, model_params.reasoning_effort)
             {
-                if let Err(err) = session
-                    .call_rpc(
-                        "session/set_config_option",
-                        json!({
-                            "sessionId": session_id,
-                            "configId": config_id,
-                            "value": value
-                        }),
-                        Duration::from_secs(6),
-                    )
-                    .await
-                {
+                if let Err(err) = session.set_config_option(&config_id, &value).await {
                     session.terminate();
                     return Err(format!(
                         "ACP_MODEL_ERROR: session/set_config_option('{config_id}'='{value}') failed for {:?}: {err}",
@@ -502,6 +519,34 @@ impl AcpSession {
 
     pub fn is_alive(&self) -> bool {
         self.alive.load(Ordering::SeqCst)
+    }
+
+    /// Switches the model on an already-connected ACP session.
+    pub async fn set_model(&self, model_id: &str) -> Result<Value, String> {
+        self.call_rpc(
+            "session/set_model",
+            json!({
+                "sessionId": self.session_id,
+                "modelId": model_id
+            }),
+            Duration::from_secs(6),
+        )
+        .await
+    }
+
+    /// Updates a dynamic config option (e.g. `context`, `reasoning_effort`, `reasoning`, `fast`, `optimize_for`)
+    /// on an already-connected ACP session.
+    pub async fn set_config_option(&self, config_id: &str, value: &str) -> Result<Value, String> {
+        self.call_rpc(
+            "session/set_config_option",
+            json!({
+                "sessionId": self.session_id,
+                "configId": config_id,
+                "value": value
+            }),
+            Duration::from_secs(6),
+        )
+        .await
     }
 
     async fn call_rpc(
@@ -1453,6 +1498,7 @@ for line in sys.stdin:
             AcpModelParams {
                 context_window_override: Some(600_000),
                 reasoning_effort: ReasoningEffort::Medium,
+                config_options: Default::default(),
             },
             SandboxMode::AutoApprove,
             CoordinatorMode::Direct,
@@ -1511,6 +1557,7 @@ for line in sys.stdin:
             AcpModelParams {
                 context_window_override: None,
                 reasoning_effort: ReasoningEffort::High,
+                config_options: Default::default(),
             },
             SandboxMode::AutoApprove,
             CoordinatorMode::Direct,

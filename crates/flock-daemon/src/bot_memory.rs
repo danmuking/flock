@@ -2093,6 +2093,7 @@ mod tests {
             context_window: crate::protocol::default_context_window(),
             context_window_override: None,
             reasoning_effort: crate::protocol::ReasoningEffort::Auto,
+            model_config_values: Default::default(),
             steps: vec![],
             steps_total: 0,
             steps_has_more: false,

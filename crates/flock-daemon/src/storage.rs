@@ -133,6 +133,10 @@ impl Storage {
             [],
         );
         let _ = conn.execute("ALTER TABLE bots ADD COLUMN cli_session_id TEXT", []);
+        let _ = conn.execute(
+            "ALTER TABLE bots ADD COLUMN model_config_json TEXT NOT NULL DEFAULT '{}'",
+            [],
+        );
 
         conn.execute_batch(
             "
@@ -405,14 +409,16 @@ impl Storage {
             SandboxMode::Standard => "standard",
         };
         let deps_json = serde_json::to_string(&bot.depends_on).unwrap_or_else(|_| "[]".into());
+        let model_config_json =
+            serde_json::to_string(&bot.model_config_values).unwrap_or_else(|_| "{}".into());
         conn.execute(
             "
             INSERT INTO bots (
                 id, name, goal, runtime, model, sandbox_mode, coordinator_mode, status, summary,
                 parent_bot_id, depends_on_json,
                 repo_path, workdir, branch, is_worktree, preview_url, created_at, updated_at,
-                context_window_override, reasoning_effort
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20)
+                context_window_override, reasoning_effort, model_config_json
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
             ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name,
                 goal = excluded.goal,
@@ -431,7 +437,8 @@ impl Storage {
                 preview_url = excluded.preview_url,
                 updated_at = excluded.updated_at,
                 context_window_override = excluded.context_window_override,
-                reasoning_effort = excluded.reasoning_effort
+                reasoning_effort = excluded.reasoning_effort,
+                model_config_json = excluded.model_config_json
             ",
             params![
                 bot.id,
@@ -454,6 +461,7 @@ impl Storage {
                 bot.updated_at.to_rfc3339(),
                 bot.context_window_override.map(|v| v as i64),
                 bot.reasoning_effort.as_str(),
+                model_config_json,
             ],
         )
         .map_err(|e| format!("Failed to upsert bot: {e}"))?;
@@ -616,7 +624,7 @@ impl Storage {
                 SELECT id, name, goal, runtime, model, sandbox_mode, coordinator_mode, status, summary,
                        parent_bot_id, depends_on_json,
                        repo_path, workdir, branch, is_worktree, preview_url, created_at, updated_at,
-                       context_window_override, reasoning_effort
+                       context_window_override, reasoning_effort, model_config_json
                 FROM bots
                 ORDER BY created_at DESC
                 ",
@@ -641,6 +649,8 @@ impl Storage {
                     .and_then(|v| if v > 0 { Some(v as u64) } else { None });
                 let reasoning_effort_str: String =
                     row.get::<_, Option<String>>(19)?.unwrap_or_else(|| "auto".into());
+                let model_config_json: String =
+                    row.get::<_, Option<String>>(20)?.unwrap_or_else(|| "{}".into());
 
                 let runtime = AgentRuntime::from_str(&runtime_str);
                 let context_window = context_window_override.unwrap_or_else(|| {
@@ -690,6 +700,8 @@ impl Storage {
                     reasoning_effort: crate::protocol::ReasoningEffort::from_str(
                         &reasoning_effort_str,
                     ),
+                    model_config_values: serde_json::from_str(&model_config_json)
+                        .unwrap_or_default(),
                     steps: Vec::new(),
                     steps_total: 0,
                     steps_has_more: false,
@@ -2241,6 +2253,7 @@ mod tests {
             context_window: crate::protocol::default_context_window(),
             context_window_override: Some(400_000),
             reasoning_effort: crate::protocol::ReasoningEffort::High,
+            model_config_values: Default::default(),
             steps: vec![],
             steps_total: 0,
             steps_has_more: false,

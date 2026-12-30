@@ -586,6 +586,7 @@ export function useDaemon() {
       patch: {
         context_window?: number
         reasoning_effort?: 'auto' | 'low' | 'medium' | 'high' | 'max'
+        config_options?: Record<string, string>
       }
     ) => {
       const res = await apiFetch(`/api/bots/${botId}/model-config`, {
@@ -593,7 +594,10 @@ export function useDaemon() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(patch)
       })
-      if (!res.ok) throw new Error('Failed to update bot model config')
+      if (!res.ok) {
+        const body = (await res.json().catch(() => null)) as { error?: string } | null
+        throw new Error(body?.error || 'Failed to update bot model config')
+      }
       return (await res.json()) as BotState
     },
     [apiFetch]

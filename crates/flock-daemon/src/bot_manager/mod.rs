@@ -676,6 +676,7 @@ impl BotManager {
             context_window,
             context_window_override,
             reasoning_effort,
+            model_config_values: Default::default(),
             steps: initial_step.iter().cloned().collect(),
             steps_total: usize::from(initial_step.is_some()),
             steps_has_more: false,
@@ -1128,6 +1129,7 @@ impl BotManager {
                     let params = crate::acp_session::AcpModelParams {
                         context_window_override: entry.state.context_window_override,
                         reasoning_effort: entry.state.reasoning_effort,
+                        config_options: entry.state.model_config_values.clone(),
                     };
                     let digest_matches =
                         entry.mcp_digest.as_deref() == Some(current_mcp_digest.as_str());
@@ -1553,7 +1555,8 @@ impl BotManager {
     }
 
 
-    /// Updates a Bot's AI model and resets idle PTY/ACP sessions so the next turn uses the new model.
+    /// Updates a Bot's AI model. If an ACP session is currently alive, notifies it via
+    /// `session/set_model` and fails loudly if rejected; otherwise resets idle PTY/ACP sessions.
     pub async fn update_bot_model(
         &self,
         bot_id: &str,
@@ -1563,6 +1566,24 @@ impl BotManager {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"));
 
+        let live_acp = {
+            let map = self.bots.read().await;
+            let entry = map
+                .get(bot_id)
+                .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+            if entry.state.model != normalized {
+                entry.acp.clone().filter(|s| s.is_alive())
+            } else {
+                None
+            }
+        };
+
+        if let (Some(acp), Some(model_id)) = (live_acp, normalized.as_deref()) {
+            acp.set_model(model_id)
+                .await
+                .map_err(|e| format!("ACP_MODEL_ERROR: session/set_model('{model_id}') failed: {e}"))?;
+        }
+
         let snapshot = {
             let mut map = self.bots.write().await;
             let entry = map
@@ -1570,6 +1591,7 @@ impl BotManager {
                 .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
             if entry.state.model != normalized {
                 entry.state.model = normalized.clone();
+                entry.state.model_config_values.clear();
                 entry.state.context_window = entry.state.context_window_override.unwrap_or_else(
                     || {
                         crate::protocol::infer_context_window(
@@ -1579,7 +1601,7 @@ impl BotManager {
                     },
                 );
                 entry.state.updated_at = Utc::now();
-                // If not actively running, reset PTY & ACP so the next turn launches with the new model
+                // If not actively running, reset PTY & ACP so the next turn launches cleanly
                 if !entry.state.status.is_active() {
                     entry.pty = None;
                     if let Some(acp) = entry.acp.take() {
@@ -1597,13 +1619,49 @@ impl BotManager {
         Ok(snapshot)
     }
 
-    /// Updates a Bot's context window override (0 = Auto) and/or reasoning effort.
+    /// Updates a Bot's context window override (0 = Auto), reasoning effort, and/or dynamic ACP
+    /// `configOptions` (e.g. `context`, `reasoning_effort`, `reasoning`, `fast`, `optimize_for`).
+    /// For live ACP sessions, pushes `session/set_config_option` and fails loudly if rejected.
     pub async fn update_bot_model_config(
         &self,
         bot_id: &str,
         context_window: Option<u64>,
         reasoning_effort: Option<crate::protocol::ReasoningEffort>,
+        config_options: Option<std::collections::BTreeMap<String, String>>,
     ) -> Result<BotState, String> {
+        let mut applied_options: std::collections::BTreeMap<String, String> =
+            std::collections::BTreeMap::new();
+
+        if let Some(opts) = config_options {
+            let live_acp = {
+                let map = self.bots.read().await;
+                let entry = map
+                    .get(bot_id)
+                    .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+                entry.acp.clone().filter(|s| s.is_alive())
+            };
+
+            for (config_id, value) in opts {
+                let cid = config_id.trim().to_string();
+                let val = value.trim().to_string();
+                if cid.is_empty() || val.is_empty() {
+                    continue;
+                }
+                let mut effective_val = val.clone();
+                if let Some(ref acp) = live_acp {
+                    let res = acp.set_config_option(&cid, &val).await.map_err(|e| {
+                        format!(
+                            "ACP_MODEL_ERROR: session/set_config_option('{cid}'='{val}') failed: {e}"
+                        )
+                    })?;
+                    if let Some(current) = extract_current_config_option_value(&res, &cid) {
+                        effective_val = current;
+                    }
+                }
+                applied_options.insert(cid, effective_val);
+            }
+        }
+
         let snapshot = {
             let mut map = self.bots.write().await;
             let entry = map
@@ -1639,9 +1697,28 @@ impl BotManager {
                 }
             }
 
+            if !applied_options.is_empty() {
+                for (cid, val) in applied_options {
+                    if entry.state.model_config_values.get(&cid) != Some(&val) {
+                        if cid == "context" {
+                            if let Some(parsed_cw) = parse_context_option_tokens(&val) {
+                                entry.state.context_window = parsed_cw;
+                            }
+                        }
+                        entry.state.model_config_values.insert(cid, val);
+                        changed = true;
+                        acp_params_changed = true;
+                    }
+                }
+            }
+
             if changed {
                 entry.state.updated_at = Utc::now();
-                if acp_params_changed && !entry.state.status.is_active() {
+                // Only recycle idle sessions when there wasn't an active ACP session updated live
+                if acp_params_changed
+                    && !entry.state.status.is_active()
+                    && entry.acp.as_ref().is_none_or(|s| !s.is_alive())
+                {
                     entry.pty = None;
                     if let Some(acp) = entry.acp.take() {
                         acp.terminate();
@@ -3275,6 +3352,7 @@ impl BotManager {
                     context_window: crate::protocol::default_context_window(),
                     context_window_override: None,
                     reasoning_effort: crate::protocol::ReasoningEffort::Auto,
+                    model_config_values: Default::default(),
                     steps: vec![init_step.clone()],
                     steps_total: 1,
                     steps_has_more: false,
@@ -3648,4 +3726,40 @@ impl BotManager {
         });
     }
 }
+
+/// Extracts the authoritative `currentValue` returned by `session/set_config_option`
+/// (either directly at top-level or inside `configOptions` array matching `config_id`).
+pub(crate) fn extract_current_config_option_value(
+    res: &serde_json::Value,
+    config_id: &str,
+) -> Option<String> {
+    if let Some(s) = res.get("currentValue").and_then(|v| v.as_str()) {
+        return Some(s.to_string());
+    }
+    if let Some(arr) = res.get("configOptions").and_then(|v| v.as_array()) {
+        for opt in arr {
+            if opt.get("id").and_then(|v| v.as_str()) == Some(config_id) {
+                if let Some(s) = opt.get("currentValue").and_then(|v| v.as_str()) {
+                    return Some(s.to_string());
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Parses context window tokens from strings like `"300k"`, `"256K"`, `"1m"`, `"1M"`.
+pub(crate) fn parse_context_option_tokens(raw: &str) -> Option<u64> {
+    let s = raw.trim().to_ascii_lowercase();
+    if let Some(num) = s.strip_suffix('k') {
+        let val: f64 = num.trim().parse().ok()?;
+        Some((val * 1_000.0).round() as u64)
+    } else if let Some(num) = s.strip_suffix('m') {
+        let val: f64 = num.trim().parse().ok()?;
+        Some((val * 1_000_000.0).round() as u64)
+    } else {
+        s.parse::<u64>().ok()
+    }
+}
+
 

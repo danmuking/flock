@@ -92,6 +92,7 @@ pub fn window_bot_state(bot: &BotState, limit: usize) -> BotState {
         context_window: bot.context_window,
         context_window_override: bot.context_window_override,
         reasoning_effort: bot.reasoning_effort,
+        model_config_values: bot.model_config_values.clone(),
         steps: windowed_steps,
         steps_total: total.max(bot.steps_total),
         steps_has_more: start > 0 || bot.steps_has_more,

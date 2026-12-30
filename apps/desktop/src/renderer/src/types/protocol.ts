@@ -21,6 +21,27 @@ export type AgentRuntime =
   | 'shell'
   | 'simulated'
 
+export interface ModelConfigChoice {
+  value: string
+  name: string
+}
+
+export interface ModelConfigOption {
+  id: string
+  name: string
+  description?: string
+  category?: string
+  type: string
+  currentValue?: string
+  options: ModelConfigChoice[]
+}
+
+export interface ModelCapability {
+  value: string
+  name: string
+  configOptions: ModelConfigOption[]
+}
+
 export interface RuntimeInfo {
   id: AgentRuntime
   label: string
@@ -32,6 +53,7 @@ export interface RuntimeInfo {
   docs_url?: string | null
   models?: string[]
   models_source?: 'acp' | 'cli' | 'config' | 'fallback' | 'none'
+  model_capabilities?: ModelCapability[]
 }
 
 export interface WorkspaceGitInfo {
@@ -250,6 +272,7 @@ export interface BotState {
   context_window?: number
   context_window_override?: number | null
   reasoning_effort?: ReasoningEffort
+  model_config_values?: Record<string, string>
   steps: BotTimelineStep[]
   steps_total?: number
   steps_has_more?: boolean

@@ -43,6 +43,7 @@ interface BotSettingsPaneProps {
   onUpdateModelConfig: (patch: {
     context_window?: number
     reasoning_effort?: ReasoningEffort
+    config_options?: Record<string, string>
   }) => Promise<void>
   onUpdateSandbox: (mode: 'standard' | 'auto_approve') => Promise<void>
   onUpdateCoordinatorMode: (mode: CoordinatorMode) => Promise<void>

@@ -1273,10 +1273,14 @@ impl BotManager {
                 .checked_sub(std::time::Duration::from_millis(200))
                 .unwrap_or_else(std::time::Instant::now);
             let mut turn_result: Option<Result<serde_json::Value, String>> = None;
+            let acp_idle_timeout = std::time::Duration::from_secs(180);
+            let idle_sleep = tokio::time::sleep(acp_idle_timeout);
+            tokio::pin!(idle_sleep);
 
             loop {
                 tokio::select! {
                     maybe_ev = event_rx.recv() => {
+                        idle_sleep.as_mut().reset(tokio::time::Instant::now() + acp_idle_timeout);
                         match maybe_ev {
                             Some(AcpTurnEvent::ThoughtChunk(chunk)) => {
                                 thought_buf.push_str(&chunk);
@@ -1446,6 +1450,28 @@ impl BotManager {
                                 _ => {}
                             }
                         }
+                        break;
+                    }
+                    _ = &mut idle_sleep => {
+                        let waiting_for_user = {
+                            let map = manager.bots.read().await;
+                            map.get(&bot_id)
+                                .is_some_and(|e| e.state.status == BotStatus::NeedsInput)
+                        };
+                        if waiting_for_user {
+                            idle_sleep.as_mut().reset(tokio::time::Instant::now() + acp_idle_timeout);
+                            continue;
+                        }
+                        warn!("ACP session stalled for {}s on bot {bot_id}; terminating", acp_idle_timeout.as_secs());
+                        if let Some(entry) = manager.bots.write().await.get_mut(&bot_id) {
+                            if let Some(stale) = entry.acp.take() {
+                                stale.terminate();
+                            }
+                        }
+                        turn_result = Some(Err(format!(
+                            "ACP session stalled (no output for {}s) — terminated",
+                            acp_idle_timeout.as_secs()
+                        )));
                         break;
                     }
                 }
@@ -2692,6 +2718,8 @@ impl BotManager {
             }
             entry.state.status = BotStatus::Idle;
             entry.state.pending_approval = None;
+            entry.state.streaming_thought = None;
+            entry.state.streaming_reply = None;
             entry.state.summary = "Paused by user".to_string();
             entry.state.updated_at = Utc::now();
             let snapshot = entry.state.clone();

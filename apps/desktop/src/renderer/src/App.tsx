@@ -166,6 +166,7 @@ export const App: React.FC = () => {
   const [routinesOpen, setRoutinesOpen] = useState(false)
   const [jobsOpen, setJobsOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [confirmDeleteBotId, setConfirmDeleteBotId] = useState<string | null>(null)
   const [isMobile, setIsMobile] = useState<boolean>(() =>
     typeof window !== 'undefined'
       ? window.matchMedia('(max-width: 767px)').matches
@@ -384,18 +385,56 @@ export const App: React.FC = () => {
     createBot(req)
   }
 
+  const collectDescendantIds = useCallback(
+    (rootId: string): string[] => {
+      const ids: string[] = []
+      const seen = new Set<string>([rootId])
+      const queue = [rootId]
+      while (queue.length > 0) {
+        const parentId = queue.shift()!
+        for (const b of bots) {
+          if (b.parent_bot_id === parentId && !seen.has(b.id)) {
+            seen.add(b.id)
+            ids.push(b.id)
+            queue.push(b.id)
+          }
+        }
+      }
+      return ids
+    },
+    [bots]
+  )
+
+  const executeRemoveBot = useCallback(
+    (botId: string) => {
+      const descendantIds = collectDescendantIds(botId)
+      const removedSet = new Set<string>([botId, ...descendantIds])
+      setOpenedTaskIds((prev) => prev.filter((id) => !removedSet.has(id)))
+      setOpenTabIds((prev) => prev.filter((id) => !removedSet.has(id)))
+      if (selectedBotId && removedSet.has(selectedBotId)) {
+        const removed = bots.find((b) => b.id === botId)
+        const fallback =
+          (removed?.parent_bot_id
+            ? bots.find(
+                (b) => b.id === removed.parent_bot_id && !removedSet.has(b.id)
+              )
+            : null) ??
+          bots.find((b) => !removedSet.has(b.id) && !b.parent_bot_id) ??
+          bots.find((b) => !removedSet.has(b.id))
+        setSelectedBotId(fallback ? fallback.id : null)
+      }
+      removeBot(botId)
+    },
+    [bots, collectDescendantIds, removeBot, selectedBotId]
+  )
+
   const handleRemoveBot = (botId: string) => {
-    setOpenedTaskIds((prev) => prev.filter((id) => id !== botId))
-    setOpenTabIds((prev) => prev.filter((id) => id !== botId))
-    if (selectedBotId === botId) {
-      const removed = bots.find((b) => b.id === botId)
-      const fallback =
-        (removed?.parent_bot_id
-          ? bots.find((b) => b.id === removed.parent_bot_id)
-          : null) ?? bots.find((b) => b.id !== botId && !b.parent_bot_id) ?? bots.find((b) => b.id !== botId)
-      setSelectedBotId(fallback ? fallback.id : null)
+    const target = bots.find((b) => b.id === botId)
+    if (target && !target.parent_bot_id) {
+      setConfirmDeleteBotId(botId)
+      return
     }
-    removeBot(botId)
+    executeRemoveBot(botId)
   }
 
   const handleHideTaskFromSidebar = (taskId: string) => {
@@ -955,6 +994,68 @@ export const App: React.FC = () => {
           </React.Suspense>
         </ErrorBoundary>
       )}
+      {confirmDeleteBotId && (() => {
+        const target = bots.find((b) => b.id === confirmDeleteBotId)
+        if (!target) return null
+        const descendantCount = collectDescendantIds(target.id).length
+        return (
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="confirm-delete-bot-title"
+            onClick={() => setConfirmDeleteBotId(null)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') setConfirmDeleteBotId(null)
+            }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/35 p-4 backdrop-blur-[2px] dark:bg-black/70"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="flock-pop-in w-full max-w-sm rounded-2xl border border-black/[0.09] bg-white p-5 shadow-2xl dark:border-white/[0.1] dark:bg-[#111114]"
+            >
+              <h2
+                id="confirm-delete-bot-title"
+                className="text-sm font-semibold text-neutral-950 dark:text-neutral-100"
+              >
+                删除主 Bot
+              </h2>
+              <p className="mt-2 text-xs leading-relaxed text-neutral-600 dark:text-neutral-300">
+                确定要删除「<span className="font-medium text-neutral-950 dark:text-white">{target.name}</span>」吗？
+              </p>
+              {descendantCount > 0 ? (
+                <p className="mt-2 rounded-lg border border-rose-200/80 bg-rose-50/70 px-3 py-2 text-[11.5px] leading-relaxed text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200">
+                  将同时删除其下属的 <span className="font-semibold">{descendantCount}</span> 个子任务（Task），此操作不可撤销。
+                </p>
+              ) : (
+                <p className="mt-1.5 text-[11.5px] text-neutral-400 dark:text-neutral-500">
+                  此操作不可撤销。
+                </p>
+              )}
+              <div className="mt-4 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteBotId(null)}
+                  className="flock-press rounded-lg border border-black/[0.08] bg-white px-3 py-1.5 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-50 dark:border-white/[0.1] dark:bg-[#18181B] dark:text-neutral-200 dark:hover:bg-[#222226]"
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  autoFocus
+                  onClick={() => {
+                    const id = target.id
+                    setConfirmDeleteBotId(null)
+                    executeRemoveBot(id)
+                  }}
+                  className="flock-press rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-rose-700 dark:bg-rose-500 dark:hover:bg-rose-600"
+                >
+                  确认删除
+                </button>
+              </div>
+            </div>
+          </div>
+        )
+      })()}
     </div>
   )
 }

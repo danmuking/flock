@@ -1502,3 +1502,109 @@ async fn orca_dispatch_reuse_session_persistence_and_busy_conflict() {
     assert!(formatted.contains("flock_dispatch_send"));
     assert!(formatted.contains(&worker.id));
 }
+
+#[tokio::test]
+async fn remove_root_bot_cascades_to_descendant_tasks() {
+    let store = Arc::new(Storage::open_in_memory().unwrap());
+    let manager = BotManager::with_max_concurrency(store.clone(), 17420, 4);
+
+    let root = manager
+        .create_bot(CreateBotRequest {
+            name: Some("RootBot".into()),
+            goal: String::new(),
+            runtime: Some(AgentRuntime::Simulated),
+            model: None,
+            context_window: None,
+            reasoning_effort: None,
+            sandbox_mode: None,
+            coordinator_mode: None,
+            parent_bot_id: None,
+            depends_on: vec![],
+            repo_path: None,
+            preview_url: None,
+            command: None,
+            enable_cdp: Some(false),
+            node_id: None,
+        })
+        .await
+        .unwrap();
+
+    let child = manager
+        .create_bot(CreateBotRequest {
+            name: Some("ChildTask".into()),
+            goal: String::new(),
+            runtime: Some(AgentRuntime::Simulated),
+            model: None,
+            context_window: None,
+            reasoning_effort: None,
+            sandbox_mode: None,
+            coordinator_mode: None,
+            parent_bot_id: Some(root.id.clone()),
+            depends_on: vec![],
+            repo_path: None,
+            preview_url: None,
+            command: None,
+            enable_cdp: Some(false),
+            node_id: None,
+        })
+        .await
+        .unwrap();
+
+    let grandchild = manager
+        .create_bot(CreateBotRequest {
+            name: Some("GrandchildTask".into()),
+            goal: String::new(),
+            runtime: Some(AgentRuntime::Simulated),
+            model: None,
+            context_window: None,
+            reasoning_effort: None,
+            sandbox_mode: None,
+            coordinator_mode: None,
+            parent_bot_id: Some(child.id.clone()),
+            depends_on: vec![],
+            repo_path: None,
+            preview_url: None,
+            command: None,
+            enable_cdp: Some(false),
+            node_id: None,
+        })
+        .await
+        .unwrap();
+
+    let other = manager
+        .create_bot(CreateBotRequest {
+            name: Some("OtherRoot".into()),
+            goal: String::new(),
+            runtime: Some(AgentRuntime::Simulated),
+            model: None,
+            context_window: None,
+            reasoning_effort: None,
+            sandbox_mode: None,
+            coordinator_mode: None,
+            parent_bot_id: None,
+            depends_on: vec![],
+            repo_path: None,
+            preview_url: None,
+            command: None,
+            enable_cdp: Some(false),
+            node_id: None,
+        })
+        .await
+        .unwrap();
+
+    manager.remove_bot(&root.id).await.unwrap();
+
+    let remaining_ids: Vec<String> = manager.list_bots().await.into_iter().map(|b| b.id).collect();
+    assert!(!remaining_ids.contains(&root.id));
+    assert!(!remaining_ids.contains(&child.id));
+    assert!(!remaining_ids.contains(&grandchild.id));
+    assert!(remaining_ids.contains(&other.id));
+
+    let persisted_ids: Vec<String> = store
+        .load_all_bots()
+        .unwrap()
+        .into_iter()
+        .map(|b| b.id)
+        .collect();
+    assert_eq!(persisted_ids, vec![other.id]);
+}

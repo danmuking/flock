@@ -2510,12 +2510,46 @@ impl BotManager {
     }
 
     pub async fn remove_bot(&self, bot_id: &str) -> Result<(), String> {
-        let removed = {
+        let removed_entries = {
             let mut map = self.bots.write().await;
-            map.remove(bot_id)
+            if !map.contains_key(bot_id) {
+                return Err(format!("Bot not found: {bot_id}"));
+            }
+
+            // Collect bot_id and all recursive descendants via parent_bot_id (cycle-safe BFS).
+            let mut to_remove: Vec<String> = vec![bot_id.to_string()];
+            let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+            seen.insert(bot_id.to_string());
+            let mut idx = 0;
+            while idx < to_remove.len() {
+                let parent_id = to_remove[idx].clone();
+                idx += 1;
+                let children: Vec<String> = map
+                    .iter()
+                    .filter(|(id, entry)| {
+                        !seen.contains(*id)
+                            && entry.state.parent_bot_id.as_deref() == Some(parent_id.as_str())
+                    })
+                    .map(|(id, _)| id.clone())
+                    .collect();
+                for child_id in children {
+                    if seen.insert(child_id.clone()) {
+                        to_remove.push(child_id);
+                    }
+                }
+            }
+
+            // Remove children first, root last.
+            let mut entries = Vec::with_capacity(to_remove.len());
+            for id in to_remove.into_iter().rev() {
+                if let Some(entry) = map.remove(&id) {
+                    entries.push((id, entry));
+                }
+            }
+            entries
         };
 
-        if let Some(entry) = removed {
+        for (id, entry) in removed_entries {
             if let Some(acp) = entry.acp {
                 acp.terminate();
             }
@@ -2528,15 +2562,12 @@ impl BotManager {
                 entry.state.branch.as_deref(),
                 entry.state.is_worktree,
             );
-            let _ = self.storage.delete_bot(bot_id);
-            let _ = self.events.send(ServerEvent::BotRemoved {
-                bot_id: bot_id.to_string(),
-            });
-            self.schedule_queued_bots().await;
-            Ok(())
-        } else {
-            Err(format!("Bot not found: {bot_id}"))
+            let _ = self.storage.delete_bot(&id);
+            let _ = self.events.send(ServerEvent::BotRemoved { bot_id: id });
         }
+
+        self.schedule_queued_bots().await;
+        Ok(())
     }
 
 

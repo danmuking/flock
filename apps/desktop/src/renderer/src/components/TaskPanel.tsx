@@ -321,6 +321,15 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
         done.push(t)
       }
     }
+    const byNewest = (a: BotState, b: BotState) => {
+      const ta = Date.parse(a.updated_at || a.created_at || '') || 0
+      const tb = Date.parse(b.updated_at || b.created_at || '') || 0
+      return tb - ta
+    }
+    running.sort(byNewest)
+    review.sort(byNewest)
+    queued.sort(byNewest)
+    done.sort(byNewest)
     return { running, review, queued, done }
   }, [filteredTasks, reviewedIds])
 

@@ -1,50 +1,233 @@
 import { marked } from 'marked'
 
-export function sanitizeHtml(raw: string): string {
+const ALLOWED_TAGS = new Set([
+  'a', 'b', 'blockquote', 'br', 'code', 'del', 'div', 'em', 'h1', 'h2', 'h3', 'h4',
+  'h5', 'h6', 'hr', 'i', 'img', 'input', 'li', 'ol', 'p', 'pre', 's', 'span',
+  'strong', 'sub', 'sup', 'table', 'tbody', 'td', 'th', 'thead', 'tr', 'ul'
+])
+
+const DROP_WITH_CONTENT_TAGS = new Set([
+  'script', 'style', 'iframe', 'object', 'embed', 'form', 'textarea', 'select', 'button', 'noscript'
+])
+
+const ALLOWED_ATTRS: Record<string, Set<string>> = {
+  a: new Set(['href', 'title', 'target', 'rel']),
+  img: new Set(['src', 'alt', 'title', 'width', 'height']),
+  input: new Set(['type', 'checked', 'disabled']),
+  code: new Set(['class']),
+  th: new Set(['align']),
+  td: new Set(['align']),
+  ol: new Set(['start'])
+}
+
+function isSafeUrl(raw: string): boolean {
+  const val = raw.trim().replace(/[\u0000-\u0020]+/g, '').toLowerCase()
+  if (!val) return false
+  if (val.startsWith('javascript:') || val.startsWith('vbscript:') || val.startsWith('data:text/html')) {
+    return false
+  }
+  return true
+}
+
+function regexSanitizeFallback(raw: string): string {
   return raw
-    .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
-    .replace(/<(iframe|object|embed|form)[\s\S]*?>[\s\S]*?<\/\1>/gi, '')
-    .replace(/<(iframe|object|embed|meta|base)[^>]*\/?>/gi, '')
+    .replace(/<(script|style|iframe|object|embed|form|noscript)[\s\S]*?<\/\1>/gi, '')
+    .replace(/<(iframe|object|embed|meta|base|link)[^>]*\/?>/gi, '')
     .replace(/\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi, '')
-    .replace(/href\s*=\s*(['"])\s*javascript:[^'"]*\1/gi, 'href="#"')
-    .replace(/src\s*=\s*(['"])\s*javascript:[^'"]*\1/gi, '')
+    .replace(/href\s*=\s*(['"])\s*(?:javascript|vbscript|data:text\/html):[^'"]*\1/gi, 'href="#"')
+    .replace(/src\s*=\s*(['"])\s*(?:javascript|vbscript|data:text\/html):[^'"]*\1/gi, '')
+}
+
+/**
+ * Strict whitelist HTML sanitizer (uses DOMParser when available, with regex fallback
+ * for non-DOM environments).
+ */
+export function sanitizeHtml(raw: string): string {
+  if (!raw) return ''
+  if (typeof DOMParser === 'undefined') {
+    return regexSanitizeFallback(raw)
+  }
+  try {
+    const parser = new DOMParser()
+    const doc = parser.parseFromString(raw, 'text/html')
+
+    const cleanNode = (node: Node) => {
+      const children = Array.from(node.childNodes)
+      for (const child of children) {
+        if (child.nodeType === Node.COMMENT_NODE) {
+          node.removeChild(child)
+          continue
+        }
+        if (child.nodeType !== Node.ELEMENT_NODE) {
+          continue
+        }
+        const el = child as Element
+        const tag = el.tagName.toLowerCase()
+        if (DROP_WITH_CONTENT_TAGS.has(tag)) {
+          node.removeChild(el)
+          continue
+        }
+        if (!ALLOWED_TAGS.has(tag)) {
+          // Unwrap disallowed tag but keep sanitized text/children
+          cleanNode(el)
+          while (el.firstChild) {
+            node.insertBefore(el.firstChild, el)
+          }
+          node.removeChild(el)
+          continue
+        }
+        const allowedForTag = ALLOWED_ATTRS[tag]
+        for (const attr of Array.from(el.attributes)) {
+          const name = attr.name.toLowerCase()
+          if (name.startsWith('on') || !allowedForTag?.has(name)) {
+            el.removeAttribute(attr.name)
+            continue
+          }
+          if ((name === 'href' || name === 'src') && !isSafeUrl(attr.value)) {
+            el.removeAttribute(attr.name)
+            continue
+          }
+          if (tag === 'input' && name === 'type' && attr.value.toLowerCase() !== 'checkbox') {
+            el.removeAttribute(attr.name)
+            node.removeChild(el)
+            break
+          }
+        }
+        if (el.parentNode === node) {
+          cleanNode(el)
+        }
+      }
+    }
+
+    cleanNode(doc.body)
+    return doc.body.innerHTML
+  } catch {
+    return regexSanitizeFallback(raw)
+  }
 }
 
 export interface MarkdownBlock {
   type: 'prose' | 'code'
   content: string
   lang?: string
+  /** True when a fenced code block is still open (e.g. during live streaming). */
+  unclosed?: boolean
 }
 
 /**
- * Splits a Markdown string into prose segments and fenced code blocks so each code block
- * gets its own crisp header bar + 1-click Copy button (Orca / Cursor style).
+ * CommonMark-aligned line-by-line splitter supporting:
+ * - backtick (```) and tilde (~~~) fences
+ * - nested fences (opening fence length must be matched on close)
+ * - unclosed streaming fences (rendered smoothly as code blocks with `unclosed: true`)
  */
 export function splitMarkdownBlocks(text: string): MarkdownBlock[] {
   const blocks: MarkdownBlock[] = []
-  const fenceRegex = /```([a-zA-Z0-9_+-]*)\n([\s\S]*?)```/g
-  let lastIdx = 0
-  let match: RegExpExecArray | null
+  const normalized = text.replace(/\r\n/g, '\n')
+  const lines = normalized.split('\n')
 
-  while ((match = fenceRegex.exec(text)) !== null) {
-    if (match.index > lastIdx) {
-      const prose = text.slice(lastIdx, match.index).trim()
-      if (prose) blocks.push({ type: 'prose', content: prose })
+  let proseLines: string[] = []
+  let codeLines: string[] = []
+  let inFence = false
+  let fenceChar = ''
+  let fenceLen = 0
+  let fenceLang = 'text'
+
+  const flushProse = () => {
+    const prose = proseLines.join('\n').trim()
+    if (prose) {
+      blocks.push({ type: 'prose', content: prose })
     }
-    blocks.push({
-      type: 'code',
-      lang: match[1] || 'text',
-      content: match[2].replace(/\n$/, '')
-    })
-    lastIdx = match.index + match[0].length
+    proseLines = []
   }
 
-  if (lastIdx < text.length) {
-    const rest = text.slice(lastIdx).trim()
-    if (rest) blocks.push({ type: 'prose', content: rest })
+  for (const line of lines) {
+    if (!inFence) {
+      const openMatch = line.match(/^\s{0,3}(`{3,}|~{3,})([^\n]*)$/)
+      if (openMatch) {
+        const marker = openMatch[1]
+        const info = openMatch[2].trim().split(/\s+/)[0] || ''
+        // CommonMark: backtick fence info strings cannot contain backticks
+        if (marker[0] === '`' && openMatch[2].includes('`')) {
+          proseLines.push(line)
+          continue
+        }
+        flushProse()
+        inFence = true
+        fenceChar = marker[0]
+        fenceLen = marker.length
+        fenceLang = info || 'text'
+        codeLines = []
+        continue
+      }
+      proseLines.push(line)
+    } else {
+      const trimmedStart = line.replace(/^\s{0,3}/, '')
+      const closeMatch = trimmedStart.match(/^(`{3,}|~{3,})\s*$/)
+      if (
+        closeMatch &&
+        closeMatch[1][0] === fenceChar &&
+        closeMatch[1].length >= fenceLen
+      ) {
+        blocks.push({
+          type: 'code',
+          lang: fenceLang,
+          content: codeLines.join('\n'),
+          unclosed: false
+        })
+        inFence = false
+        codeLines = []
+        continue
+      }
+      codeLines.push(line)
+    }
+  }
+
+  if (inFence) {
+    blocks.push({
+      type: 'code',
+      lang: fenceLang,
+      content: codeLines.join('\n'),
+      unclosed: true
+    })
+  } else {
+    flushProse()
   }
 
   return blocks
+}
+
+const ALERT_TYPES: Record<string, { cls: string; label: string }> = {
+  NOTE: { cls: 'note', label: 'Note' },
+  TIP: { cls: 'tip', label: 'Tip' },
+  IMPORTANT: { cls: 'important', label: 'Important' },
+  WARNING: { cls: 'warning', label: 'Warning' },
+  CAUTION: { cls: 'caution', label: 'Caution' }
+}
+
+/**
+ * Converts GFM alert blockquotes (`> [!NOTE] ...`, `> [!WARNING] ...`, etc.)
+ * into semantic `.flock-alert` callout cards.
+ */
+export function transformGfmAlerts(html: string): string {
+  return html.replace(
+    /<blockquote>\s*<p>\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)\](?:<br\s*\/?>|\s)*([\s\S]*?)<\/blockquote>/gi,
+    (_full, rawKind: string, rest: string) => {
+      const meta = ALERT_TYPES[rawKind.toUpperCase()]
+      if (!meta) return _full
+      const trimmedRest = rest.trim()
+      const bodyHtml = trimmedRest ? `<p>${trimmedRest}` : ''
+      return `<div class="flock-alert flock-alert-${meta.cls}" role="note"><div class="flock-alert-title">${meta.label}</div>${bodyHtml}</div>`
+    }
+  )
+}
+
+/**
+ * Wraps rendered HTML tables with a hover Copy-table button handled via event delegation.
+ */
+export function wrapTablesWithCopyButton(html: string): string {
+  return html.replace(/<table>([\s\S]*?)<\/table>/gi, (full) => {
+    return `<div class="flock-table-wrap"><button type="button" class="flock-table-copy" data-copy-table="1" title="Copy table as TSV">Copy</button>${full}</div>`
+  })
 }
 
 const ARTIFACT_EXT_RE =
@@ -93,7 +276,9 @@ export function renderCachedMarkdownHtml(content: string, annotateArtifacts: boo
   }
   const rawHtml = marked.parse(content, { gfm: true, breaks: true })
   const safe = sanitizeHtml(typeof rawHtml === 'string' ? rawHtml : '')
-  const rendered = annotateArtifacts ? annotateArtifactCodeHtml(safe) : safe
+  const withAlerts = transformGfmAlerts(safe)
+  const withTables = wrapTablesWithCopyButton(withAlerts)
+  const rendered = annotateArtifacts ? annotateArtifactCodeHtml(withTables) : withTables
   const entryBytes = (key.length + rendered.length) * 2
   markdownHtmlCache.set(key, rendered)
   markdownHtmlCacheBytes += entryBytes

@@ -1,5 +1,5 @@
 import React, { Suspense, useMemo, useState } from 'react'
-import { Check, Copy, Loader2, WrapText } from 'lucide-react'
+import { Check, Copy, Eye, Hash, Loader2, WrapText } from 'lucide-react'
 import { renderCachedMarkdownHtml, splitMarkdownBlocks } from './markdownUtils'
 import { formatCodeLangLabel, highlightCode } from './codeHighlight'
 
@@ -11,15 +11,50 @@ const LARGE_CODE_LINE_THRESHOLD = 120
 const LARGE_CODE_CHAR_THRESHOLD = 6000
 const COLLAPSED_PREVIEW_LINES = 60
 
-const CopyableCodeBlock: React.FC<{ code: string; lang?: string }> = ({
-  code,
-  lang
-}) => {
+const NO_DEFAULT_LINE_NUM_LANGS = new Set([
+  'bash',
+  'sh',
+  'zsh',
+  'shell',
+  'console',
+  'diff',
+  'patch',
+  'text',
+  'txt',
+  'plaintext',
+  ''
+])
+
+function tableElementToTsv(table: HTMLTableElement): string {
+  const rows = Array.from(table.querySelectorAll('tr'))
+  return rows
+    .map((tr) =>
+      Array.from(tr.querySelectorAll('th, td'))
+        .map((cell) => (cell.textContent ?? '').replace(/\s+/g, ' ').trim())
+        .join('\t')
+    )
+    .join('\n')
+}
+
+const CopyableCodeBlock: React.FC<{
+  code: string
+  lang?: string
+  unclosed?: boolean
+}> = ({ code, lang, unclosed }) => {
+  const cleanLang = (lang ?? '').trim().toLowerCase()
+  const isPreviewable =
+    cleanLang === 'html' || cleanLang === 'htm' || cleanLang === 'svg'
+
+  const lines = useMemo(() => code.split('\n'), [code])
   const [copied, setCopied] = useState(false)
   const [expanded, setExpanded] = useState(false)
   const [wrapLines, setWrapLines] = useState(false)
+  const [showPreview, setShowPreview] = useState(false)
+  const [showLineNumbers, setShowLineNumbers] = useState(
+    () =>
+      lines.length >= 4 && !NO_DEFAULT_LINE_NUM_LANGS.has(cleanLang)
+  )
 
-  const lines = useMemo(() => code.split('\n'), [code])
   const isLarge =
     lines.length > LARGE_CODE_LINE_THRESHOLD ||
     code.length > LARGE_CODE_CHAR_THRESHOLD
@@ -29,11 +64,23 @@ const CopyableCodeBlock: React.FC<{ code: string; lang?: string }> = ({
     return preview.length > 3200 ? `${preview.slice(0, 3200)}\n…` : preview
   }, [code, isLarge, expanded, lines])
 
+  const displayLineCount = useMemo(
+    () => displayCode.split('\n').length,
+    [displayCode]
+  )
   const highlighted = useMemo(
     () => highlightCode(displayCode, lang),
     [displayCode, lang]
   )
   const langLabel = useMemo(() => formatCodeLangLabel(lang), [lang])
+
+  const previewSrcDoc = useMemo(() => {
+    if (!showPreview || !isPreviewable) return ''
+    if (cleanLang === 'svg') {
+      return `<!doctype html><html><body style="margin:0;padding:16px;display:flex;align-items:center;justify-content:center;background:#fff;">${code}</body></html>`
+    }
+    return code
+  }, [showPreview, isPreviewable, cleanLang, code])
 
   const handleCopy = () => {
     void navigator.clipboard?.writeText(code)
@@ -48,6 +95,12 @@ const CopyableCodeBlock: React.FC<{ code: string; lang?: string }> = ({
           <span className="font-mono text-[10.5px] font-medium tracking-wide text-neutral-600 dark:text-neutral-300">
             {langLabel}
           </span>
+          {unclosed && (
+            <span className="inline-flex items-center gap-1 rounded bg-sky-500/10 px-1.5 py-0.5 text-[9.5px] font-medium text-sky-600 dark:text-sky-400">
+              <Loader2 className="h-2.5 w-2.5 animate-spin" />
+              streaming…
+            </span>
+          )}
           {(isLarge || lines.length >= 8) && (
             <span className="rounded bg-black/[0.045] px-1.5 py-0.5 font-mono text-[9.5px] text-neutral-500 dark:bg-white/[0.06] dark:text-neutral-400">
               {lines.length} lines
@@ -55,18 +108,49 @@ const CopyableCodeBlock: React.FC<{ code: string; lang?: string }> = ({
           )}
         </div>
         <div className="flex items-center gap-1">
-          <button
-            type="button"
-            onClick={() => setWrapLines((v) => !v)}
-            title={wrapLines ? 'Disable line wrap' : 'Wrap long lines'}
-            className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-sans text-[10px] font-medium transition-colors ${
-              wrapLines
-                ? 'bg-black/[0.08] text-neutral-900 dark:bg-white/[0.12] dark:text-white'
-                : 'text-neutral-500 hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.08] dark:hover:text-neutral-100'
-            }`}
-          >
-            <WrapText className="h-2.5 w-2.5" />
-          </button>
+          {isPreviewable && !unclosed && (
+            <button
+              type="button"
+              onClick={() => setShowPreview((v) => !v)}
+              title={showPreview ? 'Show source' : 'Preview HTML / SVG'}
+              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-sans text-[10px] font-medium transition-colors ${
+                showPreview
+                  ? 'bg-sky-500/15 text-sky-700 dark:text-sky-300'
+                  : 'text-neutral-500 hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.08] dark:hover:text-neutral-100'
+              }`}
+            >
+              <Eye className="h-2.5 w-2.5" />
+              Preview
+            </button>
+          )}
+          {lines.length >= 2 && !showPreview && (
+            <button
+              type="button"
+              onClick={() => setShowLineNumbers((v) => !v)}
+              title={showLineNumbers ? 'Hide line numbers' : 'Show line numbers'}
+              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-sans text-[10px] font-medium transition-colors ${
+                showLineNumbers
+                  ? 'bg-black/[0.08] text-neutral-900 dark:bg-white/[0.12] dark:text-white'
+                  : 'text-neutral-500 hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.08] dark:hover:text-neutral-100'
+              }`}
+            >
+              <Hash className="h-2.5 w-2.5" />
+            </button>
+          )}
+          {!showPreview && (
+            <button
+              type="button"
+              onClick={() => setWrapLines((v) => !v)}
+              title={wrapLines ? 'Disable line wrap' : 'Wrap long lines'}
+              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-sans text-[10px] font-medium transition-colors ${
+                wrapLines
+                  ? 'bg-black/[0.08] text-neutral-900 dark:bg-white/[0.12] dark:text-white'
+                  : 'text-neutral-500 hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.08] dark:hover:text-neutral-100'
+              }`}
+            >
+              <WrapText className="h-2.5 w-2.5" />
+            </button>
+          )}
           <button
             type="button"
             onClick={handleCopy}
@@ -86,14 +170,39 @@ const CopyableCodeBlock: React.FC<{ code: string; lang?: string }> = ({
           </button>
         </div>
       </div>
-      <pre
-        className={`max-w-full overflow-x-auto px-3.5 py-3 font-mono text-[12px] leading-[1.6] text-neutral-800 dark:text-neutral-200 ${
-          wrapLines ? 'whitespace-pre-wrap break-words [overflow-wrap:anywhere]' : ''
-        }`}
-      >
-        <code dangerouslySetInnerHTML={{ __html: highlighted.html }} />
-      </pre>
-      {isLarge && (
+
+      {showPreview && isPreviewable ? (
+        <iframe
+          sandbox=""
+          srcDoc={previewSrcDoc}
+          title={`${langLabel} preview`}
+          className="h-64 w-full border-0 bg-white"
+        />
+      ) : (
+        <div className="flex max-w-full overflow-x-auto">
+          {showLineNumbers && !wrapLines && (
+            <div
+              aria-hidden="true"
+              className="select-none border-r border-black/[0.05] bg-black/[0.015] py-3 pl-3 pr-2.5 text-right font-mono text-[11.5px] leading-[1.6] text-neutral-400 dark:border-white/[0.06] dark:bg-white/[0.015] dark:text-neutral-600"
+            >
+              {Array.from({ length: displayLineCount }, (_, i) => (
+                <div key={i}>{i + 1}</div>
+              ))}
+            </div>
+          )}
+          <pre
+            className={`min-w-0 flex-1 px-3.5 py-3 font-mono text-[12px] leading-[1.6] text-neutral-800 dark:text-neutral-200 ${
+              wrapLines
+                ? 'whitespace-pre-wrap break-words [overflow-wrap:anywhere]'
+                : 'overflow-x-visible'
+            }`}
+          >
+            <code dangerouslySetInnerHTML={{ __html: highlighted.html }} />
+          </pre>
+        </div>
+      )}
+
+      {isLarge && !showPreview && (
         <button
           type="button"
           onClick={() => setExpanded((v) => !v)}
@@ -108,7 +217,6 @@ const CopyableCodeBlock: React.FC<{ code: string; lang?: string }> = ({
   )
 }
 
-
 export const MarkdownContent: React.FC<{
   text: string
   onOpenArtifact?: (target: string) => void
@@ -117,9 +225,28 @@ export const MarkdownContent: React.FC<{
   const annotateArtifacts = Boolean(onOpenArtifact)
 
   const handleContainerClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (!onOpenArtifact) return
     const targetEl = e.target as HTMLElement | null
     if (!targetEl) return
+
+    const copyBtn = targetEl.closest(
+      'button[data-copy-table="1"]'
+    ) as HTMLButtonElement | null
+    if (copyBtn) {
+      e.preventDefault()
+      const table = copyBtn
+        .closest('.flock-table-wrap')
+        ?.querySelector('table') as HTMLTableElement | null
+      if (table) {
+        void navigator.clipboard?.writeText(tableElementToTsv(table))
+        copyBtn.textContent = 'Copied'
+        window.setTimeout(() => {
+          copyBtn.textContent = 'Copy'
+        }, 1400)
+      }
+      return
+    }
+
+    if (!onOpenArtifact) return
     const anchor = targetEl.closest('a[href]') as HTMLAnchorElement | null
     if (anchor) {
       const href = anchor.getAttribute('href')?.trim()
@@ -156,7 +283,10 @@ export const MarkdownContent: React.FC<{
     >
       {blocks.map((block, idx) => {
         if (block.type === 'code') {
-          if ((block.lang ?? '').trim().toLowerCase() === 'mermaid') {
+          if (
+            (block.lang ?? '').trim().toLowerCase() === 'mermaid' &&
+            !block.unclosed
+          ) {
             return (
               <Suspense
                 key={idx}
@@ -176,14 +306,18 @@ export const MarkdownContent: React.FC<{
               key={idx}
               code={block.content}
               lang={block.lang}
+              unclosed={block.unclosed}
             />
           )
         }
-        const annotated = renderCachedMarkdownHtml(block.content, annotateArtifacts)
+        const annotated = renderCachedMarkdownHtml(
+          block.content,
+          annotateArtifacts
+        )
         return (
           <div
             key={idx}
-            className="min-w-0 max-w-full break-words text-[13.5px] leading-[1.65] text-neutral-800 [overflow-wrap:anywhere] dark:text-neutral-200 [&_a]:break-all [&_a]:cursor-pointer [&_a]:text-sky-600 [&_a]:decoration-sky-500/40 [&_a]:underline [&_a]:underline-offset-[3px] hover:[&_a]:decoration-sky-500 dark:[&_a]:text-sky-400 dark:[&_a]:decoration-sky-400/40 [&_blockquote]:my-2.5 [&_blockquote]:rounded-r-lg [&_blockquote]:border-l-[3px] [&_blockquote]:border-neutral-300/90 [&_blockquote]:bg-black/[0.02] [&_blockquote]:px-3.5 [&_blockquote]:py-1.5 [&_blockquote]:text-neutral-600 dark:[&_blockquote]:border-neutral-600/80 dark:[&_blockquote]:bg-white/[0.025] dark:[&_blockquote]:text-neutral-400 [&_code]:break-all [&_code]:rounded-md [&_code]:border [&_code]:border-black/[0.06] [&_code]:bg-black/[0.04] [&_code]:px-1.5 [&_code]:py-[1px] [&_code]:font-mono [&_code]:text-[11.5px] [&_code]:text-neutral-900 dark:[&_code]:border-white/[0.08] dark:[&_code]:bg-white/[0.07] dark:[&_code]:text-neutral-100 [&_h1]:mb-2 [&_h1]:mt-3 [&_h1]:border-b [&_h1]:border-black/[0.06] [&_h1]:pb-1.5 [&_h1]:text-[16px] [&_h1]:font-semibold [&_h1]:tracking-tight dark:[&_h1]:border-white/[0.08] [&_h2]:mb-1.5 [&_h2]:mt-2.5 [&_h2]:text-[14.5px] [&_h2]:font-semibold [&_h2]:tracking-tight [&_h3]:mb-1 [&_h3]:mt-2 [&_h3]:text-[13.5px] [&_h3]:font-semibold [&_hr]:my-3 [&_hr]:border-black/[0.07] dark:[&_hr]:border-white/[0.08] [&_li]:my-0.5 [&_li]:leading-[1.6] [&_ol]:my-1.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:marker:text-neutral-400 dark:[&_ol]:marker:text-neutral-500 [&_p:first-child]:mt-0 [&_p:last-child]:mb-0 [&_p]:my-1.5 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_strong]:font-semibold [&_strong]:text-neutral-950 dark:[&_strong]:text-white [&_table]:my-2.5 [&_table]:block [&_table]:w-max [&_table]:max-w-full [&_table]:overflow-x-auto [&_table]:rounded-lg [&_table]:border [&_table]:border-black/[0.08] [&_table]:border-collapse [&_table]:text-xs dark:[&_table]:border-white/[0.09] [&_tbody_tr:hover]:bg-black/[0.02] dark:[&_tbody_tr:hover]:bg-white/[0.025] [&_td]:border-t [&_td]:border-black/[0.06] [&_td]:px-3 [&_td]:py-1.5 dark:[&_td]:border-white/[0.07] [&_th]:bg-black/[0.03] [&_th]:px-3 [&_th]:py-1.5 [&_th]:text-left [&_th]:font-semibold [&_th]:text-neutral-700 dark:[&_th]:bg-white/[0.04] dark:[&_th]:text-neutral-200 [&_ul]:my-1.5 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:marker:text-neutral-400 dark:[&_ul]:marker:text-neutral-500"
+            className="flock-md-prose min-w-0 max-w-full break-words text-[13.5px] leading-[1.65] text-neutral-800 [overflow-wrap:anywhere] dark:text-neutral-200 [&_a]:break-all [&_a]:cursor-pointer [&_a]:text-sky-600 [&_a]:decoration-sky-500/40 [&_a]:underline [&_a]:underline-offset-[3px] hover:[&_a]:decoration-sky-500 dark:[&_a]:text-sky-400 dark:[&_a]:decoration-sky-400/40 [&_blockquote]:my-2.5 [&_blockquote]:rounded-r-lg [&_blockquote]:border-l-[3px] [&_blockquote]:border-neutral-300/90 [&_blockquote]:bg-black/[0.02] [&_blockquote]:px-3.5 [&_blockquote]:py-1.5 [&_blockquote]:text-neutral-600 dark:[&_blockquote]:border-neutral-600/80 dark:[&_blockquote]:bg-white/[0.025] dark:[&_blockquote]:text-neutral-400 [&_code]:break-all [&_code]:rounded-md [&_code]:border [&_code]:border-black/[0.06] [&_code]:bg-black/[0.04] [&_code]:px-1.5 [&_code]:py-[1px] [&_code]:font-mono [&_code]:text-[11.5px] [&_code]:text-neutral-900 dark:[&_code]:border-white/[0.08] dark:[&_code]:bg-white/[0.07] dark:[&_code]:text-neutral-100 [&_h1]:mb-2 [&_h1]:mt-3 [&_h1]:border-b [&_h1]:border-black/[0.06] [&_h1]:pb-1.5 [&_h1]:text-[16px] [&_h1]:font-semibold [&_h1]:tracking-tight dark:[&_h1]:border-white/[0.08] [&_h2]:mb-1.5 [&_h2]:mt-2.5 [&_h2]:text-[14.5px] [&_h2]:font-semibold [&_h2]:tracking-tight [&_h3]:mb-1 [&_h3]:mt-2 [&_h3]:text-[13.5px] [&_h3]:font-semibold [&_hr]:my-3 [&_hr]:border-black/[0.07] dark:[&_hr]:border-white/[0.08] [&_li]:my-0.5 [&_li]:leading-[1.6] [&_ol]:my-1.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_ol]:marker:text-neutral-400 dark:[&_ol]:marker:text-neutral-500 [&_p:first-child]:mt-0 [&_p:last-child]:mb-0 [&_p]:my-1.5 [&_pre]:max-w-full [&_pre]:overflow-x-auto [&_strong]:font-semibold [&_strong]:text-neutral-950 dark:[&_strong]:text-white [&_table]:block [&_table]:w-max [&_table]:max-w-full [&_table]:overflow-x-auto [&_table]:rounded-lg [&_table]:border [&_table]:border-black/[0.08] [&_table]:border-collapse [&_table]:text-xs dark:[&_table]:border-white/[0.09] [&_tbody_tr:hover]:bg-black/[0.02] dark:[&_tbody_tr:hover]:bg-white/[0.025] [&_td]:border-t [&_td]:border-black/[0.06] [&_td]:px-3 [&_td]:py-1.5 dark:[&_td]:border-white/[0.07] [&_th]:bg-black/[0.03] [&_th]:px-3 [&_th]:py-1.5 [&_th]:text-left [&_th]:font-semibold [&_th]:text-neutral-700 dark:[&_th]:bg-white/[0.04] dark:[&_th]:text-neutral-200 [&_ul]:my-1.5 [&_ul]:list-disc [&_ul]:pl-5 [&_ul]:marker:text-neutral-400 dark:[&_ul]:marker:text-neutral-500"
             dangerouslySetInnerHTML={{ __html: annotated }}
           />
         )

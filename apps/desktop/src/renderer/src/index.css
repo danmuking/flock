@@ -255,3 +255,144 @@ select:disabled {
   color: #7dd3fc;
 }
 
+/* GFM Callout / Alert cards */
+.flock-alert {
+  margin: 0.625rem 0;
+  border-radius: 0 0.625rem 0.625rem 0;
+  border-left: 3px solid #737373;
+  background: rgba(0, 0, 0, 0.025);
+  padding: 0.55rem 0.85rem;
+  font-size: 13px;
+}
+.flock-alert-title {
+  margin-bottom: 0.2rem;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+.flock-alert-note {
+  border-left-color: #0284c7;
+  background: rgba(2, 132, 199, 0.07);
+}
+.flock-alert-note .flock-alert-title {
+  color: #0369a1;
+}
+.flock-alert-tip {
+  border-left-color: #059669;
+  background: rgba(5, 150, 105, 0.07);
+}
+.flock-alert-tip .flock-alert-title {
+  color: #047857;
+}
+.flock-alert-important {
+  border-left-color: #7c3aed;
+  background: rgba(124, 58, 237, 0.07);
+}
+.flock-alert-important .flock-alert-title {
+  color: #6d28d9;
+}
+.flock-alert-warning {
+  border-left-color: #d97706;
+  background: rgba(217, 119, 6, 0.08);
+}
+.flock-alert-warning .flock-alert-title {
+  color: #b45309;
+}
+.flock-alert-caution {
+  border-left-color: #e11d48;
+  background: rgba(225, 29, 72, 0.08);
+}
+.flock-alert-caution .flock-alert-title {
+  color: #be123c;
+}
+
+.dark .flock-alert-note {
+  border-left-color: #38bdf8;
+  background: rgba(56, 189, 248, 0.1);
+}
+.dark .flock-alert-note .flock-alert-title {
+  color: #7dd3fc;
+}
+.dark .flock-alert-tip {
+  border-left-color: #34d399;
+  background: rgba(52, 211, 153, 0.1);
+}
+.dark .flock-alert-tip .flock-alert-title {
+  color: #6ee7b7;
+}
+.dark .flock-alert-important {
+  border-left-color: #a78bfa;
+  background: rgba(167, 139, 250, 0.11);
+}
+.dark .flock-alert-important .flock-alert-title {
+  color: #c4b5fd;
+}
+.dark .flock-alert-warning {
+  border-left-color: #fbbf24;
+  background: rgba(251, 191, 36, 0.1);
+}
+.dark .flock-alert-warning .flock-alert-title {
+  color: #fcd34d;
+}
+.dark .flock-alert-caution {
+  border-left-color: #fb7185;
+  background: rgba(251, 113, 133, 0.11);
+}
+.dark .flock-alert-caution .flock-alert-title {
+  color: #fda4af;
+}
+
+/* Copyable Markdown table wrapper */
+.flock-table-wrap {
+  position: relative;
+  margin: 0.625rem 0;
+  max-width: 100%;
+}
+.flock-table-copy {
+  position: absolute;
+  top: 0.35rem;
+  right: 0.35rem;
+  z-index: 2;
+  opacity: 0;
+  border-radius: 0.375rem;
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  background: rgba(255, 255, 255, 0.92);
+  padding: 0.125rem 0.45rem;
+  font-size: 10px;
+  font-weight: 500;
+  color: #525252;
+  cursor: pointer;
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+.flock-table-wrap:hover .flock-table-copy,
+.flock-table-copy:focus-visible {
+  opacity: 1;
+}
+.flock-table-copy:hover {
+  color: #171717;
+}
+.dark .flock-table-copy {
+  border-color: rgba(255, 255, 255, 0.12);
+  background: rgba(20, 20, 23, 0.92);
+  color: #a3a3a3;
+}
+.dark .flock-table-copy:hover {
+  color: #fafafa;
+}
+
+/* Task list checkboxes */
+.flock-md-prose input[type='checkbox'] {
+  width: 13px;
+  height: 13px;
+  margin-right: 0.45rem;
+  vertical-align: -2px;
+  border-radius: 3px;
+  accent-color: #059669;
+  cursor: default;
+}
+.dark .flock-md-prose input[type='checkbox'] {
+  accent-color: #34d399;
+}
+
+

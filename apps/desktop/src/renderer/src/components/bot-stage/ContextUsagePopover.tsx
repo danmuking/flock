@@ -18,6 +18,7 @@ interface ContextUsagePopoverProps {
   activeOverride: number
   activeEffort: ReasoningEffort
   nativeEffortSupported: boolean
+  availableModels?: string[]
   fmt: (n: number) => string
   onUpdateModel?: (model: string | null) => Promise<void>
   onUpdateModelConfig: (patch: {
@@ -38,6 +39,7 @@ export const ContextUsagePopover: React.FC<ContextUsagePopoverProps> = ({
   activeOverride,
   activeEffort,
   nativeEffortSupported,
+  availableModels = [],
   fmt,
   onUpdateModel,
   onUpdateModelConfig,
@@ -173,14 +175,18 @@ export const ContextUsagePopover: React.FC<ContextUsagePopoverProps> = ({
 
         <details className="mt-2 border-t border-black/[0.06] pt-2 dark:border-white/[0.08]">
           <summary className="cursor-pointer select-none list-none text-[11px] font-medium text-neutral-400 transition-colors hover:text-neutral-700 dark:text-neutral-500 dark:hover:text-neutral-200">
-            调整窗口上限 / 推理强度 (
-            {activeOverride === 0 ? `Auto · ${fmt(cap)}` : fmt(activeOverride)})
+            {nativeEffortSupported
+              ? '调整窗口上限 / 推理强度'
+              : '调整压缩阈值'}{' '}
+            ({activeOverride === 0 ? `Auto · ${fmt(cap)}` : fmt(activeOverride)})
           </summary>
           <div className="mt-2.5 flex flex-col gap-2.5">
             <div className="flex flex-col gap-1">
               <div className="flex items-center justify-between text-[10.5px]">
                 <span className="font-medium text-neutral-700 dark:text-neutral-300">
-                  Context Window
+                  {nativeEffortSupported
+                    ? 'Context Window'
+                    : '自动压缩阈值（Flock 本地）'}
                 </span>
                 <span className="font-mono text-[10px] text-neutral-400">
                   {activeOverride === 0 ? `Auto (${fmt(cap)})` : fmt(activeOverride)}
@@ -220,61 +226,55 @@ export const ContextUsagePopover: React.FC<ContextUsagePopoverProps> = ({
               </div>
             </div>
 
-            <div className="flex flex-col gap-1">
-              <div className="flex items-center justify-between text-[10.5px]">
-                <span className="font-medium text-neutral-700 dark:text-neutral-300">
-                  Reasoning Effort
-                </span>
-                <span className="font-mono text-[10px] text-neutral-400">
-                  {nativeEffortSupported
-                    ? bot.runtime === 'claude_code'
-                      ? '--effort'
-                      : bot.runtime === 'codex'
-                        ? 'codex config'
-                        : 'ACP'
-                    : 'CLI default'}
-                </span>
-              </div>
-              <div className="flex flex-wrap gap-1">
-                {REASONING_EFFORT_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.value}
-                    type="button"
-                    title={opt.description}
-                    onClick={() => {
-                      void onUpdateModelConfig({ reasoning_effort: opt.value })
-                        .then(() =>
-                          onToast(
-                            nativeEffortSupported || opt.value === 'auto'
-                              ? `Reasoning effort: ${opt.label}`
-                              : `Saved effort (${opt.label}) — ${bot.runtime.replace('_', ' ')} uses model default`
+            {nativeEffortSupported && (
+              <div className="flex flex-col gap-1">
+                <div className="flex items-center justify-between text-[10.5px]">
+                  <span className="font-medium text-neutral-700 dark:text-neutral-300">
+                    Reasoning Effort
+                  </span>
+                  <span className="font-mono text-[10px] text-neutral-400">
+                    {bot.runtime === 'claude_code' ? '--effort' : 'codex config'}
+                  </span>
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {REASONING_EFFORT_OPTIONS.map((opt) => (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      title={opt.description}
+                      onClick={() => {
+                        void onUpdateModelConfig({ reasoning_effort: opt.value })
+                          .then(() =>
+                            onToast(`Reasoning effort: ${opt.label}`)
                           )
-                        )
-                        .catch((err) =>
-                          onToast(
-                            err instanceof Error
-                              ? err.message
-                              : 'Failed to update reasoning effort'
+                          .catch((err) =>
+                            onToast(
+                              err instanceof Error
+                                ? err.message
+                                : 'Failed to update reasoning effort'
+                            )
                           )
-                        )
-                    }}
-                    className={`rounded-md px-2 py-0.5 text-[10px] transition-colors ${
-                      activeEffort === opt.value
-                        ? 'bg-neutral-950 font-medium text-white dark:bg-neutral-100 dark:text-neutral-950'
-                        : 'border border-black/[0.08] bg-[#FAFAFA] text-neutral-600 hover:text-neutral-950 dark:border-white/[0.08] dark:bg-[#0F0F12] dark:text-neutral-300 dark:hover:text-white'
-                    }`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
+                      }}
+                      className={`rounded-md px-2 py-0.5 text-[10px] transition-colors ${
+                        activeEffort === opt.value
+                          ? 'bg-neutral-950 font-medium text-white dark:bg-neutral-100 dark:text-neutral-950'
+                          : 'border border-black/[0.08] bg-[#FAFAFA] text-neutral-600 hover:text-neutral-950 dark:border-white/[0.08] dark:bg-[#0F0F12] dark:text-neutral-300 dark:hover:text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
+            )}
 
             {onUpdateModel &&
               bot.model &&
               (() => {
                 const fastVal = getModelFastParam(bot.model)
                 if (fastVal === null) return null
+                const nextModel = setModelFastParam(bot.model, !fastVal)
+                if (!availableModels.includes(nextModel)) return null
                 return (
                   <div className="flex items-center justify-between border-t border-black/[0.05] pt-2 dark:border-white/[0.06]">
                     <div className="flex flex-col">
@@ -288,7 +288,6 @@ export const ContextUsagePopover: React.FC<ContextUsagePopoverProps> = ({
                     <button
                       type="button"
                       onClick={() => {
-                        const nextModel = setModelFastParam(bot.model!, !fastVal)
                         void onUpdateModel(nextModel)
                           .then(() =>
                             onToast(`Fast mode: ${!fastVal ? 'ON' : 'OFF'}`)

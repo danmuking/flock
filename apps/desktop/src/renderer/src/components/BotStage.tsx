@@ -2490,6 +2490,10 @@ export const BotStage: React.FC<BotStageProps> = ({
                                 activeOverride={activeOverride}
                                 activeEffort={activeEffort}
                                 nativeEffortSupported={nativeEffortSupported}
+                                availableModels={getModelsForRuntime(
+                                  bot.runtime,
+                                  runtimes
+                                )}
                                 fmt={fmt}
                                 onUpdateModel={onUpdateModel}
                                 onUpdateModelConfig={onUpdateModelConfig}

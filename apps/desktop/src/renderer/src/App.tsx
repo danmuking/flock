@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Moon, Plus, Settings, Sun } from 'lucide-react'
 import { useDaemon } from './hooks/useDaemon'
 import { useSettings } from './hooks/useSettings'
@@ -253,14 +253,19 @@ export const App: React.FC = () => {
     })
   }, [bots])
 
-  const selectSession = (id: string) => {
-    const target = bots.find((b) => b.id === id)
-    if (target?.parent_bot_id) {
-      setOpenedTaskIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
-    }
-    setOpenTabIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
-    setSelectedBotId(id)
-  }
+  const selectSession = useCallback(
+    (id: string) => {
+      const target = bots.find((b) => b.id === id)
+      startTransition(() => {
+        if (target?.parent_bot_id) {
+          setOpenedTaskIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
+        }
+        setOpenTabIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
+        setSelectedBotId(id)
+      })
+    },
+    [bots]
+  )
 
   const handleCloseTab = (tabId: string) => {
     setOpenTabIds((prev) => {

@@ -238,7 +238,7 @@ type StatusBucket = 'running' | 'review' | 'queued' | 'done'
  * - Clicking any task immediately opens its full conversation in the center stage
  *   and pins it into the left sidebar tree under its parent Bot.
  */
-export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
+const TasksInspectorPaneInner: React.FC<TasksInspectorPaneProps> = ({
   parentBot,
   activeBotId,
   tasks,
@@ -321,21 +321,29 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
         done.push(t)
       }
     }
-    const getLastQuestionTs = (bot: BotState): number => {
+    const qTsById = new Map<string, number>()
+    const createdTsById = new Map<string, number>()
+    for (const bot of filteredTasks) {
+      const created = Date.parse(bot.created_at || '') || 0
+      createdTsById.set(bot.id, created)
+      let qTs = created
       for (let i = bot.steps.length - 1; i >= 0; i--) {
         const s = bot.steps[i]
         if (s.kind === 'user') {
           const ts = Date.parse(s.timestamp || '')
-          if (Number.isFinite(ts)) return ts
+          if (Number.isFinite(ts)) {
+            qTs = ts
+            break
+          }
         }
       }
-      return Date.parse(bot.created_at || '') || 0
+      qTsById.set(bot.id, qTs)
     }
     const byNewest = (a: BotState, b: BotState) => {
-      const ta = getLastQuestionTs(a)
-      const tb = getLastQuestionTs(b)
+      const ta = qTsById.get(a.id) ?? 0
+      const tb = qTsById.get(b.id) ?? 0
       if (tb !== ta) return tb - ta
-      return (Date.parse(b.created_at || '') || 0) - (Date.parse(a.created_at || '') || 0)
+      return (createdTsById.get(b.id) ?? 0) - (createdTsById.get(a.id) ?? 0)
     }
     running.sort(byNewest)
     review.sort(byNewest)
@@ -481,6 +489,11 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
                 <div
                   onClick={() => onOpenFullTask(task.id)}
                   title="Open task in full view (pins to left sidebar tree)"
+                  style={{
+                    contentVisibility: 'auto',
+                    containIntrinsicSize: '0 36px',
+                    contain: 'layout paint style'
+                  }}
                   className={`group flex cursor-pointer justify-between gap-2 rounded-lg px-2 transition-colors ${
                     isDoneRow ? 'items-center py-1.5' : 'items-start py-2'
                   } ${
@@ -839,3 +852,5 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
     </div>
   )
 }
+
+export const TasksInspectorPane = React.memo(TasksInspectorPaneInner)

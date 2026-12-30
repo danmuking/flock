@@ -1552,22 +1552,32 @@ const BotStageInner: React.FC<BotStageProps> = ({
   }, [bot, bots])
 
   const childTasks = useMemo(() => {
+    const childrenByParent = new Map<string, BotState[]>()
+    for (const b of bots) {
+      const pid = b.parent_bot_id
+      if (!pid) continue
+      const list = childrenByParent.get(pid)
+      if (list) {
+        list.push(b)
+      } else {
+        childrenByParent.set(pid, [b])
+      }
+    }
     const descendants: BotState[] = []
     const queue = [rootBot.id]
     const visited = new Set<string>([rootBot.id])
-    while (queue.length > 0) {
-      const currentId = queue.shift()!
-      for (const b of bots) {
-        if (b.parent_bot_id === currentId && !visited.has(b.id)) {
-          visited.add(b.id)
-          descendants.push(b)
-          queue.push(b.id)
+    for (let qi = 0; qi < queue.length; qi++) {
+      const children = childrenByParent.get(queue[qi])
+      if (!children) continue
+      for (const child of children) {
+        if (!visited.has(child.id)) {
+          visited.add(child.id)
+          descendants.push(child)
+          queue.push(child.id)
         }
       }
     }
-    return descendants.sort(
-      (a, b) => Date.parse(a.created_at) - Date.parse(b.created_at)
-    )
+    return descendants
   }, [bots, rootBot.id])
 
   const openTabs = useMemo(() => {

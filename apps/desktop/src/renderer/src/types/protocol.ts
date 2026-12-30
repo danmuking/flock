@@ -197,9 +197,8 @@ export type ReasoningEffort = 'auto' | 'low' | 'medium' | 'high' | 'max'
 
 export const CONTEXT_WINDOW_PRESETS: Array<{ value: number; label: string }> = [
   { value: 0, label: 'Auto' },
-  { value: 128_000, label: '128k' },
-  { value: 200_000, label: '200k' },
-  { value: 400_000, label: '400k' },
+  { value: 300_000, label: '300k' },
+  { value: 600_000, label: '600k' },
   { value: 1_000_000, label: '1M' }
 ]
 

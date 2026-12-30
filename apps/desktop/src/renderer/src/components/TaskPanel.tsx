@@ -321,10 +321,21 @@ export const TasksInspectorPane: React.FC<TasksInspectorPaneProps> = ({
         done.push(t)
       }
     }
+    const getLastQuestionTs = (bot: BotState): number => {
+      for (let i = bot.steps.length - 1; i >= 0; i--) {
+        const s = bot.steps[i]
+        if (s.kind === 'user') {
+          const ts = Date.parse(s.timestamp || '')
+          if (Number.isFinite(ts)) return ts
+        }
+      }
+      return Date.parse(bot.created_at || '') || 0
+    }
     const byNewest = (a: BotState, b: BotState) => {
-      const ta = Date.parse(a.updated_at || a.created_at || '') || 0
-      const tb = Date.parse(b.updated_at || b.created_at || '') || 0
-      return tb - ta
+      const ta = getLastQuestionTs(a)
+      const tb = getLastQuestionTs(b)
+      if (tb !== ta) return tb - ta
+      return (Date.parse(b.created_at || '') || 0) - (Date.parse(a.created_at || '') || 0)
     }
     running.sort(byNewest)
     review.sort(byNewest)

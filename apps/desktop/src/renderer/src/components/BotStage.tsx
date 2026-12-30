@@ -636,14 +636,18 @@ export const BotStage: React.FC<BotStageProps> = ({
         return
       }
       if (window.flockNative?.openPath) {
-        flashToast(`Opening external file in system app: ${cleaned}`)
         void window.flockNative.openPath(cleaned).then((errMsg) => {
-          if (errMsg) {
-            flashToast(`Unable to open external file: ${errMsg}`)
+          if (!errMsg) return
+          if (errMsg.startsWith('FILE_NOT_LOCAL:')) {
+            // Path does not exist on this desktop (e.g. remote Hub/node file) — try reading via daemon API
+            openFileTab(cleaned, true)
+            flashToast(`本机未找到该路径，正在尝试从远端读取：${cleaned}`)
+            return
           }
+          flashToast(`Unable to open external file: ${errMsg}`)
         })
       } else {
-        flashToast(`File is outside this Bot's workspace: ${cleaned}`)
+        openFileTab(cleaned, true)
       }
       return
     }

@@ -275,7 +275,11 @@ ipcMain.handle('flock:open-path', async (_event, targetPath: string) => {
   if (typeof targetPath !== 'string' || !targetPath.trim()) {
     return 'Invalid path'
   }
-  return shell.openPath(targetPath.trim())
+  const target = targetPath.trim()
+  if (!existsSync(target)) {
+    return `FILE_NOT_LOCAL:${target}`
+  }
+  return shell.openPath(target)
 })
 
 ipcMain.handle(

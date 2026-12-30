@@ -1018,7 +1018,14 @@ export const BotStage: React.FC<BotStageProps> = ({
 
   const attachFiles = async (files: FileList | File[]) => {
     const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
-    const incoming = Array.from(files).filter((f) => f && f.size > 0)
+    const incoming = Array.from(files).filter((f) => {
+      if (!f) return false
+      if (f.size > 0) return true
+      const localPath =
+        window.flockNative?.getPathForFile?.(f) ||
+        ((f as File & { path?: string }).path ?? '')
+      return Boolean(localPath && window.flockNative?.readLocalFile)
+    })
     if (incoming.length === 0) return
 
     const accepted: File[] = []
@@ -1087,36 +1094,48 @@ export const BotStage: React.FC<BotStageProps> = ({
           const uploadMime =
             file.type || (isImage ? 'image/png' : 'application/octet-stream')
 
-          try {
-            dataUrl = await new Promise<string>((resolve, reject) => {
-              const reader = new FileReader()
-              reader.onload = () => resolve(String(reader.result || ''))
-              reader.onerror = () =>
-                reject(
-                  new Error(
-                    reader.error?.message
-                      ? `Failed to read file: ${reader.error.message}`
-                      : 'Failed to read file'
+          const localPath =
+            window.flockNative?.getPathForFile?.(file) ||
+            ((file as File & { path?: string }).path ?? '')
+
+          const readFromNative = async () => {
+            if (!localPath || !window.flockNative?.readLocalFile) {
+              throw new Error('Failed to read file')
+            }
+            const nativeRes = await window.flockNative.readLocalFile(localPath)
+            base64 = nativeRes.base64
+            uploadName = nativeRes.filename || uploadName
+            uploadSize = nativeRes.size
+            if (isImage && uploadSize <= INLINE_DATA_URL_MAX_BYTES) {
+              dataUrl = `data:${uploadMime};base64,${base64}`
+            }
+          }
+
+          if (file.size === 0 && localPath && window.flockNative?.readLocalFile) {
+            await readFromNative()
+          } else {
+            try {
+              dataUrl = await new Promise<string>((resolve, reject) => {
+                const reader = new FileReader()
+                reader.onload = () => resolve(String(reader.result || ''))
+                reader.onerror = () =>
+                  reject(
+                    new Error(
+                      reader.error?.message
+                        ? `Failed to read file: ${reader.error.message}`
+                        : 'Failed to read file'
+                    )
                   )
-                )
-              reader.readAsDataURL(file)
-            })
-            const commaIdx = dataUrl.indexOf(',')
-            base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl
-          } catch (readErr) {
-            const localPath =
-              window.flockNative?.getPathForFile?.(file) ||
-              ((file as File & { path?: string }).path ?? '')
-            if (localPath && window.flockNative?.readLocalFile) {
-              const nativeRes = await window.flockNative.readLocalFile(localPath)
-              base64 = nativeRes.base64
-              uploadName = nativeRes.filename || uploadName
-              uploadSize = nativeRes.size
-              if (isImage && uploadSize <= INLINE_DATA_URL_MAX_BYTES) {
-                dataUrl = `data:${uploadMime};base64,${base64}`
+                reader.readAsDataURL(file)
+              })
+              const commaIdx = dataUrl.indexOf(',')
+              base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl
+            } catch (readErr) {
+              if (localPath && window.flockNative?.readLocalFile) {
+                await readFromNative()
+              } else {
+                throw readErr
               }
-            } else {
-              throw readErr
             }
           }
 
@@ -1189,27 +1208,16 @@ export const BotStage: React.FC<BotStageProps> = ({
 
   const handleComposerPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const items = Array.from(e.clipboardData?.items ?? [])
-    let skippedDir = false
     let pastedFiles = items
       .filter((item) => item.kind === 'file')
-      .map((item) => {
-        const entry = item.webkitGetAsEntry?.()
-        if (entry?.isDirectory) {
-          skippedDir = true
-          return null
-        }
-        return item.getAsFile()
-      })
+      .map((item) => item.getAsFile())
       .filter((f): f is File => f !== null)
-    if (pastedFiles.length === 0 && !skippedDir && e.clipboardData?.files?.length) {
+    if (pastedFiles.length === 0 && e.clipboardData?.files?.length) {
       pastedFiles = Array.from(e.clipboardData.files)
     }
     if (pastedFiles.length > 0) {
       e.preventDefault()
       void attachFiles(pastedFiles)
-    } else if (skippedDir) {
-      e.preventDefault()
-      flashToast('Folders cannot be attached as a file')
     }
   }
 

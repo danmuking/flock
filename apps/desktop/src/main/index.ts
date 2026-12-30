@@ -304,7 +304,7 @@ ipcMain.handle('flock:read-local-file', async (_event, filePath: string) => {
   }
   const st = statSync(target)
   if (st.isDirectory()) {
-    throw new Error('Folders cannot be attached as a file')
+    throw new Error(`Cannot attach folder "${basename(target)}" as a file`)
   }
   if (st.size === 0) {
     throw new Error(`"${basename(target)}" is empty`)

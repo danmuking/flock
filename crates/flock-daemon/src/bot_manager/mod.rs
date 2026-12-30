@@ -1020,10 +1020,14 @@ impl BotManager {
             let current_mcp_digest = crate::extensions::compute_mcp_digest(&filtered_mcp);
 
             // 1. Reuse existing live persistent ACP session if alive AND MCP digest unchanged
-            let (existing, coordinator_mode) = {
+            let (existing, coordinator_mode, model_params) = {
                 let mut map = manager.bots.write().await;
                 if let Some(entry) = map.get_mut(&bot_id) {
                     let mode = entry.state.coordinator_mode;
+                    let params = crate::acp_session::AcpModelParams {
+                        context_window_override: entry.state.context_window_override,
+                        reasoning_effort: entry.state.reasoning_effort,
+                    };
                     let digest_matches =
                         entry.mcp_digest.as_deref() == Some(current_mcp_digest.as_str());
                     let live = if let Some(s) = entry.acp.clone() {
@@ -1045,9 +1049,13 @@ impl BotManager {
                     } else {
                         None
                     };
-                    (live, mode)
+                    (live, mode, params)
                 } else {
-                    (None, CoordinatorMode::Direct)
+                    (
+                        None,
+                        CoordinatorMode::Direct,
+                        crate::acp_session::AcpModelParams::default(),
+                    )
                 }
             };
 
@@ -1057,6 +1065,7 @@ impl BotManager {
                     &bot_id,
                     runtime.clone(),
                     model.as_deref(),
+                    model_params,
                     sandbox_mode,
                     coordinator_mode,
                     &workdir,
@@ -1500,7 +1509,7 @@ impl BotManager {
                 .get_mut(bot_id)
                 .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
             let mut changed = false;
-            let mut effort_changed = false;
+            let mut acp_params_changed = false;
 
             if let Some(cw) = context_window {
                 let next_override = if cw == 0 {
@@ -1517,6 +1526,7 @@ impl BotManager {
                         )
                     });
                     changed = true;
+                    acp_params_changed = true;
                 }
             }
 
@@ -1524,13 +1534,13 @@ impl BotManager {
                 if entry.state.reasoning_effort != effort {
                     entry.state.reasoning_effort = effort;
                     changed = true;
-                    effort_changed = true;
+                    acp_params_changed = true;
                 }
             }
 
             if changed {
                 entry.state.updated_at = Utc::now();
-                if effort_changed && !entry.state.status.is_active() {
+                if acp_params_changed && !entry.state.status.is_active() {
                     entry.pty = None;
                     if let Some(acp) = entry.acp.take() {
                         acp.terminate();

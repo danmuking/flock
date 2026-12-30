@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot};
 use tracing::info;
 
-use crate::protocol::{AgentRuntime, CoordinatorMode, SandboxMode};
+use crate::protocol::{AgentRuntime, CoordinatorMode, ReasoningEffort, SandboxMode};
 use crate::sandbox::build_std_command;
 
 /// Unified transport classification for Flock's Agent Transport Router (Orca-aligned).
@@ -132,14 +132,23 @@ pub struct AcpSession {
     pending_permission: PendingPermissionSlot,
 }
 
+/// Optional per-Bot model parameter overrides forwarded to ACP sessions
+/// (via parameterized `modelId` rewriting and/or `session/set_config_option`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct AcpModelParams {
+    pub context_window_override: Option<u64>,
+    pub reasoning_effort: ReasoningEffort,
+}
+
 impl AcpSession {
     /// Spawns a persistent ACP subprocess and performs the `initialize` -> `session/new`
-    /// (-> optional `session/set_model`) handshake, passing Flock's filtered MCP servers.
+    /// (-> optional `session/set_model` / `session/set_config_option`) handshake, passing Flock's filtered MCP servers.
     #[allow(clippy::too_many_arguments)]
     pub async fn connect(
         bot_id: &str,
         runtime: AgentRuntime,
         model: Option<&str>,
+        model_params: AcpModelParams,
         sandbox_mode: SandboxMode,
         coordinator_mode: CoordinatorMode,
         workdir: &Path,
@@ -155,6 +164,7 @@ impl AcpSession {
             &args,
             &extra_env,
             model,
+            model_params,
             sandbox_mode,
             coordinator_mode,
             workdir,
@@ -172,6 +182,7 @@ impl AcpSession {
         args: &[String],
         extra_env: &[(String, String)],
         model: Option<&str>,
+        model_params: AcpModelParams,
         sandbox_mode: SandboxMode,
         coordinator_mode: CoordinatorMode,
         workdir: &Path,
@@ -406,18 +417,24 @@ impl AcpSession {
             .ok_or_else(|| "ACP session/new response missing `sessionId`".to_string())?;
         session.session_id = session_id.clone();
 
-        // Handshake Step 3: optional session/set_model (NEVER silently swallow failures)
+        // Handshake Step 3: optional session/set_model + session/set_config_option
+        // (Orca/ACPX-aligned: rewrite parameterized bracket IDs preserving exact key names,
+        // and NEVER silently swallow failures).
+        let mut applied_reasoning_via_model_id = false;
         if let Some(m) = model
             .map(str::trim)
             .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"))
         {
-            let resolved_model_id = match resolve_acp_model_id(m, &sess_res) {
+            let base_resolved_id = match resolve_acp_model_id(m, &sess_res) {
                 Ok(id) => id,
                 Err(err) => {
                     session.terminate();
                     return Err(format!("ACP_MODEL_ERROR: {err}"));
                 }
             };
+            let (resolved_model_id, has_reasoning_param) =
+                rewrite_parameterized_acp_model_id(&base_resolved_id, &model_params);
+            applied_reasoning_via_model_id = has_reasoning_param;
             if resolved_model_id != m {
                 info!(
                     "Mapped requested model '{m}' to ACP modelId '{resolved_model_id}' for {:?}",
@@ -445,6 +462,36 @@ impl AcpSession {
                 "Applied ACP model '{}' to session {} for {:?}",
                 resolved_model_id, session_id, runtime
             );
+        }
+
+        // Standard ACP v1 configOptions: apply reasoning effort when advertised and not already encoded in modelId
+        if !applied_reasoning_via_model_id && model_params.reasoning_effort != ReasoningEffort::Auto {
+            if let Some((config_id, value)) =
+                resolve_acp_reasoning_config_option(&sess_res, model_params.reasoning_effort)
+            {
+                if let Err(err) = session
+                    .call_rpc(
+                        "session/set_config_option",
+                        json!({
+                            "sessionId": session_id,
+                            "configId": config_id,
+                            "value": value
+                        }),
+                        Duration::from_secs(6),
+                    )
+                    .await
+                {
+                    session.terminate();
+                    return Err(format!(
+                        "ACP_MODEL_ERROR: session/set_config_option('{config_id}'='{value}') failed for {:?}: {err}",
+                        runtime
+                    ));
+                }
+                info!(
+                    "Applied ACP config option '{}'='{}' to session {} for {:?}",
+                    config_id, value, session_id, runtime
+                );
+            }
         }
 
         info!(
@@ -991,6 +1038,154 @@ pub fn resolve_acp_model_id(
     ))
 }
 
+fn format_compact_context_window(tokens: u64, uppercase: bool) -> String {
+    if tokens >= 1_000_000 && tokens.is_multiple_of(1_000_000) {
+        let m = tokens / 1_000_000;
+        format!("{m}{}", if uppercase { "M" } else { "m" })
+    } else if tokens >= 1_000 && tokens.is_multiple_of(1_000) {
+        let k = tokens / 1_000;
+        format!("{k}{}", if uppercase { "K" } else { "k" })
+    } else {
+        tokens.to_string()
+    }
+}
+
+/// Rewrites bracket-parameterized ACP model IDs (e.g.
+/// `grok-4.7[context=256k,reasoning_effort=high,fast=true]`,
+/// `gpt-5.6-sol[context=272k,reasoning=medium,fast=false]`,
+/// `grok-4.6[effort=high,fast=true]`) while preserving the model's exact
+/// parameter key names and untouched fields (like `fast=...`).
+///
+/// Returns `(rewritten_model_id, had_reasoning_param)`.
+pub fn rewrite_parameterized_acp_model_id(
+    model_id: &str,
+    params: &AcpModelParams,
+) -> (String, bool) {
+    let trimmed = model_id.trim();
+    let (Some(open_idx), Some(close_idx)) = (trimmed.find('['), trimmed.rfind(']')) else {
+        return (trimmed.to_string(), false);
+    };
+    if close_idx <= open_idx + 1 || close_idx != trimmed.len() - 1 {
+        return (trimmed.to_string(), false);
+    }
+
+    let base = &trimmed[..open_idx];
+    let inner = &trimmed[open_idx + 1..close_idx];
+    let mut had_reasoning_param = false;
+    let mut out_entries: Vec<String> = Vec::new();
+
+    for entry in inner.split(',') {
+        let Some((raw_key, raw_val)) = entry.split_once('=') else {
+            out_entries.push(entry.trim().to_string());
+            continue;
+        };
+        let key = raw_key.trim();
+        let val = raw_val.trim();
+        let key_lower = key.to_ascii_lowercase();
+
+        if matches!(key_lower.as_str(), "reasoning_effort" | "effort" | "reasoning") {
+            had_reasoning_param = true;
+            if params.reasoning_effort != ReasoningEffort::Auto {
+                let next_val = match params.reasoning_effort {
+                    ReasoningEffort::Low => "low",
+                    ReasoningEffort::Medium => "medium",
+                    ReasoningEffort::High => "high",
+                    ReasoningEffort::Max => {
+                        if val.eq_ignore_ascii_case("xhigh") {
+                            "xhigh"
+                        } else if val.eq_ignore_ascii_case("extra-high") {
+                            "extra-high"
+                        } else {
+                            "max"
+                        }
+                    }
+                    ReasoningEffort::Auto => val,
+                };
+                out_entries.push(format!("{key}={next_val}"));
+            } else {
+                out_entries.push(format!("{key}={val}"));
+            }
+        } else if key_lower == "context" {
+            if let Some(cw) = params.context_window_override {
+                let uppercase = val.ends_with('K') || val.ends_with('M');
+                let next_ctx = format_compact_context_window(cw, uppercase);
+                out_entries.push(format!("{key}={next_ctx}"));
+            } else {
+                out_entries.push(format!("{key}={val}"));
+            }
+        } else {
+            // Preserve unknown keys such as `fast=true` / `fast=false`
+            out_entries.push(format!("{key}={val}"));
+        }
+    }
+
+    (format!("{base}[{}]", out_entries.join(",")), had_reasoning_param)
+}
+
+/// Finds a matching ACP v1 `configOptions` entry for reasoning effort
+/// (`thought_level`, `reasoning_effort`, `effort`, or `reasoning`).
+pub fn resolve_acp_reasoning_config_option(
+    session_new_result: &Value,
+    effort: ReasoningEffort,
+) -> Option<(String, String)> {
+    if effort == ReasoningEffort::Auto {
+        return None;
+    }
+    let opts = session_new_result.get("configOptions")?.as_array()?;
+    let target_opt = opts.iter().find(|opt| {
+        let cat = opt
+            .get("category")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let id = opt
+            .get("id")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        matches!(
+            cat.as_str(),
+            "thought_level" | "reasoning_effort" | "effort" | "reasoning"
+        ) || matches!(
+            id.as_str(),
+            "thought_level" | "reasoning_effort" | "effort" | "reasoning"
+        )
+    })?;
+
+    let config_id = target_opt.get("id").and_then(|v| v.as_str())?.to_string();
+    let desired_candidates: &[&str] = match effort {
+        ReasoningEffort::Low => &["low", "minimal"],
+        ReasoningEffort::Medium => &["medium", "med"],
+        ReasoningEffort::High => &["high"],
+        ReasoningEffort::Max => &["max", "xhigh", "extra-high", "high"],
+        ReasoningEffort::Auto => &[],
+    };
+
+    if let Some(choices) = target_opt.get("options").and_then(|v| v.as_array()) {
+        let values: Vec<String> = choices
+            .iter()
+            .filter_map(|item| {
+                item.as_str().map(String::from).or_else(|| {
+                    item.get("value")
+                        .or_else(|| item.get("id"))
+                        .and_then(|v| v.as_str())
+                        .map(String::from)
+                })
+            })
+            .collect();
+        if !values.is_empty() {
+            for cand in desired_candidates {
+                if let Some(found) = values.iter().find(|v| v.eq_ignore_ascii_case(cand)) {
+                    return Some((config_id, found.clone()));
+                }
+            }
+            return None;
+        }
+    }
+
+    Some((config_id, effort.as_str().to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1083,6 +1278,7 @@ for line in sys.stdin:
             &["-u".into(), "-c".into(), script.into()],
             &[],
             Some("deepseek-v4"),
+            AcpModelParams::default(),
             SandboxMode::AutoApprove,
             CoordinatorMode::Direct,
             Path::new("/tmp"),
@@ -1240,6 +1436,7 @@ for line in sys.stdin:
             &["-u".into(), "-c".into(), script.into()],
             &[],
             Some("gemini-helium-medium"),
+            AcpModelParams::default(),
             SandboxMode::AutoApprove,
             CoordinatorMode::Direct,
             Path::new("/tmp"),
@@ -1252,5 +1449,174 @@ for line in sys.stdin:
 
         assert!(err.starts_with("ACP_MODEL_ERROR:"), "got: {err}");
         assert!(err.contains("Invalid params"), "got: {err}");
+    }
+
+    #[test]
+    fn rewrites_parameterized_acp_model_id_preserving_key_names() {
+        let params = AcpModelParams {
+            context_window_override: Some(600_000),
+            reasoning_effort: ReasoningEffort::Low,
+        };
+        assert_eq!(
+            rewrite_parameterized_acp_model_id(
+                "grok-4.7[context=256k,reasoning_effort=high,fast=true]",
+                &params,
+            ),
+            (
+                "grok-4.7[context=600k,reasoning_effort=low,fast=true]".to_string(),
+                true
+            )
+        );
+        assert_eq!(
+            rewrite_parameterized_acp_model_id(
+                "gpt-5.6-sol[context=272K,reasoning=medium,fast=false]",
+                &params,
+            ),
+            (
+                "gpt-5.6-sol[context=600K,reasoning=low,fast=false]".to_string(),
+                true
+            )
+        );
+        assert_eq!(
+            rewrite_parameterized_acp_model_id("grok-4.6[effort=high,fast=true]", &params),
+            ("grok-4.6[effort=low,fast=true]".to_string(), true)
+        );
+        // Auto / None leaves advertised model parameters intact
+        assert_eq!(
+            rewrite_parameterized_acp_model_id(
+                "gemini-4-neon[context=300k,reasoning_effort=high]",
+                &AcpModelParams::default(),
+            ),
+            (
+                "gemini-4-neon[context=300k,reasoning_effort=high]".to_string(),
+                true
+            )
+        );
+        // Non-parameterized IDs pass through untouched
+        assert_eq!(
+            rewrite_parameterized_acp_model_id("deepseek-v4", &params),
+            ("deepseek-v4".to_string(), false)
+        );
+    }
+
+    #[tokio::test]
+    async fn acp_connect_applies_parameterized_overrides_and_config_option() {
+        let python = if crate::runtimes::find_binary("python3").is_some() {
+            "python3"
+        } else {
+            return;
+        };
+
+        // 1. Parameterized Cursor-style modelId receives rewritten context & reasoning_effort
+        let script_param = r#"
+import sys, json
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    m = msg.get("method")
+    rid = msg.get("id")
+    if m == "initialize":
+        print(json.dumps({"jsonrpc":"2.0","id":rid,"result":{"protocolVersion":1}}), flush=True)
+    elif m == "session/new":
+        print(json.dumps({
+            "jsonrpc":"2.0",
+            "id":rid,
+            "result":{
+                "sessionId":"acp-sess-param",
+                "models":{
+                    "availableModels":[
+                        {"modelId":"grok-4.7[context=256k,reasoning_effort=high,fast=true]","name":"Grok 4.7"}
+                    ]
+                }
+            }
+        }), flush=True)
+    elif m == "session/set_model":
+        mid = msg["params"]["modelId"]
+        if mid == "grok-4.7[context=600k,reasoning_effort=low,fast=true]":
+            print(json.dumps({"jsonrpc":"2.0","id":rid,"result":{}}), flush=True)
+        else:
+            print(json.dumps({"jsonrpc":"2.0","id":rid,"error":{"code":-32602,"message":"unexpected modelId: " + mid}}), flush=True)
+"#;
+
+        let s1 = AcpSession::connect_with_command(
+            "bot-param",
+            AgentRuntime::CursorCli,
+            python,
+            &["-u".into(), "-c".into(), script_param.into()],
+            &[],
+            Some("grok-4.7[context=256k,reasoning_effort=high,fast=true]"),
+            AcpModelParams {
+                context_window_override: Some(600_000),
+                reasoning_effort: ReasoningEffort::Low,
+            },
+            SandboxMode::AutoApprove,
+            CoordinatorMode::Direct,
+            Path::new("/tmp"),
+            17420,
+            &[],
+        )
+        .await
+        .expect("parameterized modelId rewrite should succeed");
+        s1.terminate();
+
+        // 2. Standard ACP v1 configOptions uses session/set_config_option for thought_level
+        let script_cfg = r#"
+import sys, json
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    m = msg.get("method")
+    rid = msg.get("id")
+    if m == "initialize":
+        print(json.dumps({"jsonrpc":"2.0","id":rid,"result":{"protocolVersion":1}}), flush=True)
+    elif m == "session/new":
+        print(json.dumps({
+            "jsonrpc":"2.0",
+            "id":rid,
+            "result":{
+                "sessionId":"acp-sess-cfg",
+                "configOptions":[
+                    {
+                        "id":"reasoning_effort",
+                        "category":"thought_level",
+                        "options":[{"value":"low"},{"value":"medium"},{"value":"high"}]
+                    }
+                ]
+            }
+        }), flush=True)
+    elif m == "session/set_model":
+        print(json.dumps({"jsonrpc":"2.0","id":rid,"result":{}}), flush=True)
+    elif m == "session/set_config_option":
+        p = msg["params"]
+        if p.get("configId") == "reasoning_effort" and p.get("value") == "high":
+            print(json.dumps({"jsonrpc":"2.0","id":rid,"result":{}}), flush=True)
+        else:
+            print(json.dumps({"jsonrpc":"2.0","id":rid,"error":{"code":-32602,"message":"bad config option"}}), flush=True)
+"#;
+
+        let s2 = AcpSession::connect_with_command(
+            "bot-cfg",
+            AgentRuntime::CursorCli,
+            python,
+            &["-u".into(), "-c".into(), script_cfg.into()],
+            &[],
+            Some("deepseek-v4"),
+            AcpModelParams {
+                context_window_override: None,
+                reasoning_effort: ReasoningEffort::High,
+            },
+            SandboxMode::AutoApprove,
+            CoordinatorMode::Direct,
+            Path::new("/tmp"),
+            17420,
+            &[],
+        )
+        .await
+        .expect("session/set_config_option should succeed");
+        s2.terminate();
     }
 }

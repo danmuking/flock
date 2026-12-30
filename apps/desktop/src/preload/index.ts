@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 
 contextBridge.exposeInMainWorld('flockNative', {
   platform: process.platform,
@@ -9,5 +9,16 @@ contextBridge.exposeInMainWorld('flockNative', {
   openPath: (targetPath: string): Promise<string> =>
     ipcRenderer.invoke('flock:open-path', targetPath),
   setHubConnection: (serverUrl: string, token: string): Promise<void> =>
-    ipcRenderer.invoke('flock:set-hub-connection', serverUrl, token)
+    ipcRenderer.invoke('flock:set-hub-connection', serverUrl, token),
+  getPathForFile: (file: File): string => {
+    try {
+      return webUtils.getPathForFile(file)
+    } catch {
+      return ''
+    }
+  },
+  readLocalFile: (
+    filePath: string
+  ): Promise<{ filename: string; base64: string; size: number }> =>
+    ipcRenderer.invoke('flock:read-local-file', filePath)
 })

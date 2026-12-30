@@ -1079,25 +1079,53 @@ export const BotStage: React.FC<BotStageProps> = ({
     await Promise.all(
       tasks.map(async ({ file, isImage, tempId, blobUrl }) => {
         try {
-          const dataUrl = await new Promise<string>((resolve, reject) => {
-            const reader = new FileReader()
-            reader.onload = () => resolve(String(reader.result || ''))
-            reader.onerror = () => reject(new Error('Failed to read file'))
-            reader.readAsDataURL(file)
-          })
-          const commaIdx = dataUrl.indexOf(',')
-          const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl
-          const uploaded = await onUploadAttachment(
-            file.name || (isImage ? 'pasted-image.png' : 'pasted-file'),
-            file.type || (isImage ? 'image/png' : 'application/octet-stream'),
-            base64
-          )
+          let dataUrl = ''
+          let base64 = ''
+          let uploadName = file.name || (isImage ? 'pasted-image.png' : 'pasted-file')
+          let uploadSize = file.size
+          const uploadMime =
+            file.type || (isImage ? 'image/png' : 'application/octet-stream')
+
+          try {
+            dataUrl = await new Promise<string>((resolve, reject) => {
+              const reader = new FileReader()
+              reader.onload = () => resolve(String(reader.result || ''))
+              reader.onerror = () =>
+                reject(
+                  new Error(
+                    reader.error?.message
+                      ? `Failed to read file: ${reader.error.message}`
+                      : 'Failed to read file'
+                  )
+                )
+              reader.readAsDataURL(file)
+            })
+            const commaIdx = dataUrl.indexOf(',')
+            base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl
+          } catch (readErr) {
+            const localPath =
+              window.flockNative?.getPathForFile?.(file) ||
+              ((file as File & { path?: string }).path ?? '')
+            if (localPath && window.flockNative?.readLocalFile) {
+              const nativeRes = await window.flockNative.readLocalFile(localPath)
+              base64 = nativeRes.base64
+              uploadName = nativeRes.filename || uploadName
+              uploadSize = nativeRes.size
+              if (isImage && uploadSize <= INLINE_DATA_URL_MAX_BYTES) {
+                dataUrl = `data:${uploadMime};base64,${base64}`
+              }
+            } else {
+              throw readErr
+            }
+          }
+
+          const uploaded = await onUploadAttachment(uploadName, uploadMime, base64)
           // Keep blob preview mapped to the real ID so image thumbnails never flicker
           if (blobUrl) {
             previewUrlsRef.current[uploaded.id] = blobUrl
             delete previewUrlsRef.current[tempId]
           }
-          pendingFileSizesRef.current[uploaded.id] = file.size
+          pendingFileSizesRef.current[uploaded.id] = uploadSize
           delete pendingFileSizesRef.current[tempId]
           pendingUploadIdsRef.current.delete(tempId)
 
@@ -1106,7 +1134,7 @@ export const BotStage: React.FC<BotStageProps> = ({
             filename: uploaded.filename,
             mime_type: uploaded.mime_type,
             path: uploaded.path,
-            ...(isImage && file.size <= INLINE_DATA_URL_MAX_BYTES
+            ...(isImage && dataUrl && uploadSize <= INLINE_DATA_URL_MAX_BYTES
               ? { data_url: dataUrl }
               : {})
           }
@@ -1160,16 +1188,27 @@ export const BotStage: React.FC<BotStageProps> = ({
 
   const handleComposerPaste = (e: React.ClipboardEvent<HTMLTextAreaElement>) => {
     const items = Array.from(e.clipboardData?.items ?? [])
+    let skippedDir = false
     let pastedFiles = items
       .filter((item) => item.kind === 'file')
-      .map((item) => item.getAsFile())
+      .map((item) => {
+        const entry = item.webkitGetAsEntry?.()
+        if (entry?.isDirectory) {
+          skippedDir = true
+          return null
+        }
+        return item.getAsFile()
+      })
       .filter((f): f is File => f !== null)
-    if (pastedFiles.length === 0 && e.clipboardData?.files?.length) {
+    if (pastedFiles.length === 0 && !skippedDir && e.clipboardData?.files?.length) {
       pastedFiles = Array.from(e.clipboardData.files)
     }
     if (pastedFiles.length > 0) {
       e.preventDefault()
       void attachFiles(pastedFiles)
+    } else if (skippedDir) {
+      e.preventDefault()
+      flashToast('Folders cannot be attached as a file')
     }
   }
 

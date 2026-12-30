@@ -11,7 +11,7 @@ import {
   writeFileSync
 } from 'fs'
 import { homedir } from 'os'
-import { join } from 'path'
+import { basename, join } from 'path'
 import { spawn, ChildProcess } from 'child_process'
 
 const DAEMON_PORT = Number(process.env.FLOCK_PORT || 17420)
@@ -292,6 +292,33 @@ ipcMain.handle(
     }
   }
 )
+
+ipcMain.handle('flock:read-local-file', async (_event, filePath: string) => {
+  const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
+  if (typeof filePath !== 'string' || !filePath.trim()) {
+    throw new Error('Invalid file path')
+  }
+  const target = filePath.trim()
+  if (!existsSync(target)) {
+    throw new Error(`File not found: ${basename(target)}`)
+  }
+  const st = statSync(target)
+  if (st.isDirectory()) {
+    throw new Error('Folders cannot be attached as a file')
+  }
+  if (st.size === 0) {
+    throw new Error(`"${basename(target)}" is empty`)
+  }
+  if (st.size > MAX_ATTACHMENT_BYTES) {
+    throw new Error(`"${basename(target)}" exceeds 10 MB limit`)
+  }
+  const buf = readFileSync(target)
+  return {
+    filename: basename(target),
+    base64: buf.toString('base64'),
+    size: buf.byteLength
+  }
+})
 
 app.whenReady().then(async () => {
   app.setName('Flock')

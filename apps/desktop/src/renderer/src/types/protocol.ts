@@ -686,6 +686,10 @@ declare global {
       pickDirectory: () => Promise<string | null>
       openPath?: (targetPath: string) => Promise<string>
       setHubConnection?: (serverUrl: string, token: string) => Promise<void>
+      getPathForFile?: (file: File) => string
+      readLocalFile?: (
+        filePath: string
+      ) => Promise<{ filename: string; base64: string; size: number }>
     }
   }
 }

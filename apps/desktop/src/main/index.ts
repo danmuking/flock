@@ -225,8 +225,9 @@ function createWindow(): void {
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
     trafficLightPosition:
       process.platform === 'darwin' ? { x: 14, y: 12 } : undefined,
-    vibrancy: process.platform === 'darwin' ? 'under-window' : undefined,
-    visualEffectState: 'active',
+    // Do NOT enable macOS `vibrancy` with `visualEffectState: 'active'` on an opaque window:
+    // WindowServer attaches an NSVisualEffectView behind the whole Chromium surface and
+    // re-blurs on every Mission Control (three-finger swipe up) frame, causing severe jank.
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
       sandbox: false,

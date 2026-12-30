@@ -1,5 +1,7 @@
 import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AnimatePresence, motion } from 'framer-motion'
 import { Moon, Plus, Settings, Sun } from 'lucide-react'
+import { EASE_OUT_FAST, EASE_OUT_MICRO, SPRING_SOFT } from './utils/motion'
 import { useDaemon } from './hooks/useDaemon'
 import { useSettings } from './hooks/useSettings'
 import { BotSidebar } from './components/BotSidebar'
@@ -679,56 +681,86 @@ export const App: React.FC = () => {
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* LEFT SIDEBAR: Full-height column on desktop, slide-over drawer on iPhone/mobile */}
-        {!isOnboarding && leftSidebarOpen && (
-          <div
-            className={
-              isMobile
-                ? 'fixed inset-0 z-40 flex bg-black/40'
-                : 'flex h-full shrink-0'
-            }
-            onClick={isMobile ? () => setLeftSidebarOpen(false) : undefined}
-          >
-            <div
-              className="h-full"
-              onClick={(e) => {
-                if (isMobile) e.stopPropagation()
-              }}
+        <AnimatePresence initial={false}>
+          {!isOnboarding && leftSidebarOpen && (
+            <motion.div
+              key={isMobile ? 'sidebar-mobile' : 'sidebar-desktop'}
+              initial={
+                isMobile
+                  ? { opacity: 0 }
+                  : { opacity: 0, width: 0 }
+              }
+              animate={
+                isMobile
+                  ? { opacity: 1 }
+                  : { opacity: 1, width: 'auto' }
+              }
+              exit={
+                isMobile
+                  ? { opacity: 0 }
+                  : { opacity: 0, width: 0 }
+              }
+              transition={EASE_OUT_FAST}
+              className={
+                isMobile
+                  ? 'fixed inset-0 z-40 flex bg-black/40'
+                  : 'flex h-full shrink-0 overflow-hidden'
+              }
+              onClick={isMobile ? () => setLeftSidebarOpen(false) : undefined}
             >
-              <BotSidebar
-                bots={bots}
-                nodes={nodes}
-                selectedNodeFilter={selectedNodeFilter}
-                onSelectNodeFilter={setSelectedNodeFilter}
-                selectedBotId={selectedBot ? selectedBot.id : null}
-                openedTaskIds={openedTaskIds}
-                newBotModalOpen={newBotModalOpen}
-                connected={connected}
-                isMacDesktop={isMacDesktop}
-                theme={theme}
-                settingsOpen={settingsOpen}
-                onToggleLeftSidebar={handleToggleLeftSidebar}
-                onOpenPalette={handleOpenPalette}
-                onToggleTheme={handleToggleTheme}
-                onOpenSettings={handleOpenSettings}
-                onSelectBot={handleSidebarSelectBot}
-                onHideTaskFromSidebar={handleHideTaskFromSidebar}
-                onNewBot={handleOpenNewBot}
-                onRemoveBot={handleRemoveBot}
-                onRespondApproval={respondApproval}
-                onOpenJobs={handleOpenJobs}
-                onOpenRoutines={handleOpenRoutines}
-                accountUsage={accountUsage}
-                onRefreshAccountUsage={refreshAccountUsage}
-                onOpenUsageSettings={handleOpenUsageSettings}
-              />
-            </div>
-          </div>
-        )}
+              <motion.div
+                initial={isMobile ? { x: -260 } : false}
+                animate={isMobile ? { x: 0 } : false}
+                exit={isMobile ? { x: -260 } : undefined}
+                transition={SPRING_SOFT}
+                className="h-full shrink-0"
+                onClick={(e) => {
+                  if (isMobile) e.stopPropagation()
+                }}
+              >
+                <BotSidebar
+                  bots={bots}
+                  nodes={nodes}
+                  selectedNodeFilter={selectedNodeFilter}
+                  onSelectNodeFilter={setSelectedNodeFilter}
+                  selectedBotId={selectedBot ? selectedBot.id : null}
+                  openedTaskIds={openedTaskIds}
+                  newBotModalOpen={newBotModalOpen}
+                  connected={connected}
+                  isMacDesktop={isMacDesktop}
+                  theme={theme}
+                  settingsOpen={settingsOpen}
+                  onToggleLeftSidebar={handleToggleLeftSidebar}
+                  onOpenPalette={handleOpenPalette}
+                  onToggleTheme={handleToggleTheme}
+                  onOpenSettings={handleOpenSettings}
+                  onSelectBot={handleSidebarSelectBot}
+                  onHideTaskFromSidebar={handleHideTaskFromSidebar}
+                  onNewBot={handleOpenNewBot}
+                  onRemoveBot={handleRemoveBot}
+                  onRespondApproval={respondApproval}
+                  onOpenJobs={handleOpenJobs}
+                  onOpenRoutines={handleOpenRoutines}
+                  accountUsage={accountUsage}
+                  onRefreshAccountUsage={refreshAccountUsage}
+                  onOpenUsageSettings={handleOpenUsageSettings}
+                />
+              </motion.div>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {/* CENTER STAGE + RIGHT SIDEBAR (Both full-height columns aligned at y=0) */}
         <main className="relative flex min-w-0 flex-1 overflow-hidden">
           {selectedBot && !isOnboarding ? (
             <ErrorBoundary label="Bot Stage" resetKey={selectedBot.id}>
+            <motion.div
+              key={selectedBot.id}
+              initial={{ opacity: 0.92, y: 3 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={EASE_OUT_MICRO}
+              className="flex h-full min-w-0 flex-1"
+            >
             <BotStage
               bot={selectedBot}
               bots={bots}
@@ -851,6 +883,7 @@ export const App: React.FC = () => {
                 setSettingsOpen(true)
               }}
             />
+            </motion.div>
             </ErrorBoundary>
           ) : (
             <section className="flex h-full w-full flex-col items-center justify-center bg-white px-6 dark:bg-[#09090B]">
@@ -892,7 +925,16 @@ export const App: React.FC = () => {
         </main>
       </div>
 
+      <AnimatePresence>
       {newBotModalOpen && (
+        <motion.div
+          key="overlay-new-bot"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={EASE_OUT_MICRO}
+          className="fixed inset-0 z-50"
+        >
         <ErrorBoundary label="New Bot Modal">
           <React.Suspense fallback={null}>
             <NewBotModal
@@ -917,9 +959,20 @@ export const App: React.FC = () => {
             />
           </React.Suspense>
         </ErrorBoundary>
+        </motion.div>
       )}
+      </AnimatePresence>
 
+      <AnimatePresence>
       {settingsOpen && (
+        <motion.div
+          key="overlay-settings"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={EASE_OUT_MICRO}
+          className="fixed inset-0 z-50"
+        >
         <ErrorBoundary label="Settings">
           <React.Suspense fallback={null}>
             <SettingsPage
@@ -976,9 +1029,20 @@ export const App: React.FC = () => {
             />
           </React.Suspense>
         </ErrorBoundary>
+        </motion.div>
       )}
+      </AnimatePresence>
 
+      <AnimatePresence>
       {routinesOpen && (
+        <motion.div
+          key="overlay-routines"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={EASE_OUT_MICRO}
+          className="fixed inset-0 z-50"
+        >
         <ErrorBoundary label="Automations">
           <React.Suspense fallback={null}>
             <RoutinesDrawer
@@ -1001,9 +1065,20 @@ export const App: React.FC = () => {
             />
           </React.Suspense>
         </ErrorBoundary>
+        </motion.div>
       )}
+      </AnimatePresence>
 
+      <AnimatePresence>
       {jobsOpen && (
+        <motion.div
+          key="overlay-jobs"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0, x: 16 }}
+          transition={EASE_OUT_MICRO}
+          className="fixed inset-0 z-50"
+        >
         <ErrorBoundary label="Jobs">
           <React.Suspense fallback={null}>
             <JobsDrawer
@@ -1027,9 +1102,20 @@ export const App: React.FC = () => {
             />
           </React.Suspense>
         </ErrorBoundary>
+        </motion.div>
       )}
+      </AnimatePresence>
 
+      <AnimatePresence>
       {paletteOpen && (
+        <motion.div
+          key="overlay-palette"
+          initial={{ opacity: 0 }}
+          animate={{ opacity: 1 }}
+          exit={{ opacity: 0 }}
+          transition={EASE_OUT_MICRO}
+          className="fixed inset-0 z-50"
+        >
         <ErrorBoundary label="Command Palette">
           <React.Suspense fallback={null}>
             <CommandPalette
@@ -1071,7 +1157,9 @@ export const App: React.FC = () => {
             />
           </React.Suspense>
         </ErrorBoundary>
+        </motion.div>
       )}
+      </AnimatePresence>
       {confirmDeleteBotId && (() => {
         const target = bots.find((b) => b.id === confirmDeleteBotId)
         if (!target) return null

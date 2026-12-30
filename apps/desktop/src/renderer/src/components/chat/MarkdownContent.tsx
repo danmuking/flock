@@ -158,7 +158,7 @@ const CopyableCodeBlock: React.FC<{
           >
             {copied ? (
               <>
-                <Check className="h-2.5 w-2.5 text-emerald-500" />
+                <Check className="flock-copy-pop h-2.5 w-2.5 text-emerald-500" />
                 Copied
               </>
             ) : (

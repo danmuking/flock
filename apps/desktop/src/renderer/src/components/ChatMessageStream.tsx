@@ -160,6 +160,10 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
   const [visibleCount, setVisibleCount] = useState<number>(WINDOW_DEFAULT_COUNT)
   const [windowStartOffset, setWindowStartOffset] = useState<number>(0)
   const expandSentinelRef = useRef<HTMLDivElement | null>(null)
+  const initialStepIdsRef = useRef<Set<string> | null>(null)
+  if (initialStepIdsRef.current === null) {
+    initialStepIdsRef.current = new Set(steps.map((s) => s.id))
+  }
 
   const shouldWindow = renderedItems.length > VIRTUALIZE_THRESHOLD
   const maxStart = shouldWindow
@@ -292,6 +296,9 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
 
           const isHighlighted = highlightedStepId === step.id
 
+          const isNewlyAppended =
+            !initialStepIdsRef.current?.has(step.id) &&
+            idx >= visibleItems.length - 4
           return (
             <div
               key={step.id}
@@ -303,6 +310,8 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
                   : undefined
               }
               className={`group flex min-w-0 flex-col items-end gap-1 rounded-2xl transition-all duration-300 ${
+                isNewlyAppended ? 'flock-fade-up' : ''
+              } ${
                 isHighlighted
                   ? 'flock-highlight-flash ring-2 ring-neutral-900/25 ring-offset-2 ring-offset-white dark:ring-white/30 dark:ring-offset-[#09090B]'
                   : ''
@@ -453,6 +462,9 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
 
         const isHighlighted = highlightedStepId === step.id
 
+        const isNewlyAppended =
+          !initialStepIdsRef.current?.has(step.id) &&
+          idx >= visibleItems.length - 4
         return (
           <div
             key={step.id}
@@ -464,6 +476,8 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
                 : undefined
             }
             className={`group flex min-w-0 items-start gap-3 rounded-2xl transition-all duration-300 ${
+              isNewlyAppended ? 'flock-fade-up' : ''
+            } ${
               isHighlighted
                 ? 'flock-highlight-flash ring-2 ring-neutral-900/25 ring-offset-2 ring-offset-white dark:ring-white/30 dark:ring-offset-[#09090B]'
                 : ''

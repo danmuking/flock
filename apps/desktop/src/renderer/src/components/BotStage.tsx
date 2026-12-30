@@ -3358,14 +3358,16 @@ const BotStageInner: React.FC<BotStageProps> = ({
                               <button
                                 type="submit"
                                 disabled={!hasInput}
-                                className="flex h-8 w-8 items-center justify-center rounded-full bg-neutral-950 text-white transition-colors hover:bg-neutral-800 disabled:opacity-35 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white"
+                                className={`flock-press flex h-8 w-8 items-center justify-center rounded-full bg-neutral-950 text-white transition-all duration-150 hover:bg-neutral-800 disabled:scale-95 disabled:opacity-35 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white ${
+                                  hasInput ? 'scale-100 shadow-sm' : 'scale-95'
+                                }`}
                                 title={
                                   isBotActive
                                     ? 'Queue message for next turn'
                                     : 'Send'
                                 }
                               >
-                                <ArrowUp className="h-4 w-4" />
+                                <ArrowUp className={`h-4 w-4 transition-transform duration-150 ${hasInput ? '-translate-y-px' : ''}`} />
                               </button>
                             </>
                           )

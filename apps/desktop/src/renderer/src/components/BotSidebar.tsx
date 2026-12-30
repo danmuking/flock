@@ -558,20 +558,27 @@ export const BotSidebar: React.FC<BotSidebarProps> = React.memo(({
       )
     }
 
+    const isDragging = draggingId === bot.id
     return (
       <div key={bot.id} className="flex flex-col">
         <div
           {...dragProps}
           onClick={() => onSelectBot(bot.id)}
           title={`${bot.name} · ${bot.runtime.replace('_', ' ')}${bot.model ? ` · ${bot.model}` : ''}`}
-          className={`group relative flex cursor-pointer flex-col gap-0.5 rounded-lg px-2 py-1.5 transition-colors ${
-            isDragTarget ? 'ring-1 ring-neutral-900/40 dark:ring-white/40' : ''
+          className={`group relative flex cursor-pointer flex-col gap-0.5 rounded-lg px-2 py-1.5 transition-all duration-150 ${
+            isDragging ? 'scale-[0.98] opacity-60 shadow-md' : ''
           } ${
             selected
               ? 'bg-black/[0.06] dark:bg-white/[0.08]'
               : 'hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
           }`}
         >
+          {isDragTarget && (
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute -top-0.5 left-1.5 right-1.5 h-0.5 rounded-full bg-sky-500 shadow-[0_0_6px_rgba(14,165,233,0.65)]"
+            />
+          )}
           <div className="flex h-5 items-center justify-between gap-1.5">
             <div className="flex min-w-0 items-center gap-1.5">
               {/* Fixed-width chevron slot so all top-level Bots align cleanly */}
@@ -595,7 +602,12 @@ export const BotSidebar: React.FC<BotSidebarProps> = React.memo(({
                 <span className="h-4 w-4 shrink-0" aria-hidden="true" />
               )}
               <span
-                className={`h-1.5 w-1.5 shrink-0 rounded-full ${status.dot}`}
+                key={`${bot.id}-${effectiveStatus}`}
+                className={`h-1.5 w-1.5 shrink-0 rounded-full ${status.dot} ${
+                  effectiveStatus === 'done' || effectiveStatus === 'needs_input'
+                    ? 'flock-status-pop'
+                    : ''
+                }`}
                 title={status.label}
               />
               <RuntimeIcon runtime={bot.runtime} />
@@ -968,13 +980,20 @@ export const BotSidebar: React.FC<BotSidebarProps> = React.memo(({
                         key={opt.id}
                         type="button"
                         onClick={() => setStatusFilter(opt.id)}
-                        className={`rounded px-1.5 py-0.5 text-[9.5px] font-medium transition-colors ${
+                        className={`flock-press relative rounded px-1.5 py-0.5 text-[9.5px] font-medium transition-colors ${
                           statusFilter === opt.id
-                            ? 'bg-white text-neutral-950 shadow-2xs dark:bg-[#1E1E24] dark:text-neutral-100'
+                            ? 'text-neutral-950 dark:text-neutral-100'
                             : 'text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200'
                         }`}
                       >
-                        {opt.label}
+                        {statusFilter === opt.id && (
+                          <motion.span
+                            layoutId="sidebar-status-filter-pill"
+                            transition={SPRING_SNAPPY}
+                            className="pointer-events-none absolute inset-0 rounded bg-white shadow-2xs dark:bg-[#1E1E24]"
+                          />
+                        )}
+                        <span className="relative z-10">{opt.label}</span>
                       </button>
                     ))}
                   </div>

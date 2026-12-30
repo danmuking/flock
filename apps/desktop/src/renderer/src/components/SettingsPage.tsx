@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
+import { motion } from 'framer-motion'
+import { SPRING_SNAPPY } from '../utils/motion'
 import {
   Bot,
   Brain,
@@ -445,20 +447,27 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                   key={item.id}
                   type="button"
                   onClick={() => setTab(item.id)}
-                  className={`flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition-colors ${
+                  className={`flock-press relative flex items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs font-medium transition-colors ${
                     active
-                      ? 'bg-black/[0.06] text-neutral-950 dark:bg-white/[0.08] dark:text-neutral-50'
+                      ? 'text-neutral-950 dark:text-neutral-50'
                       : 'text-neutral-500 hover:bg-black/[0.035] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100'
                   }`}
                 >
-                  <span className="flex items-center gap-2">
+                  {active && (
+                    <motion.span
+                      layoutId="settings-nav-pill"
+                      transition={SPRING_SNAPPY}
+                      className="pointer-events-none absolute inset-0 rounded-lg bg-black/[0.06] dark:bg-white/[0.08]"
+                    />
+                  )}
+                  <span className="relative z-10 flex items-center gap-2">
                     <span className={active ? 'opacity-100' : 'opacity-60'}>
                       {item.icon}
                     </span>
                     {item.label}
                   </span>
                   {typeof item.badge === 'number' && item.badge > 0 && (
-                    <span className="rounded bg-black/[0.05] px-1.5 py-0.5 font-mono text-[10px] text-neutral-500 dark:bg-white/[0.07] dark:text-neutral-400">
+                    <span className="relative z-10 rounded bg-black/[0.05] px-1.5 py-0.5 font-mono text-[10px] text-neutral-500 dark:bg-white/[0.07] dark:text-neutral-400">
                       {item.badge}
                     </span>
                   )}

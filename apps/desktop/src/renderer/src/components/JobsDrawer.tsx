@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import { motion } from 'framer-motion'
+import { SPRING_SNAPPY } from '../utils/motion'
 import {
   AlertCircle,
   Check,
@@ -437,25 +439,39 @@ export const JobsDrawer: React.FC<JobsDrawerProps> = ({
               <button
                 type="button"
                 onClick={() => setView('jobs')}
-                className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                className={`flock-press relative rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
                   view === 'jobs'
-                    ? 'bg-white text-neutral-950 shadow-[0_1px_2px_rgba(0,0,0,0.06)] dark:bg-[#19191E] dark:text-neutral-100'
+                    ? 'text-neutral-950 dark:text-neutral-100'
                     : 'text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-100'
                 }`}
               >
-                Todo
+                {view === 'jobs' && (
+                  <motion.span
+                    layoutId="jobs-view-pill"
+                    transition={SPRING_SNAPPY}
+                    className="pointer-events-none absolute inset-0 rounded-md bg-white shadow-[0_1px_2px_rgba(0,0,0,0.06)] dark:bg-[#19191E]"
+                  />
+                )}
+                <span className="relative z-10">Todo</span>
               </button>
               <button
                 type="button"
                 onClick={() => setView('sources')}
-                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                className={`flock-press relative inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors ${
                   view === 'sources'
-                    ? 'bg-white text-neutral-950 shadow-[0_1px_2px_rgba(0,0,0,0.06)] dark:bg-[#19191E] dark:text-neutral-100'
+                    ? 'text-neutral-950 dark:text-neutral-100'
                     : 'text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-100'
                 }`}
               >
-                <Plug className="h-3 w-3" />
-                Providers
+                {view === 'sources' && (
+                  <motion.span
+                    layoutId="jobs-view-pill"
+                    transition={SPRING_SNAPPY}
+                    className="pointer-events-none absolute inset-0 rounded-md bg-white shadow-[0_1px_2px_rgba(0,0,0,0.06)] dark:bg-[#19191E]"
+                  />
+                )}
+                <Plug className="relative z-10 h-3 w-3" />
+                <span className="relative z-10">Providers</span>
               </button>
             </div>
 
@@ -627,13 +643,20 @@ export const JobsDrawer: React.FC<JobsDrawerProps> = ({
                     key={s}
                     type="button"
                     onClick={() => setStatusFilter(s)}
-                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors ${
+                    className={`flock-press relative inline-flex items-center gap-1 rounded-md px-2 py-0.5 transition-colors ${
                       statusFilter === s
-                        ? 'bg-black/[0.07] font-medium text-neutral-950 dark:bg-white/[0.1] dark:text-white'
+                        ? 'font-medium text-neutral-950 dark:text-white'
                         : 'text-neutral-500 hover:bg-black/[0.04] dark:text-neutral-400 dark:hover:bg-white/[0.05]'
                     }`}
                   >
-                    <span>
+                    {statusFilter === s && (
+                      <motion.span
+                        layoutId="jobs-status-pill"
+                        transition={SPRING_SNAPPY}
+                        className="pointer-events-none absolute inset-0 rounded-md bg-black/[0.07] dark:bg-white/[0.1]"
+                      />
+                    )}
+                    <span className="relative z-10">
                       {s === 'all'
                         ? 'All'
                         : s === 'todo'
@@ -642,7 +665,7 @@ export const JobsDrawer: React.FC<JobsDrawerProps> = ({
                             ? 'In progress'
                             : 'Done'}
                     </span>
-                    <span className="font-mono text-[9.5px] opacity-65">
+                    <span className="relative z-10 font-mono text-[9.5px] opacity-65">
                       {statusCounts[s]}
                     </span>
                   </button>

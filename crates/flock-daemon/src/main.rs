@@ -594,11 +594,13 @@ async fn workspace_info_handler(Query(q): Query<WorkspaceInfoQuery>) -> impl Int
 #[derive(Deserialize)]
 struct UpdateSettingsBody {
     max_concurrency: Option<usize>,
+    idle_hibernate_minutes: Option<usize>,
 }
 
 async fn get_settings_handler(State(state): State<AppState>) -> impl IntoResponse {
     Json(serde_json::json!({
         "max_concurrency": state.manager.max_concurrency(),
+        "idle_hibernate_minutes": state.manager.idle_hibernate_minutes(),
         "chrome_available": cdp::find_chrome_binary().is_some(),
         "version": env!("CARGO_PKG_VERSION"),
         "auth_required": state.auth_token.is_some(),
@@ -613,8 +615,12 @@ async fn update_settings_handler(
     if let Some(limit) = body.max_concurrency {
         state.manager.set_max_concurrency(limit).await;
     }
+    if let Some(mins) = body.idle_hibernate_minutes {
+        state.manager.set_idle_hibernate_minutes(mins);
+    }
     Json(serde_json::json!({
         "max_concurrency": state.manager.max_concurrency(),
+        "idle_hibernate_minutes": state.manager.idle_hibernate_minutes(),
         "chrome_available": cdp::find_chrome_binary().is_some(),
         "version": env!("CARGO_PKG_VERSION"),
         "auth_required": state.auth_token.is_some(),
@@ -629,6 +635,7 @@ async fn health_handler(State(state): State<AppState>) -> impl IntoResponse {
         "version": env!("CARGO_PKG_VERSION"),
         "chrome_available": cdp::find_chrome_binary().is_some(),
         "max_concurrency": state.manager.max_concurrency(),
+        "idle_hibernate_minutes": state.manager.idle_hibernate_minutes(),
         "mcp_endpoint": "/mcp",
         "auth_required": state.auth_token.is_some(),
         "web_ui_served": state.web_dir.is_some(),

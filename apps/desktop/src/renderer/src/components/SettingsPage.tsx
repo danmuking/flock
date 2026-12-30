@@ -58,6 +58,7 @@ import { RuntimeIcon } from './RuntimeIcon'
 
 interface DaemonSettingsInfo {
   max_concurrency: number
+  idle_hibernate_minutes: number
   chrome_available: boolean
   version: string
   auth_required?: boolean
@@ -93,6 +94,7 @@ interface SettingsPageProps {
   onFetchDaemonSettings: () => Promise<DaemonSettingsInfo>
   onUpdateDaemonSettings: (patch: {
     max_concurrency?: number
+    idle_hibernate_minutes?: number
   }) => Promise<DaemonSettingsInfo>
   onFetchMcpServers: () => Promise<McpServerConfig[]>
   onCreateMcpServer: (req: CreateMcpServerRequest) => Promise<McpServerConfig>
@@ -312,6 +314,18 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     setSavingConcurrency(true)
     try {
       const updated = await onUpdateDaemonSettings({ max_concurrency: clamped })
+      setDaemonInfo(updated)
+    } finally {
+      setSavingConcurrency(false)
+    }
+  }
+
+  const handleIdleHibernateChange = async (minutes: number) => {
+    setSavingConcurrency(true)
+    try {
+      const updated = await onUpdateDaemonSettings({
+        idle_hibernate_minutes: minutes
+      })
       setDaemonInfo(updated)
     } finally {
       setSavingConcurrency(false)
@@ -1125,6 +1139,37 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                         +
                       </button>
                     </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4 rounded-xl border border-slate-200/90 bg-[#FAFAFA] px-4 py-3.5 dark:border-white/10 dark:bg-slate-900/40">
+                    <div>
+                      <div className="text-xs font-medium text-slate-900 dark:text-slate-100">
+                        Idle Session Hibernation
+                      </div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Stop idle CLI/ACP processes while preserving session IDs
+                        for seamless resume/load (swept every 5 min).
+                      </div>
+                    </div>
+
+                    <select
+                      aria-label="Idle Session Hibernation"
+                      disabled={!connected || savingConcurrency}
+                      value={daemonInfo?.idle_hibernate_minutes ?? 30}
+                      onChange={(e) =>
+                        void handleIdleHibernateChange(Number(e.target.value))
+                      }
+                      className="rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 outline-none hover:border-black/20 disabled:opacity-40 dark:border-white/10 dark:bg-slate-950 dark:text-slate-200 dark:hover:border-white/20"
+                    >
+                      <option value={15}>15 min</option>
+                      <option value={30}>30 min (default)</option>
+                      <option value={60}>1 hour</option>
+                      <option value={120}>2 hours</option>
+                      <option value={240}>4 hours</option>
+                      <option value={480}>8 hours</option>
+                      <option value={1440}>24 hours</option>
+                      <option value={0}>Never</option>
+                    </select>
                   </div>
                 </section>
 

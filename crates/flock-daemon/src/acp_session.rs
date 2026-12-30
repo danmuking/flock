@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use serde_json::{json, Value};
 use tokio::sync::{mpsc, oneshot};
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::protocol::{AgentRuntime, CoordinatorMode, ReasoningEffort, SandboxMode};
 use crate::sandbox::build_std_command;
@@ -123,6 +123,8 @@ struct PendingTurn {
 /// real-time `session/cancel`, and bidirectional `session/request_permission` callbacks.
 pub struct AcpSession {
     pub session_id: String,
+    /// True when this session was reopened via `session/resume` or `session/load`.
+    pub resumed: bool,
     stdin: Arc<StdMutex<ChildStdin>>,
     child: Arc<StdMutex<Child>>,
     next_id: AtomicU64,
@@ -130,6 +132,46 @@ pub struct AcpSession {
     pending_rpcs: PendingRpcMap,
     active_turn: Arc<StdMutex<Option<PendingTurn>>>,
     pending_permission: PendingPermissionSlot,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum AcpSessionOpenPlan {
+    Resume(String),
+    Load(String),
+    New,
+}
+
+/// Orca-aligned ACP session open selection:
+/// prefer `session/resume` when advertised in `agentCapabilities.sessionCapabilities.resume`,
+/// fall back to `session/load` when `agentCapabilities.loadSession == true`,
+/// otherwise open a fresh session via `session/new`.
+fn choose_acp_session_open_plan(
+    init_res: &Value,
+    resume_session_id: Option<&str>,
+) -> AcpSessionOpenPlan {
+    let Some(sid) = resume_session_id
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && crate::protocol::is_safe_cli_session_id(s))
+    else {
+        return AcpSessionOpenPlan::New;
+    };
+
+    let supports_resume = init_res
+        .pointer("/agentCapabilities/sessionCapabilities/resume")
+        .is_some_and(|v| !v.is_null() && v.as_bool() != Some(false));
+    if supports_resume {
+        return AcpSessionOpenPlan::Resume(sid.to_string());
+    }
+
+    let supports_load = init_res
+        .pointer("/agentCapabilities/loadSession")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false);
+    if supports_load {
+        return AcpSessionOpenPlan::Load(sid.to_string());
+    }
+
+    AcpSessionOpenPlan::New
 }
 
 /// Optional per-Bot model parameter overrides forwarded to ACP sessions
@@ -143,7 +185,8 @@ pub struct AcpModelParams {
 }
 
 impl AcpSession {
-    /// Spawns a persistent ACP subprocess and performs the `initialize` -> `session/new`
+    /// Spawns a persistent ACP subprocess and performs the `initialize` ->
+    /// `session/resume` | `session/load` | `session/new`
     /// (-> optional `session/set_model` / `session/set_config_option`) handshake, passing Flock's filtered MCP servers.
     #[allow(clippy::too_many_arguments)]
     pub async fn connect(
@@ -156,6 +199,7 @@ impl AcpSession {
         workdir: &Path,
         daemon_port: u16,
         mcp_servers: &[crate::extensions::McpServerConfig],
+        resume_session_id: Option<&str>,
     ) -> Result<Arc<Self>, String> {
         let (program, args, extra_env) = resolve_acp_launch(&runtime)
             .ok_or_else(|| format!("Runtime {:?} does not support ACP", runtime))?;
@@ -172,6 +216,7 @@ impl AcpSession {
             workdir,
             daemon_port,
             mcp_servers,
+            resume_session_id,
         )
         .await
     }
@@ -190,6 +235,7 @@ impl AcpSession {
         workdir: &Path,
         daemon_port: u16,
         mcp_servers: &[crate::extensions::McpServerConfig],
+        resume_session_id: Option<&str>,
     ) -> Result<Arc<Self>, String> {
         let mut cmd = build_std_command(program, args, workdir, sandbox_mode, bot_id, daemon_port);
         for (k, v) in extra_env {
@@ -375,6 +421,7 @@ impl AcpSession {
 
         let mut session = Self {
             session_id: String::new(),
+            resumed: false,
             stdin: stdin_arc,
             child: child_arc,
             next_id: AtomicU64::new(1),
@@ -390,7 +437,7 @@ impl AcpSession {
         } else {
             json!({})
         };
-        let _init = session
+        let init_res = session
             .call_rpc(
                 "initialize",
                 json!({
@@ -403,26 +450,134 @@ impl AcpSession {
             .await
             .map_err(|e| format!("ACP initialize failed for {:?}: {e}", runtime))?;
 
-        // Handshake Step 2: session/new (with Orca-aligned Host MCP server delivery)
+        // Handshake Step 2: session/resume | session/load | session/new
+        // (Orca-aligned: prefer session/resume, else session/load, else session/new;
+        // fallback cleanly to session/new if a stored session expired or is rejected.)
         let acp_mcp_servers = crate::extensions::build_acp_mcp_servers(mcp_servers);
-        let sess_res = session
-            .call_rpc(
-                "session/new",
-                json!({
-                    "cwd": workdir.to_string_lossy(),
-                    "mcpServers": acp_mcp_servers
-                }),
-                Duration::from_secs(15),
-            )
-            .await
-            .map_err(|e| format!("ACP session/new failed for {:?}: {e}", runtime))?;
-
-        let session_id = sess_res
-            .get("sessionId")
-            .and_then(|v| v.as_str())
-            .map(String::from)
-            .ok_or_else(|| "ACP session/new response missing `sessionId`".to_string())?;
+        let plan = choose_acp_session_open_plan(&init_res, resume_session_id);
+        let (sess_res, session_id, resumed) = match plan {
+            AcpSessionOpenPlan::Resume(sid) => {
+                match session
+                    .call_rpc(
+                        "session/resume",
+                        json!({
+                            "sessionId": sid,
+                            "cwd": workdir.to_string_lossy(),
+                            "mcpServers": acp_mcp_servers
+                        }),
+                        Duration::from_secs(15),
+                    )
+                    .await
+                {
+                    Ok(res) => {
+                        let resolved = res
+                            .get("sessionId")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or(&sid)
+                            .to_string();
+                        info!(
+                            "Resumed ACP session {} via session/resume for {:?} (bot {})",
+                            resolved, runtime, bot_id
+                        );
+                        (res, resolved, true)
+                    }
+                    Err(err) => {
+                        warn!(
+                            "ACP session/resume({}) failed for {:?} (bot {}): {}; falling back to session/new",
+                            sid, runtime, bot_id, err
+                        );
+                        let res = session
+                            .call_rpc(
+                                "session/new",
+                                json!({
+                                    "cwd": workdir.to_string_lossy(),
+                                    "mcpServers": acp_mcp_servers
+                                }),
+                                Duration::from_secs(15),
+                            )
+                            .await
+                            .map_err(|e| format!("ACP session/new failed for {:?}: {e}", runtime))?;
+                        let new_sid = res
+                            .get("sessionId")
+                            .and_then(|v| v.as_str())
+                            .map(String::from)
+                            .ok_or_else(|| "ACP session/new response missing `sessionId`".to_string())?;
+                        (res, new_sid, false)
+                    }
+                }
+            }
+            AcpSessionOpenPlan::Load(sid) => {
+                match session
+                    .call_rpc(
+                        "session/load",
+                        json!({
+                            "sessionId": sid,
+                            "cwd": workdir.to_string_lossy(),
+                            "mcpServers": acp_mcp_servers
+                        }),
+                        Duration::from_secs(15),
+                    )
+                    .await
+                {
+                    Ok(res) => {
+                        let resolved = res
+                            .get("sessionId")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or(&sid)
+                            .to_string();
+                        info!(
+                            "Loaded ACP session {} via session/load for {:?} (bot {})",
+                            resolved, runtime, bot_id
+                        );
+                        (res, resolved, true)
+                    }
+                    Err(err) => {
+                        warn!(
+                            "ACP session/load({}) failed for {:?} (bot {}): {}; falling back to session/new",
+                            sid, runtime, bot_id, err
+                        );
+                        let res = session
+                            .call_rpc(
+                                "session/new",
+                                json!({
+                                    "cwd": workdir.to_string_lossy(),
+                                    "mcpServers": acp_mcp_servers
+                                }),
+                                Duration::from_secs(15),
+                            )
+                            .await
+                            .map_err(|e| format!("ACP session/new failed for {:?}: {e}", runtime))?;
+                        let new_sid = res
+                            .get("sessionId")
+                            .and_then(|v| v.as_str())
+                            .map(String::from)
+                            .ok_or_else(|| "ACP session/new response missing `sessionId`".to_string())?;
+                        (res, new_sid, false)
+                    }
+                }
+            }
+            AcpSessionOpenPlan::New => {
+                let res = session
+                    .call_rpc(
+                        "session/new",
+                        json!({
+                            "cwd": workdir.to_string_lossy(),
+                            "mcpServers": acp_mcp_servers
+                        }),
+                        Duration::from_secs(15),
+                    )
+                    .await
+                    .map_err(|e| format!("ACP session/new failed for {:?}: {e}", runtime))?;
+                let new_sid = res
+                    .get("sessionId")
+                    .and_then(|v| v.as_str())
+                    .map(String::from)
+                    .ok_or_else(|| "ACP session/new response missing `sessionId`".to_string())?;
+                (res, new_sid, false)
+            }
+        };
         session.session_id = session_id.clone();
+        session.resumed = resumed;
 
         // Handshake Step 3: optional session/set_model + session/set_config_option
         // NEVER blindly rewrite a user-selected modelId into an unadvertised variant;
@@ -519,6 +674,14 @@ impl AcpSession {
 
     pub fn is_alive(&self) -> bool {
         self.alive.load(Ordering::SeqCst)
+    }
+
+    /// Returns true if an unresolved `session/request_permission` callback is awaiting user input.
+    pub fn has_pending_permission(&self) -> bool {
+        self.pending_permission
+            .lock()
+            .map(|guard| guard.is_some())
+            .unwrap_or(false)
     }
 
     /// Switches the model on an already-connected ACP session.
@@ -1265,6 +1428,7 @@ for line in sys.stdin:
             Path::new("/tmp"),
             17420,
             &[],
+            None,
         )
         .await
         .expect("ACP connect should succeed");
@@ -1423,6 +1587,7 @@ for line in sys.stdin:
             Path::new("/tmp"),
             17420,
             &[],
+            None,
         )
         .await
         .err()
@@ -1505,6 +1670,7 @@ for line in sys.stdin:
             Path::new("/tmp"),
             17420,
             &[],
+            None,
         )
         .await
         .expect("selected parameterized modelId must be sent verbatim without mutation");
@@ -1564,9 +1730,187 @@ for line in sys.stdin:
             Path::new("/tmp"),
             17420,
             &[],
+            None,
         )
         .await
         .expect("session/set_config_option should succeed");
         s2.terminate();
+    }
+
+    #[test]
+    fn choose_acp_session_open_plan_matches_orca_precedence() {
+        // No resume_session_id -> always new
+        let both = json!({
+            "agentCapabilities": {
+                "loadSession": true,
+                "sessionCapabilities": { "resume": {} }
+            }
+        });
+        assert_eq!(choose_acp_session_open_plan(&both, None), AcpSessionOpenPlan::New);
+        assert_eq!(choose_acp_session_open_plan(&both, Some("   ")), AcpSessionOpenPlan::New);
+
+        // Both advertised -> prefer session/resume over session/load
+        assert_eq!(
+            choose_acp_session_open_plan(&both, Some("sess-abc-123")),
+            AcpSessionOpenPlan::Resume("sess-abc-123".into())
+        );
+
+        // Only loadSession -> session/load
+        let load_only = json!({
+            "agentCapabilities": {
+                "loadSession": true
+            }
+        });
+        assert_eq!(
+            choose_acp_session_open_plan(&load_only, Some("sess-abc-123")),
+            AcpSessionOpenPlan::Load("sess-abc-123".into())
+        );
+
+        // Explicit resume: false disables resume even if key exists
+        let resume_false = json!({
+            "agentCapabilities": {
+                "loadSession": true,
+                "sessionCapabilities": { "resume": false }
+            }
+        });
+        assert_eq!(
+            choose_acp_session_open_plan(&resume_false, Some("sess-abc-123")),
+            AcpSessionOpenPlan::Load("sess-abc-123".into())
+        );
+
+        // Neither advertised -> session/new
+        let neither = json!({ "agentCapabilities": {} });
+        assert_eq!(
+            choose_acp_session_open_plan(&neither, Some("sess-abc-123")),
+            AcpSessionOpenPlan::New
+        );
+    }
+
+    #[tokio::test]
+    async fn acp_session_resumes_loads_and_falls_back_to_new() {
+        let python = if std::process::Command::new("python3")
+            .arg("--version")
+            .output()
+            .is_ok()
+        {
+            "python3"
+        } else {
+            return;
+        };
+
+        // 1. session/resume succeeds even when response omits sessionId
+        let script_resume = r#"
+import sys, json
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    m = msg.get("method")
+    rid = msg.get("id")
+    if m == "initialize":
+        print(json.dumps({"jsonrpc":"2.0","id":rid,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":True,"sessionCapabilities":{"resume":{}}}}}), flush=True)
+    elif m == "session/resume":
+        assert msg["params"]["sessionId"] == "sess-resume-1"
+        print(json.dumps({"jsonrpc":"2.0","id":rid,"result":{}}), flush=True)
+    elif m == "session/new":
+        print(json.dumps({"jsonrpc":"2.0","id":rid,"error":{"code":-32000,"message":"should not call session/new"}}), flush=True)
+"#;
+        let r1 = AcpSession::connect_with_command(
+            "bot-resume",
+            AgentRuntime::CursorCli,
+            python,
+            &["-u".into(), "-c".into(), script_resume.into()],
+            &[],
+            None,
+            AcpModelParams::default(),
+            SandboxMode::AutoApprove,
+            CoordinatorMode::Direct,
+            Path::new("/tmp"),
+            17420,
+            &[],
+            Some("sess-resume-1"),
+        )
+        .await
+        .expect("session/resume should succeed");
+        assert_eq!(r1.session_id, "sess-resume-1");
+        assert!(r1.resumed);
+        r1.terminate();
+
+        // 2. session/load succeeds with replayed session/update notifications ignored during handshake
+        let script_load = r#"
+import sys, json
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    m = msg.get("method")
+    rid = msg.get("id")
+    if m == "initialize":
+        print(json.dumps({"jsonrpc":"2.0","id":rid,"result":{"protocolVersion":1,"agentCapabilities":{"loadSession":True}}}), flush=True)
+    elif m == "session/load":
+        assert msg["params"]["sessionId"] == "sess-load-2"
+        print(json.dumps({"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"sess-load-2","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"replayed"}}}}), flush=True)
+        print(json.dumps({"jsonrpc":"2.0","id":rid,"result":{}}), flush=True)
+"#;
+        let r2 = AcpSession::connect_with_command(
+            "bot-load",
+            AgentRuntime::CodeBuddy,
+            python,
+            &["-u".into(), "-c".into(), script_load.into()],
+            &[],
+            None,
+            AcpModelParams::default(),
+            SandboxMode::AutoApprove,
+            CoordinatorMode::Direct,
+            Path::new("/tmp"),
+            17420,
+            &[],
+            Some("sess-load-2"),
+        )
+        .await
+        .expect("session/load should succeed");
+        assert_eq!(r2.session_id, "sess-load-2");
+        assert!(r2.resumed);
+        r2.terminate();
+
+        // 3. Expired session/resume falls back cleanly to session/new
+        let script_fallback = r#"
+import sys, json
+for line in sys.stdin:
+    line = line.strip()
+    if not line:
+        continue
+    msg = json.loads(line)
+    m = msg.get("method")
+    rid = msg.get("id")
+    if m == "initialize":
+        print(json.dumps({"jsonrpc":"2.0","id":rid,"result":{"protocolVersion":1,"agentCapabilities":{"sessionCapabilities":{"resume":{}}}}}), flush=True)
+    elif m == "session/resume":
+        print(json.dumps({"jsonrpc":"2.0","id":rid,"error":{"code":-32001,"message":"session expired"}}), flush=True)
+    elif m == "session/new":
+        print(json.dumps({"jsonrpc":"2.0","id":rid,"result":{"sessionId":"sess-fresh-3"}}), flush=True)
+"#;
+        let r3 = AcpSession::connect_with_command(
+            "bot-fallback",
+            AgentRuntime::CursorCli,
+            python,
+            &["-u".into(), "-c".into(), script_fallback.into()],
+            &[],
+            None,
+            AcpModelParams::default(),
+            SandboxMode::AutoApprove,
+            CoordinatorMode::Direct,
+            Path::new("/tmp"),
+            17420,
+            &[],
+            Some("sess-expired-0"),
+        )
+        .await
+        .expect("expired session/resume should fall back to session/new");
+        assert_eq!(r3.session_id, "sess-fresh-3");
+        assert!(!r3.resumed);
+        r3.terminate();
     }
 }

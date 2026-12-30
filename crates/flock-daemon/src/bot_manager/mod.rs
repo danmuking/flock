@@ -81,6 +81,9 @@ pub struct BotManager {
     storage: Arc<Storage>,
     daemon_port: u16,
     max_concurrency: Arc<AtomicUsize>,
+    /// Minutes an idle, settled Bot retains its live ACP/PTY subprocess (default 30, 0 = never).
+    /// Matches Orca's `DEFAULT_NATIVE_CHAT_IDLE_STOP_MINUTES = 30`.
+    idle_hibernate_minutes: Arc<AtomicUsize>,
     /// Coalesces simultaneous incoming mailbox wakes per recipient Bot ID.
     pending_wakes: Arc<StdMutex<HashSet<String>>>,
     /// Per-Bot Markdown memory manager (SOUL.md, USER.md, MEMORY.md, memory/*.md).
@@ -141,6 +144,10 @@ impl BotManager {
             Err(err) => warn!("Failed to load persisted bots: {err}"),
         }
 
+        let idle_hibernate_minutes = std::env::var("FLOCK_HIBERNATE_IDLE_MINUTES")
+            .ok()
+            .and_then(|v| v.trim().parse::<usize>().ok())
+            .unwrap_or(Self::DEFAULT_IDLE_HIBERNATE_MINUTES);
         let memory = crate::bot_memory::BotMemoryManager::new(storage.clone(), events.clone());
         Self {
             bots: Arc::new(RwLock::new(initial_map)),
@@ -148,6 +155,7 @@ impl BotManager {
             storage,
             daemon_port,
             max_concurrency: Arc::new(AtomicUsize::new(max_concurrency.max(1))),
+            idle_hibernate_minutes: Arc::new(AtomicUsize::new(idle_hibernate_minutes)),
             pending_wakes: Arc::new(StdMutex::new(HashSet::new())),
             memory,
         }
@@ -1122,7 +1130,7 @@ impl BotManager {
             let current_mcp_digest = crate::extensions::compute_mcp_digest(&filtered_mcp);
 
             // 1. Reuse existing live persistent ACP session if alive AND MCP digest unchanged
-            let (existing, coordinator_mode, model_params) = {
+            let (existing, coordinator_mode, model_params, resume_sid) = {
                 let mut map = manager.bots.write().await;
                 if let Some(entry) = map.get_mut(&bot_id) {
                     let mode = entry.state.coordinator_mode;
@@ -1152,12 +1160,14 @@ impl BotManager {
                     } else {
                         None
                     };
-                    (live, mode, params)
+                    let resume_sid = entry.cli_session_id.clone();
+                    (live, mode, params, resume_sid)
                 } else {
                     (
                         None,
                         CoordinatorMode::Direct,
                         crate::acp_session::AcpModelParams::default(),
+                        None,
                     )
                 }
             };
@@ -1174,13 +1184,25 @@ impl BotManager {
                     &workdir,
                     manager.daemon_port,
                     &filtered_mcp,
+                    resume_sid.as_deref(),
                 )
                 .await
                 {
                     Ok(s) => {
+                        let new_sid = s.session_id.clone();
+                        let should_persist_sid =
+                            crate::protocol::is_safe_cli_session_id(&new_sid);
                         if let Some(entry) = manager.bots.write().await.get_mut(&bot_id) {
                             entry.acp = Some(s.clone());
                             entry.mcp_digest = Some(current_mcp_digest);
+                            if should_persist_sid {
+                                entry.cli_session_id = Some(new_sid.clone());
+                            }
+                        }
+                        if should_persist_sid {
+                            let _ = manager
+                                .storage
+                                .update_bot_cli_session_id(&bot_id, Some(&new_sid));
                         }
                         s
                     }

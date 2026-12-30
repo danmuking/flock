@@ -1229,6 +1229,7 @@ export function useDaemon() {
     if (!res.ok) throw new Error('Failed to load daemon settings')
     return (await res.json()) as {
       max_concurrency: number
+      idle_hibernate_minutes: number
       chrome_available: boolean
       version: string
       auth_required?: boolean
@@ -1237,7 +1238,7 @@ export function useDaemon() {
   }, [apiFetch])
 
   const updateDaemonSettings = useCallback(
-    async (patch: { max_concurrency?: number }) => {
+    async (patch: { max_concurrency?: number; idle_hibernate_minutes?: number }) => {
       const res = await apiFetch('/api/settings', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -1246,6 +1247,7 @@ export function useDaemon() {
       if (!res.ok) throw new Error('Failed to update daemon settings')
       return (await res.json()) as {
         max_concurrency: number
+        idle_hibernate_minutes: number
         chrome_available: boolean
         version: string
         auth_required?: boolean

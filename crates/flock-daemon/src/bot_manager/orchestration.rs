@@ -224,11 +224,45 @@ impl BotManager {
         Ok(list)
     }
 
+    /// Default idle window before hibernating a settled Bot's ACP/PTY child process.
+    /// Matches Orca's `DEFAULT_NATIVE_CHAT_IDLE_STOP_MINUTES = 30`.
+    pub const DEFAULT_IDLE_HIBERNATE_MINUTES: usize = 30;
+    /// Sweep interval in seconds. Matches Orca's `STRUCTURED_AGENT_SESSION_IDLE_SWEEP_INTERVAL_MS = 5 * 60_000`.
+    pub const IDLE_HIBERNATE_SWEEP_INTERVAL_SECS: u64 = 5 * 60;
+
+    /// Current idle hibernation timeout in minutes (`0` = never hibernate).
+    pub fn idle_hibernate_minutes(&self) -> usize {
+        self.idle_hibernate_minutes.load(Ordering::Relaxed)
+    }
+
+    /// Updates the idle hibernation timeout in minutes (`0` = never hibernate).
+    pub fn set_idle_hibernate_minutes(&self, minutes: usize) {
+        let clamped = minutes.min(10_080);
+        self.idle_hibernate_minutes
+            .store(clamped, Ordering::Relaxed);
+        info!("Updated idle Bot hibernation timeout to {clamped}m (0 = never)");
+    }
+
     /// Hibernates an idle, settled Bot by releasing its live ACP/PTY child process while
-    /// preserving its persisted `cli_session_id` and worktree for seamless `--resume`.
+    /// preserving its persisted `cli_session_id` and worktree for seamless `session/resume` /
+    /// `session/load` / `--resume`.
     /// Returns `Ok(true)` if a live process was hibernated, `Ok(false)` if not eligible.
     pub async fn hibernate_bot(&self, bot_id: &str) -> Result<bool, String> {
         let mut map = self.bots.write().await;
+        if !map.contains_key(bot_id) {
+            return Err(format!("Bot '{bot_id}' not found"));
+        }
+        // Orca-aligned safety guard: never stop a parent Bot while child/background work is active
+        // or awaiting user input.
+        let has_active_child = map.values().any(|child| {
+            child.state.parent_bot_id.as_deref() == Some(bot_id)
+                && (child.state.status.is_active()
+                    || matches!(child.state.status, BotStatus::NeedsInput | BotStatus::Queued))
+        });
+        if has_active_child {
+            return Ok(false);
+        }
+
         let Some(entry) = map.get_mut(bot_id) else {
             return Err(format!("Bot '{bot_id}' not found"));
         };
@@ -237,7 +271,12 @@ impl BotManager {
             .cli_session_id
             .as_deref()
             .is_some_and(crate::protocol::is_safe_cli_session_id);
+        let has_pending_perm = entry
+            .acp
+            .as_ref()
+            .is_some_and(|acp| acp.has_pending_permission());
         if !is_settled
+            || has_pending_perm
             || !Self::is_resumable_runtime(&entry.state.runtime)
             || !has_valid_sid
             || (entry.acp.is_none() && entry.pty.is_none())
@@ -250,50 +289,77 @@ impl BotManager {
         }
         entry.pty = None;
         info!(
-            "Hibernated idle Bot '{}' ({}) — preserved cli_session_id for --resume",
+            "Hibernated idle Bot '{}' ({}) — preserved cli_session_id for resume/load",
             entry.state.name, bot_id
         );
         Ok(true)
     }
 
-    /// Spawns a 60s background scanner when `FLOCK_HIBERNATE_IDLE_MINUTES` is configured (> 0)
-    /// to hibernate settled, idle, resumable Bots and free memory/process handles.
-    pub fn spawn_idle_hibernation_loop(&self) {
-        let Ok(raw) = std::env::var("FLOCK_HIBERNATE_IDLE_MINUTES") else {
-            return;
-        };
-        let Ok(idle_mins) = raw.trim().parse::<i64>() else {
-            return;
-        };
-        if idle_mins <= 0 {
-            return;
+    /// Runs a single Orca-aligned idle hibernation sweep pass and returns the list of
+    /// Bot IDs that were hibernated.
+    pub async fn run_idle_hibernation_sweep(&self, now: chrono::DateTime<Utc>) -> Vec<String> {
+        let idle_mins = self.idle_hibernate_minutes();
+        if idle_mins == 0 {
+            return Vec::new();
         }
+        let cutoff = now - chrono::Duration::minutes(idle_mins as i64);
+        let candidates: Vec<String> = {
+            let map = self.bots.read().await;
+            let parents_with_active_children: std::collections::HashSet<&str> = map
+                .values()
+                .filter(|child| {
+                    child.state.status.is_active()
+                        || matches!(child.state.status, BotStatus::NeedsInput | BotStatus::Queued)
+                })
+                .filter_map(|child| child.state.parent_bot_id.as_deref())
+                .collect();
+
+            map.values()
+                .filter(|e| {
+                    matches!(e.state.status, BotStatus::Done | BotStatus::Idle)
+                        && e.state.updated_at <= cutoff
+                        && (e.acp.is_some() || e.pty.is_some())
+                        && !e
+                            .acp
+                            .as_ref()
+                            .is_some_and(|acp| acp.has_pending_permission())
+                        && !parents_with_active_children.contains(e.state.id.as_str())
+                        && Self::is_resumable_runtime(&e.state.runtime)
+                        && e.cli_session_id
+                            .as_deref()
+                            .is_some_and(crate::protocol::is_safe_cli_session_id)
+                })
+                .map(|e| e.state.id.clone())
+                .collect()
+        };
+
+        let mut hibernated = Vec::new();
+        for id in candidates {
+            if matches!(self.hibernate_bot(&id).await, Ok(true)) {
+                hibernated.push(id);
+            }
+        }
+        hibernated
+    }
+
+    /// Spawns a 5-minute background scanner (matching Orca's idle sweep) that reads
+    /// `idle_hibernate_minutes()` on every tick so settings changes apply live without restart.
+    pub fn spawn_idle_hibernation_loop(&self) {
         let manager = self.clone();
-        info!("Idle Bot hibernation enabled (threshold: {idle_mins}m, scan every 60s)");
+        let initial_mins = self.idle_hibernate_minutes();
+        info!(
+            "Idle Bot hibernation sweep enabled (threshold: {}m, 0=never, scan every {}s)",
+            initial_mins,
+            Self::IDLE_HIBERNATE_SWEEP_INTERVAL_SECS
+        );
         tokio::spawn(async move {
-            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(60));
+            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(
+                Self::IDLE_HIBERNATE_SWEEP_INTERVAL_SECS,
+            ));
             ticker.tick().await;
             loop {
                 ticker.tick().await;
-                let cutoff = Utc::now() - chrono::Duration::minutes(idle_mins);
-                let candidates: Vec<String> = {
-                    let map = manager.bots.read().await;
-                    map.values()
-                        .filter(|e| {
-                            matches!(e.state.status, BotStatus::Done | BotStatus::Idle)
-                                && e.state.updated_at <= cutoff
-                                && (e.acp.is_some() || e.pty.is_some())
-                                && Self::is_resumable_runtime(&e.state.runtime)
-                                && e.cli_session_id
-                                    .as_deref()
-                                    .is_some_and(crate::protocol::is_safe_cli_session_id)
-                        })
-                        .map(|e| e.state.id.clone())
-                        .collect()
-                };
-                for id in candidates {
-                    let _ = manager.hibernate_bot(&id).await;
-                }
+                let _ = manager.run_idle_hibernation_sweep(Utc::now()).await;
             }
         });
     }

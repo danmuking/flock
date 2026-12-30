@@ -151,6 +151,21 @@ pub(super) fn build_structured_cli_invocation(
             args.extend(crate::extensions::build_codex_mcp_cli_args(mcp_servers));
             args.push(prompt.into());
         }
+        AgentRuntime::GeminiCli => {
+            if let Some(m) = clean_model {
+                args.push("--model".into());
+                args.push(m.into());
+            }
+            if auto_approve {
+                args.push("--yolo".into());
+            }
+            if let Some(sid) = session_id {
+                args.push("--resume".into());
+                args.push(sid.into());
+            }
+            args.push("-p".into());
+            args.push(prompt.into());
+        }
         _ => {
             args.push(prompt.into());
         }

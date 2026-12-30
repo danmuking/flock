@@ -1823,3 +1823,109 @@ async fn use_main_worktree_requires_auto_approve_and_skips_isolation() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+#[test]
+fn gemini_cli_structured_invocation_includes_resume_flag() {
+    let (_prog, args) = build_structured_cli_invocation(
+        &AgentRuntime::GeminiCli,
+        Some("gemini-2.5-pro"),
+        Some("gem-sess-123"),
+        SandboxMode::AutoApprove,
+        crate::protocol::ReasoningEffort::Auto,
+        CoordinatorMode::Direct,
+        None,
+        None,
+        &[],
+        "continue fixing tests",
+    );
+    assert!(args.contains(&"--model".to_string()));
+    assert!(args.contains(&"gemini-2.5-pro".to_string()));
+    assert!(args.contains(&"--yolo".to_string()));
+    let resume_pos = args.iter().position(|a| a == "--resume").expect("missing --resume");
+    assert_eq!(args.get(resume_pos + 1).map(String::as_str), Some("gem-sess-123"));
+    assert!(args.contains(&"-p".to_string()));
+    assert_eq!(args.last().map(String::as_str), Some("continue fixing tests"));
+}
+
+#[tokio::test]
+async fn idle_hibernation_sweep_matches_orca_policy() {
+    let store = Arc::new(Storage::open_in_memory().unwrap());
+    let manager = BotManager::new(store, 17420);
+
+    // Default matches Orca's DEFAULT_NATIVE_CHAT_IDLE_STOP_MINUTES = 30
+    assert_eq!(manager.idle_hibernate_minutes(), 30);
+
+    let parent = manager
+        .create_bot(CreateBotRequest {
+            name: Some("Parent-Idle".into()),
+            goal: String::new(),
+            runtime: Some(AgentRuntime::CursorCli),
+            repo_path: Some(".".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    let child = manager
+        .create_bot(CreateBotRequest {
+            name: Some("Child-Active".into()),
+            goal: String::new(),
+            runtime: Some(AgentRuntime::CursorCli),
+            parent_bot_id: Some(parent.id.clone()),
+            repo_path: Some(".".into()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    let now = Utc::now();
+    let old_ts = now - chrono::Duration::minutes(45);
+
+    // Attach dummy PtyHandle and mark parent Done + expired, child Coding (active)
+    let attach_dummy_pty = |entry: &mut LiveBotEntry| {
+        let pair = portable_pty::native_pty_system()
+            .openpty(portable_pty::PtySize::default())
+            .expect("openpty");
+        let writer = pair.master.take_writer().expect("writer");
+        entry.pty = Some(PtyHandle {
+            writer: Arc::new(StdMutex::new(writer)),
+            master: Arc::new(StdMutex::new(pair.master)),
+        });
+    };
+
+    {
+        let mut map = manager.bots.write().await;
+        let p = map.get_mut(&parent.id).unwrap();
+        p.state.status = BotStatus::Done;
+        p.state.updated_at = old_ts;
+        p.cli_session_id = Some("sess-parent-1".into());
+        attach_dummy_pty(p);
+
+        let c = map.get_mut(&child.id).unwrap();
+        c.state.status = BotStatus::Coding;
+        c.state.updated_at = old_ts;
+        c.cli_session_id = Some("sess-child-1".into());
+    }
+
+    // 1. Sweep skips parent while child is active
+    let swept = manager.run_idle_hibernation_sweep(now).await;
+    assert!(swept.is_empty(), "parent with active child must not be hibernated");
+
+    // 2. Setting timeout to 0 (Never) disables sweep even when child is Done
+    {
+        let mut map = manager.bots.write().await;
+        map.get_mut(&child.id).unwrap().state.status = BotStatus::Done;
+    }
+    manager.set_idle_hibernate_minutes(0);
+    let swept_never = manager.run_idle_hibernation_sweep(now).await;
+    assert!(swept_never.is_empty(), "timeout=0 must disable idle hibernation");
+
+    // 3. Re-enable 30m: sweep hibernates expired parent and preserves cli_session_id
+    manager.set_idle_hibernate_minutes(30);
+    let swept_ok = manager.run_idle_hibernation_sweep(now).await;
+    assert_eq!(swept_ok, vec![parent.id.clone()]);
+
+    let map = manager.bots.read().await;
+    let p = map.get(&parent.id).unwrap();
+    assert!(p.pty.is_none());
+    assert_eq!(p.cli_session_id.as_deref(), Some("sess-parent-1"));
+}

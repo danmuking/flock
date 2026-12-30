@@ -360,6 +360,9 @@ impl RoutineScheduler {
                 preview_url: routine.preview_url.clone(),
                 command: None,
                 enable_cdp: None,
+                allow_simulated: (routine.runtime == crate::protocol::AgentRuntime::Simulated)
+                    .then_some(true),
+                ..Default::default()
             })
             .await;
 

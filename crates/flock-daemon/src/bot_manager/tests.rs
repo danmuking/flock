@@ -23,6 +23,9 @@ async fn enforces_max_concurrency_and_wakes_queued_dependency_with_handoff() {
             command: None,
             enable_cdp: Some(false),
             node_id: None,
+            parent_runtime: None,
+            allow_simulated: Some(true),
+            use_main_worktree: None,
         })
         .await
         .unwrap();
@@ -46,6 +49,9 @@ async fn enforces_max_concurrency_and_wakes_queued_dependency_with_handoff() {
             command: None,
             enable_cdp: Some(false),
             node_id: None,
+            parent_runtime: None,
+            allow_simulated: Some(true),
+            use_main_worktree: None,
         })
         .await
         .unwrap();
@@ -107,6 +113,9 @@ async fn rejects_missing_or_blank_bot_name() {
             command: None,
             enable_cdp: Some(false),
             node_id: None,
+            parent_runtime: None,
+            allow_simulated: Some(true),
+            use_main_worktree: None,
         })
         .await
         .unwrap_err();
@@ -129,6 +138,9 @@ async fn rejects_missing_or_blank_bot_name() {
             command: None,
             enable_cdp: Some(false),
             node_id: None,
+            parent_runtime: None,
+            allow_simulated: Some(true),
+            use_main_worktree: None,
         })
         .await
         .unwrap_err();
@@ -157,6 +169,9 @@ async fn creates_idle_bot_when_goal_is_empty() {
             command: None,
             enable_cdp: Some(false),
             node_id: None,
+            parent_runtime: None,
+            allow_simulated: Some(true),
+            use_main_worktree: None,
         })
         .await
         .unwrap();
@@ -213,6 +228,9 @@ async fn worker_completion_automatically_reports_result_to_parent_bot() {
             command: None,
             enable_cdp: Some(false),
             node_id: None,
+            parent_runtime: None,
+            allow_simulated: Some(true),
+            use_main_worktree: None,
         })
         .await
         .unwrap();
@@ -234,6 +252,9 @@ async fn worker_completion_automatically_reports_result_to_parent_bot() {
             command: None,
             enable_cdp: Some(false),
             node_id: None,
+            parent_runtime: None,
+            allow_simulated: Some(true),
+            use_main_worktree: None,
         })
         .await
         .unwrap();
@@ -333,6 +354,9 @@ async fn rewind_to_checkpoint_restores_worktree_and_truncates_steps() {
             command: None,
             enable_cdp: Some(false),
             node_id: None,
+            parent_runtime: None,
+            allow_simulated: Some(true),
+            use_main_worktree: None,
         })
         .await
         .unwrap();
@@ -539,6 +563,9 @@ async fn orchestration_worker_done_fences_duplicates_and_coalesces_busy_parent_b
             command: None,
             enable_cdp: Some(false),
             node_id: None,
+            parent_runtime: None,
+            allow_simulated: Some(true),
+            use_main_worktree: None,
         })
         .await
         .unwrap();
@@ -560,6 +587,9 @@ async fn orchestration_worker_done_fences_duplicates_and_coalesces_busy_parent_b
             command: None,
             enable_cdp: Some(false),
             node_id: None,
+            parent_runtime: None,
+            allow_simulated: Some(true),
+            use_main_worktree: None,
         })
         .await
         .unwrap();
@@ -581,6 +611,9 @@ async fn orchestration_worker_done_fences_duplicates_and_coalesces_busy_parent_b
             command: None,
             enable_cdp: Some(false),
             node_id: None,
+            parent_runtime: None,
+            allow_simulated: Some(true),
+            use_main_worktree: None,
         })
         .await
         .unwrap();
@@ -683,6 +716,9 @@ async fn orchestration_question_and_reply_wakes_worker() {
             command: None,
             enable_cdp: Some(false),
             node_id: None,
+            parent_runtime: None,
+            allow_simulated: Some(true),
+            use_main_worktree: None,
         })
         .await
         .unwrap();
@@ -704,6 +740,9 @@ async fn orchestration_question_and_reply_wakes_worker() {
             command: None,
             enable_cdp: Some(false),
             node_id: None,
+            parent_runtime: None,
+            allow_simulated: Some(true),
+            use_main_worktree: None,
         })
         .await
         .unwrap();
@@ -772,6 +811,9 @@ async fn queue_steer_streaming_draft_and_compact_lifecycle() {
             command: None,
             enable_cdp: Some(false),
             node_id: None,
+            parent_runtime: None,
+            allow_simulated: Some(true),
+            use_main_worktree: None,
         })
         .await
         .unwrap();
@@ -890,6 +932,9 @@ async fn lead_coordinator_mode_defaults_and_preamble_switch() {
             command: None,
             enable_cdp: Some(false),
             node_id: None,
+            parent_runtime: None,
+            allow_simulated: Some(true),
+            use_main_worktree: None,
         })
         .await
         .unwrap();
@@ -913,6 +958,9 @@ async fn lead_coordinator_mode_defaults_and_preamble_switch() {
             command: None,
             enable_cdp: Some(false),
             node_id: None,
+            parent_runtime: None,
+            allow_simulated: Some(true),
+            use_main_worktree: None,
         })
         .await
         .unwrap();
@@ -989,6 +1037,9 @@ async fn child_inherits_parent_runtime_and_redispatch_cancels_previous_task() {
             command: None,
             enable_cdp: Some(false),
             node_id: None,
+            parent_runtime: None,
+            allow_simulated: Some(true),
+            use_main_worktree: None,
         })
         .await
         .unwrap();
@@ -1011,6 +1062,9 @@ async fn child_inherits_parent_runtime_and_redispatch_cancels_previous_task() {
             command: None,
             enable_cdp: Some(false),
             node_id: None,
+            parent_runtime: None,
+            allow_simulated: Some(true),
+            use_main_worktree: None,
         })
         .await
         .unwrap();
@@ -1040,6 +1094,9 @@ async fn child_inherits_parent_runtime_and_redispatch_cancels_previous_task() {
             command: None,
             enable_cdp: Some(false),
             node_id: None,
+            parent_runtime: None,
+            allow_simulated: Some(true),
+            use_main_worktree: None,
         })
         .await
         .unwrap();
@@ -1072,6 +1129,9 @@ async fn explicit_worker_done_not_duplicated_by_active_step_and_turn_end() {
             command: None,
             enable_cdp: Some(false),
             node_id: None,
+            parent_runtime: None,
+            allow_simulated: Some(true),
+            use_main_worktree: None,
         })
         .await
         .unwrap();
@@ -1093,6 +1153,9 @@ async fn explicit_worker_done_not_duplicated_by_active_step_and_turn_end() {
             command: None,
             enable_cdp: Some(false),
             node_id: None,
+            parent_runtime: None,
+            allow_simulated: Some(true),
+            use_main_worktree: None,
         })
         .await
         .unwrap();
@@ -1215,6 +1278,9 @@ async fn row62_maybe_auto_compact_triggers_at_threshold_respects_cooldown_and_sk
             command: None,
             enable_cdp: Some(false),
             node_id: None,
+            parent_runtime: None,
+            allow_simulated: Some(true),
+            use_main_worktree: None,
         })
         .await
         .unwrap();
@@ -1262,6 +1328,9 @@ async fn row62_maybe_auto_compact_triggers_at_threshold_respects_cooldown_and_sk
             command: None,
             enable_cdp: Some(false),
             node_id: None,
+            parent_runtime: None,
+            allow_simulated: Some(true),
+            use_main_worktree: None,
         })
         .await
         .unwrap();
@@ -1296,6 +1365,9 @@ async fn reply_to_historical_message_persists_truncates_and_blocks_cross_bot() {
             command: None,
             enable_cdp: Some(false),
             node_id: None,
+            parent_runtime: None,
+            allow_simulated: Some(true),
+            use_main_worktree: None,
         })
         .await
         .unwrap();
@@ -1317,6 +1389,9 @@ async fn reply_to_historical_message_persists_truncates_and_blocks_cross_bot() {
             command: None,
             enable_cdp: Some(false),
             node_id: None,
+            parent_runtime: None,
+            allow_simulated: Some(true),
+            use_main_worktree: None,
         })
         .await
         .unwrap();
@@ -1393,6 +1468,7 @@ async fn orca_dispatch_reuse_session_persistence_and_busy_conflict() {
             name: Some("Lead".into()),
             goal: String::new(),
             runtime: Some(AgentRuntime::Simulated),
+            allow_simulated: Some(true),
             ..Default::default()
         })
         .await
@@ -1402,6 +1478,7 @@ async fn orca_dispatch_reuse_session_persistence_and_busy_conflict() {
             name: Some("AuthWorker".into()),
             goal: String::new(),
             runtime: Some(AgentRuntime::Simulated),
+            allow_simulated: Some(true),
             parent_bot_id: Some(lead.id.clone()),
             ..Default::default()
         })
@@ -1525,6 +1602,9 @@ async fn remove_root_bot_cascades_to_descendant_tasks() {
             command: None,
             enable_cdp: Some(false),
             node_id: None,
+            parent_runtime: None,
+            allow_simulated: Some(true),
+            use_main_worktree: None,
         })
         .await
         .unwrap();
@@ -1546,6 +1626,9 @@ async fn remove_root_bot_cascades_to_descendant_tasks() {
             command: None,
             enable_cdp: Some(false),
             node_id: None,
+            parent_runtime: None,
+            allow_simulated: Some(true),
+            use_main_worktree: None,
         })
         .await
         .unwrap();
@@ -1567,6 +1650,9 @@ async fn remove_root_bot_cascades_to_descendant_tasks() {
             command: None,
             enable_cdp: Some(false),
             node_id: None,
+            parent_runtime: None,
+            allow_simulated: Some(true),
+            use_main_worktree: None,
         })
         .await
         .unwrap();
@@ -1588,6 +1674,9 @@ async fn remove_root_bot_cascades_to_descendant_tasks() {
             command: None,
             enable_cdp: Some(false),
             node_id: None,
+            parent_runtime: None,
+            allow_simulated: Some(true),
+            use_main_worktree: None,
         })
         .await
         .unwrap();
@@ -1608,3 +1697,129 @@ async fn remove_root_bot_cascades_to_descendant_tasks() {
         .collect();
     assert_eq!(persisted_ids, vec![other.id]);
 }
+
+#[tokio::test]
+async fn rejects_silent_simulated_and_unknown_runtime() {
+    let store = Arc::new(Storage::open_in_memory().unwrap());
+    let manager = BotManager::new(store, 17420);
+
+    let err_default = manager
+        .create_bot(CreateBotRequest {
+            name: Some("SilentSim".into()),
+            goal: "Should fail".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        err_default.contains("Real runtime required"),
+        "unexpected error: {err_default}"
+    );
+
+    let err_explicit = manager
+        .create_bot(CreateBotRequest {
+            name: Some("ExplicitSimNoFlag".into()),
+            goal: "Should fail".into(),
+            runtime: Some(AgentRuntime::Simulated),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        err_explicit.contains("Real runtime required"),
+        "unexpected error: {err_explicit}"
+    );
+
+    assert!(AgentRuntime::try_from_str("nonexistent-cli").is_err());
+    assert_eq!(
+        AgentRuntime::try_from_str("codebuddy").unwrap(),
+        AgentRuntime::CodeBuddy
+    );
+}
+
+#[tokio::test]
+async fn enrich_remote_create_request_inherits_parent_runtime_and_model() {
+    let store = Arc::new(Storage::open_in_memory().unwrap());
+    let manager = BotManager::new(store, 17420);
+
+    let parent = manager
+        .create_bot(CreateBotRequest {
+            name: Some("HubLead".into()),
+            goal: String::new(),
+            runtime: Some(AgentRuntime::CodeBuddy),
+            model: Some("hy4std".into()),
+            context_window: Some(300_000),
+            sandbox_mode: Some(SandboxMode::AutoApprove),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    let mut req = CreateBotRequest {
+        name: Some("RemoteWorker".into()),
+        goal: "Run commit on macbook".into(),
+        node_id: Some("macbook".into()),
+        parent_bot_id: Some(parent.id.clone()),
+        ..Default::default()
+    };
+
+    manager.enrich_remote_create_request(&mut req).await;
+
+    assert_eq!(req.runtime, Some(AgentRuntime::CodeBuddy));
+    assert_eq!(req.parent_runtime, Some(AgentRuntime::CodeBuddy));
+    assert_eq!(req.model.as_deref(), Some("hy4std"));
+    assert_eq!(req.context_window, Some(300_000));
+    assert_eq!(req.sandbox_mode, Some(SandboxMode::AutoApprove));
+}
+
+#[tokio::test]
+async fn use_main_worktree_requires_auto_approve_and_skips_isolation() {
+    let store = Arc::new(Storage::open_in_memory().unwrap());
+    let manager = BotManager::new(store, 17420);
+
+    let tmp = std::env::temp_dir().join(format!("flock-main-wt-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let init = std::process::Command::new("git")
+        .arg("init")
+        .arg(&tmp)
+        .output()
+        .unwrap();
+    assert!(init.status.success());
+
+    let repo_str = tmp.to_string_lossy().to_string();
+
+    let err = manager
+        .create_bot(CreateBotRequest {
+            name: Some("UnsafeMainWt".into()),
+            goal: String::new(),
+            runtime: Some(AgentRuntime::Simulated),
+            allow_simulated: Some(true),
+            repo_path: Some(repo_str.clone()),
+            sandbox_mode: Some(SandboxMode::Standard),
+            use_main_worktree: Some(true),
+            ..Default::default()
+        })
+        .await
+        .unwrap_err();
+    assert!(err.contains("auto_approve"), "unexpected error: {err}");
+
+    let bot = manager
+        .create_bot(CreateBotRequest {
+            name: Some("SafeMainWt".into()),
+            goal: String::new(),
+            runtime: Some(AgentRuntime::Simulated),
+            allow_simulated: Some(true),
+            repo_path: Some(repo_str.clone()),
+            sandbox_mode: Some(SandboxMode::AutoApprove),
+            use_main_worktree: Some(true),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(bot.workdir, repo_str);
+    assert!(!bot.is_worktree);
+    assert!(bot.branch.is_none());
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+

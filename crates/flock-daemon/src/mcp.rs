@@ -458,10 +458,10 @@ async fn execute_tool(
                 .get("goal")
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| "Missing required argument `goal`".to_string())?;
-            let runtime = args
-                .get("runtime")
-                .and_then(|v| v.as_str())
-                .map(AgentRuntime::from_str);
+            let runtime = match args.get("runtime").and_then(|v| v.as_str()) {
+                Some(raw) => Some(AgentRuntime::try_from_str(raw)?),
+                None => None,
+            };
             let depends_on = args
                 .get("depends_on")
                 .and_then(|v| v.as_array())
@@ -476,11 +476,12 @@ async fn execute_tool(
                 .and_then(|v| v.as_str())
                 .map(String::from);
 
-            let req = CreateBotRequest {
+            let mut req = CreateBotRequest {
                 name: args.get("name").and_then(|v| v.as_str()).map(String::from),
                 goal: goal.to_string(),
                 node_id: requested_node.clone(),
                 runtime,
+                parent_runtime: None,
                 model: args.get("model").and_then(|v| v.as_str()).map(String::from),
                 context_window: args.get("context_window").and_then(|v| v.as_u64()),
                 reasoning_effort: args
@@ -507,11 +508,14 @@ async fn execute_tool(
                     .map(String::from),
                 command: None,
                 enable_cdp: None,
+                allow_simulated: args.get("allow_simulated").and_then(|v| v.as_bool()),
+                use_main_worktree: args.get("use_main_worktree").and_then(|v| v.as_bool()),
             };
 
             if let Some(upstream) = hub.upstream() {
                 if let Some(target) = requested_node.as_deref() {
                     if !upstream.is_self_target(target) {
+                        manager.enrich_remote_create_request(&mut req).await;
                         let payload = serde_json::to_value(&req).map_err(|e| e.to_string())?;
                         let remote_bot = upstream.post_json("/api/bots", &payload).await?;
                         return Ok(json!([{
@@ -531,6 +535,7 @@ async fn execute_tool(
 
             if let Some(remote_node_id) = hub.resolve_target_node(requested_node.as_deref()).await?
             {
+                manager.enrich_remote_create_request(&mut req).await;
                 let payload = serde_json::to_value(&req).map_err(|e| e.to_string())?;
                 let remote_bot = hub.rpc(&remote_node_id, "create_bot", payload).await?;
                 return Ok(json!([{
@@ -918,6 +923,7 @@ mod tests {
                         "name": "Worker-1",
                         "goal": "Implement auth middleware",
                         "runtime": "simulated",
+                        "allow_simulated": true,
                         "repo_path": "/tmp"
                     }
                 }),

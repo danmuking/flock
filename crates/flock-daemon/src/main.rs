@@ -741,10 +741,11 @@ async fn get_bot_step_handler(
 async fn create_bot_handler(
     State(manager): State<BotManager>,
     State(hub): State<NodeHub>,
-    Json(req): Json<CreateBotRequest>,
+    Json(mut req): Json<CreateBotRequest>,
 ) -> impl IntoResponse {
     match hub.resolve_target_node(req.node_id.as_deref()).await {
         Ok(Some(remote_node_id)) => {
+            manager.enrich_remote_create_request(&mut req).await;
             let payload = serde_json::to_value(&req).unwrap_or(serde_json::Value::Null);
             match hub.rpc(&remote_node_id, "create_bot", payload).await {
                 Ok(mut val) => {
@@ -2021,6 +2022,7 @@ mod tests {
                 "goal": "",
                 "node_id": "macbook-pro",
                 "runtime": "simulated",
+                "allow_simulated": true,
                 "repo_path": "/tmp",
                 "enable_cdp": false
             }))
@@ -2130,6 +2132,7 @@ mod tests {
                 "name": "Lead-Contract",
                 "goal": "",
                 "runtime": "simulated",
+                "allow_simulated": true,
                 "repo_path": "/tmp",
                 "enable_cdp": false
             }))
@@ -2268,6 +2271,7 @@ mod tests {
                 "name": "RemoteWorker",
                 "goal": "",
                 "runtime": "simulated",
+                "allow_simulated": true,
                 "node_id": "mac-worker-node",
                 "repo_path": "/tmp",
                 "enable_cdp": false

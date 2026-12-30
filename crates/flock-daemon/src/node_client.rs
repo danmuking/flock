@@ -245,6 +245,24 @@ async fn dispatch_node_rpc(
             let mut req: CreateBotRequest = serde_json::from_value(payload)
                 .map_err(|e| format!("Invalid create_bot payload: {e}"))?;
             req.node_id = None;
+            if req.runtime.is_none() {
+                if let Some(parent_rt) = req.parent_runtime.clone() {
+                    if parent_rt != crate::protocol::AgentRuntime::Simulated {
+                        req.runtime = Some(parent_rt);
+                    }
+                }
+            }
+            if req.runtime.is_none() && !req.allow_simulated.unwrap_or(false) {
+                let detected = crate::bot_manager::pick_installed_real_runtime().ok_or_else(|| {
+                    "No real CLI runtime installed on this node; specify runtime explicitly"
+                        .to_string()
+                })?;
+                tracing::warn!(
+                    "Remote create_bot omitted runtime; inferred installed real runtime {:?}",
+                    detected
+                );
+                req.runtime = Some(detected);
+            }
             if req
                 .repo_path
                 .as_deref()

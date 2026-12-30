@@ -791,6 +791,7 @@ mod tests {
                 name: Some("OpsWorker".into()),
                 goal: String::new(),
                 runtime: Some(AgentRuntime::Simulated),
+                allow_simulated: Some(true),
                 ..Default::default()
             })
             .await

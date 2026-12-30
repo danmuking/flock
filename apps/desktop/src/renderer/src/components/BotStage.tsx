@@ -3028,6 +3028,14 @@ export const BotStage: React.FC<BotStageProps> = ({
                       />
 
                       <div className="order-3 ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1.5">
+                        {bot.runtime === 'simulated' && (
+                          <span
+                            title="该 Bot 运行在 Simulated 演示模式下，未执行真实 CLI"
+                            className="inline-flex items-center gap-1 rounded-md border border-amber-500/40 bg-amber-500/10 px-2 py-0.5 text-[11px] font-medium text-amber-700 dark:border-amber-400/40 dark:bg-amber-400/10 dark:text-amber-300"
+                          >
+                            Simulated · 未执行真实 CLI
+                          </span>
+                        )}
                         {bot.runtime !== 'shell' &&
                           bot.runtime !== 'simulated' && (() => {
                             const runtimeModels = getModelsForRuntime(

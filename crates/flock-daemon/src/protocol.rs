@@ -85,19 +85,24 @@ impl AgentRuntime {
         }
     }
 
-    pub fn from_str(s: &str) -> Self {
-        match s {
-            "antigravity" => Self::Antigravity,
-            "codebuddy" => Self::CodeBuddy,
-            "cursor_cli" => Self::CursorCli,
-            "claude_code" => Self::ClaudeCode,
-            "codex" => Self::Codex,
-            "gemini_cli" => Self::GeminiCli,
-            "open_code" => Self::OpenCode,
-            "aider" => Self::Aider,
-            "shell" => Self::Shell,
-            _ => Self::Simulated,
+    pub fn try_from_str(s: &str) -> Result<Self, String> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "antigravity" => Ok(Self::Antigravity),
+            "codebuddy" => Ok(Self::CodeBuddy),
+            "cursor_cli" | "cursor" => Ok(Self::CursorCli),
+            "claude_code" | "claude" => Ok(Self::ClaudeCode),
+            "codex" => Ok(Self::Codex),
+            "gemini_cli" | "gemini" => Ok(Self::GeminiCli),
+            "open_code" | "opencode" => Ok(Self::OpenCode),
+            "aider" => Ok(Self::Aider),
+            "shell" => Ok(Self::Shell),
+            "simulated" => Ok(Self::Simulated),
+            other => Err(format!("Unknown runtime '{other}'")),
         }
+    }
+
+    pub fn from_str(s: &str) -> Self {
+        Self::try_from_str(s).unwrap_or(Self::Simulated)
     }
 }
 
@@ -486,6 +491,9 @@ pub struct CreateBotRequest {
     #[serde(default)]
     pub node_id: Option<String>,
     pub runtime: Option<AgentRuntime>,
+    /// Parent Bot runtime forwarded by Hub when creating a child task on a remote DeviceNode.
+    #[serde(default)]
+    pub parent_runtime: Option<AgentRuntime>,
     pub model: Option<String>,
     #[serde(default)]
     pub context_window: Option<u64>,
@@ -501,6 +509,12 @@ pub struct CreateBotRequest {
     pub command: Option<String>,
     /// If true (default when preview_url is http/https), attach a dedicated CDP browser session.
     pub enable_cdp: Option<bool>,
+    /// Must be explicitly true to allow creating a Simulated Bot (prevents silent fake-done runs).
+    #[serde(default)]
+    pub allow_simulated: Option<bool>,
+    /// When true (requires sandbox_mode=auto_approve), use `repo_path` directly instead of provisioning an isolated worktree.
+    #[serde(default)]
+    pub use_main_worktree: Option<bool>,
 }
 
 /// Schedule trigger mode for an automated Routine (Orca-compatible).

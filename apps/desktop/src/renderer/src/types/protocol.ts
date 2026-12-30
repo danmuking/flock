@@ -271,6 +271,9 @@ export interface CreateBotRequest {
   goal: string
   node_id?: string
   runtime?: AgentRuntime
+  parent_runtime?: AgentRuntime
+  allow_simulated?: boolean
+  use_main_worktree?: boolean
   model?: string
   context_window?: number
   reasoning_effort?: ReasoningEffort

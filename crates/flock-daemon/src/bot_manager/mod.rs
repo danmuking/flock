@@ -44,6 +44,7 @@ use crate::vision::format_annotation_prompt;
 use crate::workspace::{
     cleanup_workspace, create_git_checkpoint, create_pull_request, get_diff_summary,
     merge_worktree_to_main, provision_workspace, restore_git_checkpoint, save_bot_attachment,
+    IsolatedWorkspace,
 };
 
 struct PtyHandle {
@@ -317,7 +318,83 @@ impl BotManager {
             .then(|| PathBuf::from(&entry.state.repo_path));
         Ok((workdir, repo))
     }
+}
 
+/// Picks an installed real (non-Simulated, non-Shell) CLI runtime on the current host,
+/// preferring CodeBuddy when available.
+pub fn pick_installed_real_runtime() -> Option<AgentRuntime> {
+    let runtimes = crate::runtimes::detect_runtimes_with_refresh(false);
+    if runtimes
+        .iter()
+        .any(|r| r.installed && r.id == AgentRuntime::CodeBuddy)
+    {
+        return Some(AgentRuntime::CodeBuddy);
+    }
+    runtimes
+        .into_iter()
+        .find(|r| r.installed && !matches!(r.id, AgentRuntime::Simulated | AgentRuntime::Shell))
+        .map(|r| r.id)
+}
+
+impl BotManager {
+    /// Enriches a `CreateBotRequest` on the Hub before forwarding to a remote node so that
+    /// child tasks inherit their Hub-resident parent Bot's runtime, model, context window,
+    /// reasoning effort, and sandbox mode instead of falling back to `Simulated`.
+    pub async fn enrich_remote_create_request(&self, req: &mut CreateBotRequest) {
+        if let Some(pid) = req
+            .parent_bot_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            let map = self.bots.read().await;
+            if let Some(parent) = map.get(pid) {
+                let p = &parent.state;
+                if req.parent_runtime.is_none() && p.runtime != AgentRuntime::Simulated {
+                    req.parent_runtime = Some(p.runtime.clone());
+                }
+                if req.runtime.is_none() && p.runtime != AgentRuntime::Simulated {
+                    req.runtime = Some(p.runtime.clone());
+                }
+                let same_runtime = req
+                    .runtime
+                    .as_ref()
+                    .is_some_and(|rt| *rt == p.runtime);
+                if req
+                    .model
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty() && !s.eq_ignore_ascii_case("default"))
+                    .is_none()
+                    && same_runtime
+                {
+                    req.model = p.model.clone();
+                }
+                if req.context_window.is_none() {
+                    req.context_window = p.context_window_override;
+                }
+                if req.reasoning_effort.is_none() {
+                    req.reasoning_effort = Some(p.reasoning_effort);
+                }
+                if req.sandbox_mode.is_none() {
+                    req.sandbox_mode = Some(p.sandbox_mode);
+                }
+            }
+        }
+
+        if req.runtime.is_none() && !req.allow_simulated.unwrap_or(false) {
+            if let Some(inferred) = pick_installed_real_runtime() {
+                warn!(
+                    "Remote create_bot request had no runtime after parent lookup; inferred {:?}",
+                    inferred
+                );
+                req.runtime = Some(inferred);
+            }
+        }
+    }
+}
+
+impl BotManager {
     pub async fn create_bot(&self, req: CreateBotRequest) -> Result<BotState, String> {
         let raw_name = req
             .name
@@ -400,7 +477,17 @@ impl BotManager {
         let runtime = req
             .runtime
             .or_else(|| parent_defaults.as_ref().map(|(rt, _, _, _, _, _)| rt.clone()))
+            .or_else(|| {
+                req.parent_runtime
+                    .filter(|rt| *rt != AgentRuntime::Simulated)
+            })
             .unwrap_or_default();
+        if runtime == AgentRuntime::Simulated && !req.allow_simulated.unwrap_or(false) {
+            return Err(
+                "Real runtime required; specify runtime explicitly (or pass allow_simulated=true for testing)"
+                    .to_string(),
+            );
+        }
         let model = req
             .model
             .map(|s| s.trim().to_string())
@@ -422,6 +509,12 @@ impl BotManager {
             .sandbox_mode
             .or_else(|| parent_defaults.as_ref().map(|(_, _, sb, _, _, _)| *sb))
             .unwrap_or_default();
+        let use_main_worktree = req.use_main_worktree.unwrap_or(false);
+        if use_main_worktree && sandbox_mode != SandboxMode::AutoApprove {
+            return Err(
+                "use_main_worktree=true requires sandbox_mode=auto_approve".to_string(),
+            );
+        }
         let context_window_override = req
             .context_window
             .filter(|&v| v > 0)
@@ -451,7 +544,15 @@ impl BotManager {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or_else(|| "about:blank".to_string());
 
-        let isolated = provision_workspace(&PathBuf::from(&repo_path), &bot_id);
+        let isolated = if use_main_worktree {
+            IsolatedWorkspace {
+                workdir: PathBuf::from(&repo_path),
+                branch: None,
+                is_worktree: false,
+            }
+        } else {
+            provision_workspace(&PathBuf::from(&repo_path), &bot_id)
+        };
         let now = Utc::now();
         let trimmed_goal = req.goal.trim().to_string();
         let has_initial_goal = !trimmed_goal.is_empty();
@@ -3504,9 +3605,9 @@ impl BotManager {
                 .push_step(
                     &bot_id,
                     "bot",
-                    "Changes verified in preview. Ready for your review or visual annotations.".into(),
+                    "[Simulated] 未执行真实 CLI — 仅用于 UI 演示".into(),
                     Some(BotStatus::Done),
-                    Some("Ready for review — draw on preview to refine".into()),
+                    Some("[Simulated] 未执行真实 CLI — 仅用于 UI 演示".into()),
                 )
                 .await;
         });

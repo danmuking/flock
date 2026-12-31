@@ -14,6 +14,14 @@ extraResources:
 mac:
   icon: build/icon.png
   category: public.app-category.developer-tools
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  extendInfo:
+    NSDesktopFolderUsageDescription: Flock needs access to files on your Desktop when you open or work on a project stored there.
+    NSDocumentsFolderUsageDescription: Flock needs access to files in your Documents folder when you open or work on a project stored there.
+    NSDownloadsFolderUsageDescription: Flock needs access to files in your Downloads folder when you open, attach, or work on files stored there.
+    NSRemovableVolumesUsageDescription: Flock needs access to removable volumes when you open a project stored on an external drive.
+    NSLocalNetworkUsageDescription: Flock uses the local network to communicate with your local daemon and connected devices.
   target:
     - dmg
     - zip

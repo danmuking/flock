@@ -11,9 +11,8 @@ fi
 
 echo "[flock-mac] Building Rust Core Daemon (release)..."
 cargo build --release --manifest-path crates/flock-daemon/Cargo.toml
-mkdir -p apps/desktop/resources/bin
-cp crates/flock-daemon/target/release/flock-daemon apps/desktop/resources/bin/flock-daemon
-chmod +x apps/desktop/resources/bin/flock-daemon
+chmod +x scripts/package-mac-daemon-bundle.sh
+./scripts/package-mac-daemon-bundle.sh crates/flock-daemon/target/release/flock-daemon apps/desktop/resources/bin
 
 echo "[flock-mac] Building Electron desktop app & DMG..."
 CSC_IDENTITY_AUTO_DISCOVERY=false pnpm --filter @flock/desktop package

@@ -107,6 +107,9 @@ function resolveDaemonBinary(): string | null {
   const exe = process.platform === 'win32' ? 'flock-daemon.exe' : 'flock-daemon'
   const candidates = [
     process.env.FLOCK_DAEMON_BIN,
+    process.platform === 'darwin'
+      ? join(process.resourcesPath, 'bin', 'Flock.app', 'Contents', 'MacOS', exe)
+      : undefined,
     join(process.resourcesPath, 'bin', exe),
     join(__dirname, '../../../../crates/flock-daemon/target/release', exe),
     join(__dirname, '../../../../crates/flock-daemon/target/debug', exe)

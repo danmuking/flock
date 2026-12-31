@@ -50,9 +50,8 @@ jobs:
       - name: Build Rust Core Daemon (macOS arm64 release)
         run: |
           cargo build --release --manifest-path crates/flock-daemon/Cargo.toml
-          mkdir -p apps/desktop/resources/bin
-          cp crates/flock-daemon/target/release/flock-daemon apps/desktop/resources/bin/flock-daemon
-          chmod +x apps/desktop/resources/bin/flock-daemon
+          chmod +x scripts/package-mac-daemon-bundle.sh
+          ./scripts/package-mac-daemon-bundle.sh crates/flock-daemon/target/release/flock-daemon apps/desktop/resources/bin
 
       - name: Typecheck, Build Web & Run Verify Suite (T8.1 / T8.2 gate)
         run: |

@@ -9,6 +9,11 @@ import { BotStage, type RightPaneMode } from './components/BotStage'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { RemoteAuthGate } from './components/RemoteAuthGate'
 import { FlockSplash, shouldShowFlockSplash } from './components/FlockSplash'
+import {
+  loadLastSelectedBotId,
+  removeBotViewState,
+  saveLastSelectedBotId
+} from './utils/botViewState'
 import flockIconUrl from './assets/flock-icon.svg'
 import type { SettingsTab } from './components/SettingsPage'
 import type { CreateBotRequest, RuntimeInfo, SkillConfig } from './types/protocol'
@@ -151,7 +156,9 @@ export const App: React.FC = () => {
 
   const { settings, updateSettings, resetSettings } = useSettings()
 
-  const [selectedBotId, setSelectedBotId] = useState<string | null>(null)
+  const [selectedBotId, setSelectedBotId] = useState<string | null>(() =>
+    loadLastSelectedBotId()
+  )
   const [openTabIds, setOpenTabIds] = useState<string[]>(() => {
     try {
       const raw = window.localStorage.getItem('flock:open_tab_ids')
@@ -272,6 +279,7 @@ export const App: React.FC = () => {
   }, [openTabIds])
 
   useEffect(() => {
+    saveLastSelectedBotId(selectedBotId)
     if (!selectedBotId) return
     markBotActive(selectedBotId)
     setOpenTabIds((prev) =>
@@ -501,6 +509,9 @@ export const App: React.FC = () => {
           bots.find((b) => !removedSet.has(b.id) && !b.parent_bot_id) ??
           bots.find((b) => !removedSet.has(b.id))
         setSelectedBotId(fallback ? fallback.id : null)
+      }
+      for (const removedId of removedSet) {
+        removeBotViewState(removedId)
       }
       removeBot(botId)
     },

@@ -47,6 +47,7 @@ import {
 
 
 interface ChatMessageStreamProps {
+  botId?: string
   botName: string
   botStatus: BotStatus
   botSummary: string
@@ -68,11 +69,15 @@ interface ChatMessageStreamProps {
   highlightedStepId?: string | null
   onInspectBotDiff?: (botId: string) => void
   onOpenArtifact?: (target: string) => void
+  restoreInFlight?: boolean
+  initialWindowState?: { visibleCount: number; windowStartOffset: number }
+  onWindowStateChange?: (next: { visibleCount: number; windowStartOffset: number }) => void
 }
 
 
 
 export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
+  botId,
   botName,
   botStatus,
   steps,
@@ -92,7 +97,10 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
   onJumpToStep,
   highlightedStepId,
   onInspectBotDiff,
-  onOpenArtifact
+  onOpenArtifact,
+  restoreInFlight,
+  initialWindowState,
+  onWindowStateChange
 }) => {
   const [confirmRewindId, setConfirmRewindId] = useState<string | null>(null)
   const [lightboxAtt, setLightboxAtt] = useState<StepAttachment | null>(null)
@@ -157,13 +165,43 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
   const WINDOW_EXPAND_STEP = 60
   const MAX_MOUNTED_ROWS = 140
 
-  const [visibleCount, setVisibleCount] = useState<number>(WINDOW_DEFAULT_COUNT)
-  const [windowStartOffset, setWindowStartOffset] = useState<number>(0)
+  const botKey = botId ?? botName
+  const [visibleCount, setVisibleCount] = useState<number>(
+    () => initialWindowState?.visibleCount ?? WINDOW_DEFAULT_COUNT
+  )
+  const [windowStartOffset, setWindowStartOffset] = useState<number>(
+    () => initialWindowState?.windowStartOffset ?? 0
+  )
   const expandSentinelRef = useRef<HTMLDivElement | null>(null)
-  const initialStepIdsRef = useRef<Set<string> | null>(null)
-  if (initialStepIdsRef.current === null) {
-    initialStepIdsRef.current = new Set(steps.map((s) => s.id))
+  const initialStepIdsByBotRef = useRef<Record<string, Set<string>>>({})
+  const windowByBotRef = useRef<
+    Record<string, { visibleCount: number; windowStartOffset: number }>
+  >({})
+  const lastBotKeyRef = useRef<string>(botKey)
+
+  if (!initialStepIdsByBotRef.current[botKey]) {
+    initialStepIdsByBotRef.current[botKey] = new Set(steps.map((s) => s.id))
   }
+  const initialStepIdsRef = { current: initialStepIdsByBotRef.current[botKey] }
+
+  useEffect(() => {
+    if (lastBotKeyRef.current === botKey) return
+    lastBotKeyRef.current = botKey
+    const saved =
+      windowByBotRef.current[botKey] ??
+      initialWindowState ?? {
+        visibleCount: WINDOW_DEFAULT_COUNT,
+        windowStartOffset: 0
+      }
+    setVisibleCount(saved.visibleCount)
+    setWindowStartOffset(saved.windowStartOffset)
+  }, [botKey, initialWindowState])
+
+  useEffect(() => {
+    const next = { visibleCount, windowStartOffset }
+    windowByBotRef.current[botKey] = next
+    onWindowStateChange?.(next)
+  }, [botKey, visibleCount, windowStartOffset, onWindowStateChange])
 
   const shouldWindow = renderedItems.length > VIRTUALIZE_THRESHOLD
   const maxStart = shouldWindow
@@ -202,7 +240,7 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
 
   // Slide DOM window upward as user scrolls near the top sentinel (recycling bottom rows past MAX_MOUNTED_ROWS)
   useEffect(() => {
-    if (clampedStart <= 0) return
+    if (clampedStart <= 0 || restoreInFlight) return
     const el = expandSentinelRef.current
     if (!el || typeof IntersectionObserver === 'undefined') return
     const io = new IntersectionObserver(
@@ -221,7 +259,7 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
     )
     io.observe(el)
     return () => io.disconnect()
-  }, [clampedStart, maxStart, renderedItems.length])
+  }, [clampedStart, maxStart, renderedItems.length, restoreInFlight])
 
   const lastItemIsTrace =
     renderedItems.length > 0 &&

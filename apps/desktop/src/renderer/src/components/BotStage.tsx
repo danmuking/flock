@@ -2,6 +2,14 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { AnimatePresence, motion } from 'framer-motion'
 import { EASE_OUT_MICRO, SPRING_SNAPPY } from '../utils/motion'
 import {
+  DEFAULT_CHAT_WINDOW,
+  findAnchorStepInContainer,
+  loadBotViewStateMap,
+  saveBotViewStateMap,
+  type BotChatWindowState,
+  type BotViewState
+} from '../utils/botViewState'
+import {
   AlertTriangle,
   ArrowUp,
   AtSign,
@@ -374,6 +382,53 @@ const BotStageInner: React.FC<BotStageProps> = ({
   const viewportRef = useRef<HTMLDivElement | null>(null)
   const chatScrollRef = useRef<HTMLDivElement | null>(null)
   const scrollTopByBotRef = useRef<Record<string, number>>({})
+  const viewStateMapRef = useRef<Record<string, BotViewState>>(loadBotViewStateMap())
+  const restoreGenRef = useRef<number>(0)
+  const restoreInFlightRef = useRef<boolean>(false)
+  const [restoreInFlight, setRestoreInFlight] = useState<boolean>(false)
+  const saveViewTimerRef = useRef<number | null>(null)
+  const lastAppliedBotIdRef = useRef<string | null>(null)
+  const chatWindowByBotRef = useRef<Record<string, BotChatWindowState>>({})
+
+  const persistBotViewPatch = useRef((botId: string, patch: Partial<BotViewState>) => {
+    const existing = viewStateMapRef.current[botId]
+    const next: BotViewState = {
+      anchorStepId: patch.anchorStepId !== undefined ? patch.anchorStepId : existing?.anchorStepId ?? null,
+      anchorOffsetPx: patch.anchorOffsetPx !== undefined ? patch.anchorOffsetPx : existing?.anchorOffsetPx ?? 0,
+      scrollTop: patch.scrollTop !== undefined ? patch.scrollTop : existing?.scrollTop ?? 0,
+      scrollHeight: patch.scrollHeight !== undefined ? patch.scrollHeight : existing?.scrollHeight ?? 0,
+      centerTab: patch.centerTab ?? existing?.centerTab ?? 'chat',
+      rightPane: patch.rightPane ?? existing?.rightPane ?? 'hidden',
+      activeFileTabPath:
+        patch.activeFileTabPath !== undefined
+          ? patch.activeFileTabPath
+          : existing?.activeFileTabPath ?? null,
+      inspectorMaximized:
+        patch.inspectorMaximized !== undefined
+          ? patch.inspectorMaximized
+          : existing?.inspectorMaximized ?? false,
+      chatWindow: patch.chatWindow ?? existing?.chatWindow ?? DEFAULT_CHAT_WINDOW,
+      updatedAt: Date.now()
+    }
+    viewStateMapRef.current[botId] = next
+    if (saveViewTimerRef.current !== null) {
+      window.clearTimeout(saveViewTimerRef.current)
+    }
+    saveViewTimerRef.current = window.setTimeout(() => {
+      saveViewTimerRef.current = null
+      saveBotViewStateMap(viewStateMapRef.current)
+    }, 180)
+  })
+
+  useEffect(() => {
+    return () => {
+      if (saveViewTimerRef.current !== null) {
+        window.clearTimeout(saveViewTimerRef.current)
+        saveViewTimerRef.current = null
+      }
+      saveBotViewStateMap(viewStateMapRef.current)
+    }
+  }, [])
   const chatEndRef = useRef<HTMLDivElement | null>(null)
   const chatInputRef = useRef<HTMLTextAreaElement | null>(null)
   const imageInputRef = useRef<HTMLInputElement | null>(null)
@@ -637,7 +692,7 @@ const BotStageInner: React.FC<BotStageProps> = ({
     } else if (rightPane === 'code' && !activeFileTabPath) {
       openDynamicTab({ id: 'files', kind: 'files', label: 'Files', nodeId: botNodeId })
     }
-  }, [rightPane, bot.id, activeFileTabPath]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [rightPane, activeFileTabPath]) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (!addTabMenuOpen) return
@@ -835,24 +890,99 @@ const BotStageInner: React.FC<BotStageProps> = ({
 
   const lastStepCountByBotRef = useRef<Record<string, number>>({})
 
-  // Restore saved Chat scroll position synchronously before paint when returning from Terminal or switching Bots
+  // Restore per-Bot centerTab, inspectorMaximized, and anchor-based scroll position
   useLayoutEffect(() => {
+    const isBotSwitch = lastAppliedBotIdRef.current !== bot.id
+    if (isBotSwitch) {
+      lastAppliedBotIdRef.current = bot.id
+      const savedView = viewStateMapRef.current[bot.id]
+      if (savedView) {
+        if (savedView.centerTab !== centerTab) {
+          setCenterTab(savedView.centerTab)
+        }
+        if (savedView.inspectorMaximized !== inspectorMaximized) {
+          setInspectorMaximized(savedView.inspectorMaximized)
+        }
+      }
+    }
     if (centerTab !== 'chat') return
     const el = chatScrollRef.current
     if (!el) return
-    const saved = scrollTopByBotRef.current[bot.id]
-    if (typeof saved === 'number') {
-      el.scrollTop = saved
-    } else {
-      el.scrollTop = el.scrollHeight
+
+    const savedView = viewStateMapRef.current[bot.id]
+    const savedScroll = savedView?.scrollTop ?? scrollTopByBotRef.current[bot.id]
+    const anchorId = savedView?.anchorStepId ?? null
+    const anchorOffsetPx = savedView?.anchorOffsetPx ?? 0
+
+    restoreGenRef.current += 1
+    const gen = restoreGenRef.current
+    restoreInFlightRef.current = true
+    setRestoreInFlight(true)
+
+    let rafId = 0
+    let attempts = 0
+    const tryApply = () => {
+      if (restoreGenRef.current !== gen) return
+      const container = chatScrollRef.current
+      if (!container) {
+        restoreInFlightRef.current = false
+        setRestoreInFlight(false)
+        return
+      }
+      if (anchorId) {
+        const safeId =
+          typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+            ? CSS.escape(anchorId)
+            : anchorId.replace(/"/g, '\\"')
+        const target = container.querySelector<HTMLElement>(
+          `[data-step-id="${safeId}"]`
+        )
+        if (target) {
+          const cRect = container.getBoundingClientRect()
+          const tRect = target.getBoundingClientRect()
+          container.scrollTop = container.scrollTop + (tRect.top - cRect.top) + anchorOffsetPx
+          scrollTopByBotRef.current[bot.id] = container.scrollTop
+          restoreInFlightRef.current = false
+          setRestoreInFlight(false)
+          return
+        }
+        if (attempts < 10) {
+          attempts += 1
+          rafId = window.requestAnimationFrame(tryApply)
+          return
+        }
+      }
+      if (typeof savedScroll === 'number') {
+        container.scrollTop = savedScroll
+      } else {
+        container.scrollTop = container.scrollHeight
+      }
+      scrollTopByBotRef.current[bot.id] = container.scrollTop
+      restoreInFlightRef.current = false
+      setRestoreInFlight(false)
     }
-  }, [centerTab, bot.id])
+
+    tryApply()
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId)
+    }
+  }, [centerTab, bot.id]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Persist per-Bot centerTab and inspectorMaximized changes
+  useEffect(() => {
+    persistBotViewPatch.current(bot.id, {
+      centerTab,
+      inspectorMaximized,
+      rightPane,
+      activeFileTabPath: activeFileTabPath ?? null
+    })
+  }, [bot.id, centerTab, inspectorMaximized, rightPane, activeFileTabPath])
 
   // Auto-scroll AI chat stream only when new steps arrive while in Chat (without clobbering restored scroll)
   useEffect(() => {
     const prevCount = lastStepCountByBotRef.current[bot.id]
     lastStepCountByBotRef.current[bot.id] = bot.steps.length
-    if (centerTab !== 'chat') return
+    if (centerTab !== 'chat' || restoreInFlightRef.current) return
     if (prevCount === undefined || bot.steps.length <= prevCount) return
     const el = chatScrollRef.current
     if (!el) return
@@ -2065,10 +2195,22 @@ const BotStageInner: React.FC<BotStageProps> = ({
                 onScroll={(e) => {
                   const el = e.currentTarget
                   scrollTopByBotRef.current[bot.id] = el.scrollTop
+                  if (!restoreInFlightRef.current) {
+                    const anchor = findAnchorStepInContainer(el)
+                    persistBotViewPatch.current(bot.id, {
+                      anchorStepId: anchor?.stepId ?? null,
+                      anchorOffsetPx: anchor?.offsetPx ?? 0,
+                      scrollTop: el.scrollTop,
+                      scrollHeight: el.scrollHeight,
+                      chatWindow:
+                        chatWindowByBotRef.current[bot.id] ?? DEFAULT_CHAT_WINDOW
+                    })
+                  }
                   const distFromBottom =
                     el.scrollHeight - el.scrollTop - el.clientHeight
                   setShowJumpToBottom(distFromBottom > 240)
                   if (
+                    !restoreInFlightRef.current &&
                     el.scrollTop < 160 &&
                     !isBotActive &&
                     bot.steps_has_more &&
@@ -2104,6 +2246,7 @@ const BotStageInner: React.FC<BotStageProps> = ({
 
                   {/* Structured Conversation Stream (Markdown + Copyable Code + Thinking/Tool Cards + Live Draft + Mail Cards) */}
                   <ChatMessageStream
+                    botId={bot.id}
                     botName={bot.name}
                     botStatus={bot.status}
                     botSummary={bot.summary}
@@ -2123,6 +2266,15 @@ const BotStageInner: React.FC<BotStageProps> = ({
                     onReplyToStep={handleReplyToStep}
                     onJumpToStep={handleJumpToStep}
                     highlightedStepId={highlightedStepId}
+                    restoreInFlight={restoreInFlight}
+                    initialWindowState={
+                      viewStateMapRef.current[bot.id]?.chatWindow ??
+                      DEFAULT_CHAT_WINDOW
+                    }
+                    onWindowStateChange={(next) => {
+                      chatWindowByBotRef.current[bot.id] = next
+                      persistBotViewPatch.current(bot.id, { chatWindow: next })
+                    }}
                     onInspectBotDiff={(targetBotId) => {
                       onSelectBot(targetBotId)
                       setRightPane('review')

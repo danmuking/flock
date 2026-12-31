@@ -4114,6 +4114,7 @@ const BotStageInner: React.FC<BotStageProps> = ({
                         <DiffViewer
                           unifiedDiff={diffSummary.unified_diff}
                           onSubmitComment={onSendDiffComment}
+                          onOpenFile={(p) => openFileTab(p, true)}
                         />
                       )}
                     </div>

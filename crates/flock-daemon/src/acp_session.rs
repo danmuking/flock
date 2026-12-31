@@ -626,7 +626,34 @@ impl AcpSession {
         }
 
         // Apply explicit dynamic configOptions (e.g. context='1m', reasoning_effort='medium', reasoning='high', fast='true', optimize_for='intelligence')
+        let advertised_options = sess_res
+            .get("configOptions")
+            .and_then(|v| v.as_array());
         for (config_id, value) in &model_params.config_options {
+            if let Some(opts) = advertised_options {
+                let matching_opt = opts.iter().find(|o| {
+                    o.get("id").and_then(|v| v.as_str()) == Some(config_id.as_str())
+                });
+                let Some(opt_obj) = matching_opt else {
+                    warn!(
+                        "Skipping stale ACP configOption '{}' (not advertised by current model) for {:?}",
+                        config_id, runtime
+                    );
+                    continue;
+                };
+                if let Some(choices) = opt_obj.get("options").and_then(|v| v.as_array()) {
+                    let allowed = choices.iter().any(|c| {
+                        c.get("value").and_then(|v| v.as_str()) == Some(value.as_str())
+                    });
+                    if !allowed && !choices.is_empty() {
+                        warn!(
+                            "Skipping unsupported ACP configOption '{}'='{}' (not advertised by current model) for {:?}",
+                            config_id, value, runtime
+                        );
+                        continue;
+                    }
+                }
+            }
             if let Err(err) = session.set_config_option(config_id, value).await {
                 session.terminate();
                 return Err(format!(

@@ -3,6 +3,7 @@ import { Check, ChevronDown, ChevronLeft, ChevronRight, Search } from 'lucide-re
 import {
   CONTEXT_WINDOW_PRESETS,
   REASONING_EFFORT_OPTIONS,
+  supportsNativeReasoningEffort,
   type AgentRuntime,
   type ModelCapability,
   type ModelConfigOption,
@@ -149,7 +150,11 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
   if (effortOption) {
     const lbl = getOptionDisplay(effortOption)
     if (lbl) triggerMetaParts.push(lbl)
-  } else if (reasoningEffort && reasoningEffort !== 'auto') {
+  } else if (
+    supportsNativeReasoningEffort(runtime) &&
+    reasoningEffort &&
+    reasoningEffort !== 'auto'
+  ) {
     const found = REASONING_EFFORT_OPTIONS.find((o) => o.value === reasoningEffort)
     if (found) triggerMetaParts.push(found.label)
   }
@@ -278,10 +283,11 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                 <button
                   type="button"
                   role="menuitem"
+                  title="Flock 本地自动压缩阈值（不会修改 CLI 真实上下文窗口）"
                   onClick={() => setView({ kind: 'fallback_context' })}
                   className="flex h-9 w-full items-center justify-between rounded-xl px-2.5 text-[13px] text-neutral-900 transition-colors hover:bg-black/[0.04] dark:text-neutral-100 dark:hover:bg-white/[0.06]"
                 >
-                  <span>Context</span>
+                  <span>Auto-Compact</span>
                   <span className="inline-flex items-center gap-1 text-neutral-500 dark:text-neutral-400">
                     <span>{formatContextOverride(contextWindowOverride)}</span>
                     <ChevronRight className="h-3.5 w-3.5 text-neutral-400" />
@@ -304,7 +310,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                     <ChevronRight className="h-3.5 w-3.5 text-neutral-400" />
                   </span>
                 </button>
-              ) : (
+              ) : supportsNativeReasoningEffort(runtime) ? (
                 <button
                   type="button"
                   role="menuitem"
@@ -321,7 +327,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                     <ChevronRight className="h-3.5 w-3.5 text-neutral-400" />
                   </span>
                 </button>
-              )}
+              ) : null}
 
               {extraOptions.map((opt) => (
                 <button
@@ -402,7 +408,7 @@ export const ModelConfigPopover: React.FC<ModelConfigPopoverProps> = ({
                 className="mb-1 flex h-8 w-full items-center gap-1 rounded-lg px-2 text-[12px] font-medium text-neutral-500 hover:bg-black/[0.04] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
               >
                 <ChevronLeft className="h-3.5 w-3.5" />
-                <span>Context</span>
+                <span>Auto-Compact</span>
               </button>
               <button
                 type="button"

@@ -58,6 +58,10 @@ interface CodeWorkspaceProps {
   theme: 'light' | 'dark'
   maximized?: boolean
   requestedFile?: { path: string; seq: number } | null
+  requestedSidebarMode?: { mode: 'files' | 'search'; seq: number } | null
+  requestedQuickOpenSeq?: number
+  hideInternalTabs?: boolean
+  onDirtyPathsChange?: (paths: string[]) => void
   onToggleMaximize?: () => void
   onFetchTree: (force?: boolean) => Promise<FileTreeNode[]>
   onReadFile: (path: string) => Promise<FileContentResponse>
@@ -113,6 +117,10 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
   theme,
   maximized = false,
   requestedFile,
+  requestedSidebarMode,
+  requestedQuickOpenSeq,
+  hideInternalTabs = false,
+  onDirtyPathsChange,
   onToggleMaximize,
   onFetchTree,
   onReadFile,
@@ -140,6 +148,13 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
   })
   const [draggingTree, setDraggingTree] = useState(false)
   const [wordWrap, setWordWrap] = useState(true)
+  const [autoSave, setAutoSave] = useState<boolean>(() => {
+    const raw = window.localStorage.getItem('flock:editor_auto_save')
+    return raw === null ? true : raw === '1'
+  })
+  useEffect(() => {
+    window.localStorage.setItem('flock:editor_auto_save', autoSave ? '1' : '0')
+  }, [autoSave])
   const [expandedDirs, setExpandedDirs] = useState<Record<string, boolean>>({})
   const [activePath, setActivePath] = useState<string | null>(null)
   const [activeFileKind, setActiveFileKind] = useState<
@@ -454,6 +469,26 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
     void openFile(requestedFile.path)
   }, [requestedFile, openFile])
 
+  const lastHandledModeSeqRef = useRef<number | null>(null)
+  useEffect(() => {
+    if (!requestedSidebarMode) return
+    if (lastHandledModeSeqRef.current === requestedSidebarMode.seq) return
+    lastHandledModeSeqRef.current = requestedSidebarMode.seq
+    setTreeVisible(true)
+    setSidebarMode(requestedSidebarMode.mode)
+  }, [requestedSidebarMode])
+
+  const lastHandledQuickSeqRef = useRef<number>(0)
+  useEffect(() => {
+    if (!requestedQuickOpenSeq || requestedQuickOpenSeq === lastHandledQuickSeqRef.current) return
+    lastHandledQuickSeqRef.current = requestedQuickOpenSeq
+    setQuickOpen(true)
+  }, [requestedQuickOpenSeq])
+
+  useEffect(() => {
+    onDirtyPathsChange?.(Array.from(dirtyPaths))
+  }, [dirtyPaths, onDirtyPathsChange])
+
   const isBinaryPreview = activeFileKind !== 'text'
   const richPreviewKind = activePath
     ? detectRichPreviewKind(activePath, activeFileKind)
@@ -462,27 +497,38 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
 
   const handleSave = useCallback(async () => {
     if (!activePath || isBinaryPreview || !isDirty || saving) return
+    const targetPath = activePath
+    const snapshot = content
     setSaving(true)
     setFileError(null)
     try {
-      await onWriteFile(activePath, content)
-      setSavedContent(content)
-      const nextSize = new Blob([content]).size
-      setActiveSizeBytes(nextSize)
-      fileDraftsRef.current.set(activePath, {
-        content,
-        savedContent: content,
-        kind: activeFileKind,
-        mimeType: activeMimeType,
-        sizeBytes: nextSize,
-        viewMode
+      await onWriteFile(targetPath, snapshot)
+      const nextSize = new Blob([snapshot]).size
+      const prevDraft = fileDraftsRef.current.get(targetPath)
+      const latestContent = prevDraft?.content ?? snapshot
+      const stillMatches = latestContent === snapshot
+      fileDraftsRef.current.set(targetPath, {
+        content: latestContent,
+        savedContent: snapshot,
+        kind: prevDraft?.kind ?? activeFileKind,
+        mimeType: prevDraft?.mimeType ?? activeMimeType,
+        sizeBytes: stillMatches ? nextSize : (prevDraft?.sizeBytes ?? nextSize),
+        viewMode: prevDraft?.viewMode ?? viewMode
       })
-      setDirtyPaths((prev) => {
-        if (!prev.has(activePath)) return prev
-        const next = new Set(prev)
-        next.delete(activePath)
-        return next
-      })
+      if (targetPath === activePath) {
+        setSavedContent(snapshot)
+        if (stillMatches) {
+          setActiveSizeBytes(nextSize)
+        }
+      }
+      if (stillMatches) {
+        setDirtyPaths((prev) => {
+          if (!prev.has(targetPath)) return prev
+          const next = new Set(prev)
+          next.delete(targetPath)
+          return next
+        })
+      }
       setJustSaved(true)
       void loadTree(true)
       window.setTimeout(() => setJustSaved(false), 1500)
@@ -492,6 +538,16 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
       setSaving(false)
     }
   }, [activeFileKind, activeMimeType, activePath, content, isBinaryPreview, isDirty, loadTree, onWriteFile, saving, viewMode])
+
+  useEffect(() => {
+    if (!autoSave || !activePath || isBinaryPreview || !isDirty || saving || loadingFile) {
+      return
+    }
+    const timer = window.setTimeout(() => {
+      void handleSave()
+    }, 800)
+    return () => window.clearTimeout(timer)
+  }, [autoSave, activePath, content, isBinaryPreview, isDirty, saving, loadingFile, handleSave])
 
   const handleCreateFile = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -1282,8 +1338,8 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
           </div>
         </div>
 
-        {/* Open file tabs */}
-        {openTabs.length > 0 && (
+        {/* Open file tabs (hidden when outer BotStage tab bar owns per-file tabs) */}
+        {!hideInternalTabs && openTabs.length > 0 && (
           <div className="flex h-8 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-black/[0.06] bg-[#FAFAFA] px-1.5 dark:border-white/[0.07] dark:bg-[#0D0D10]">
             {openTabs.map((tabPath) => {
               const name = tabPath.split('/').pop() ?? tabPath
@@ -1455,10 +1511,30 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
                 <span>Read-only preview</span>
               ) : (
                 <>
+                  <button
+                    type="button"
+                    onClick={() => setAutoSave((v) => !v)}
+                    className={`rounded px-1 py-0.25 transition-colors hover:bg-black/[0.05] hover:text-neutral-700 dark:hover:bg-white/[0.07] dark:hover:text-neutral-200 ${
+                      autoSave
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-neutral-400 dark:text-neutral-500'
+                    }`}
+                    title={
+                      autoSave
+                        ? 'Auto-save enabled (800ms after edit) — click to disable'
+                        : 'Auto-save disabled — click to enable'
+                    }
+                  >
+                    {autoSave ? 'Auto-save on' : 'Auto-save off'}
+                  </button>
                   <span>UTF-8</span>
-                  {isDirty ? (
+                  {saving ? (
+                    <span className="text-neutral-600 dark:text-neutral-300">
+                      Saving…
+                    </span>
+                  ) : isDirty ? (
                     <span className="text-neutral-700 dark:text-neutral-300">
-                      Unsaved · ⌘S
+                      {autoSave ? 'Unsaved…' : 'Unsaved · ⌘S'}
                     </span>
                   ) : (
                     <span>Saved</span>

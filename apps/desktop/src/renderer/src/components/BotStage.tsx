@@ -44,6 +44,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Square,
+  Search,
   Terminal,
   X
 } from 'lucide-react'
@@ -137,6 +138,7 @@ export type RightPaneMode =
   | 'review'
   | 'preview'
   | 'code'
+  | 'terminal'
   | 'memory'
 
 function flattenTreeFiles(nodes: FileTreeNode[]): string[] {
@@ -474,18 +476,55 @@ const BotStageInner: React.FC<BotStageProps> = ({
     path: string
     seq: number
   } | null>(null)
+  const [requestedSidebarMode, setRequestedSidebarMode] = useState<{
+    mode: 'files' | 'search'
+    seq: number
+  } | null>(null)
+  const [requestedQuickOpenSeq, setRequestedQuickOpenSeq] = useState(0)
   type InspectorDynamicTab = {
     id: string
-    kind: 'file' | 'review' | 'preview' | 'memory' | 'files'
+    kind: 'file' | 'review' | 'preview' | 'memory' | 'files' | 'terminal' | 'search'
     label: string
     path?: string
+    nodeId?: string
   }
   const [dynamicTabsByBot, setDynamicTabsByBot] = useState<
     Record<string, InspectorDynamicTab[]>
-  >({})
+  >(() => {
+    try {
+      const raw = window.localStorage.getItem('flock:inspector_tabs_v1')
+      if (!raw) return {}
+      const parsed = JSON.parse(raw)
+      return parsed && typeof parsed === 'object' ? parsed : {}
+    } catch {
+      return {}
+    }
+  })
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(
+        'flock:inspector_tabs_v1',
+        JSON.stringify(dynamicTabsByBot)
+      )
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [dynamicTabsByBot])
   const [activeFileTabPathByBot, setActiveFileTabPathByBot] = useState<
     Record<string, string | null>
   >({})
+  const [dirtyFilePathsByBot, setDirtyFilePathsByBot] = useState<
+    Record<string, string[]>
+  >({})
+  const dirtyFilePathSet = useMemo(
+    () => new Set(dirtyFilePathsByBot[bot.id] ?? []),
+    [dirtyFilePathsByBot, bot.id]
+  )
+  const botNodeId = bot.node_id || 'hub'
+  const [launcherNodeId, setLauncherNodeId] = useState<string>(botNodeId)
+  useEffect(() => {
+    setLauncherNodeId(bot.node_id || 'hub')
+  }, [bot.id, bot.node_id])
   const [addTabMenuOpen, setAddTabMenuOpen] = useState(false)
   const addTabMenuRef = useRef<HTMLDivElement | null>(null)
 
@@ -518,7 +557,7 @@ const BotStageInner: React.FC<BotStageProps> = ({
     })
   }
 
-  const openFileTab = (filePath: string, requestLoad = true) => {
+  const openFileTab = (filePath: string, requestLoad = true, nodeId?: string) => {
     const clean = filePath.trim()
     if (!clean) return
     const label = clean.split('/').pop() || clean
@@ -526,7 +565,8 @@ const BotStageInner: React.FC<BotStageProps> = ({
       id: `file:${clean}`,
       kind: 'file',
       label,
-      path: clean
+      path: clean,
+      nodeId: nodeId ?? botNodeId
     })
     setActiveFileTabPathByBot((prev) => ({ ...prev, [bot.id]: clean }))
     setRightPane('code')
@@ -550,11 +590,12 @@ const BotStageInner: React.FC<BotStageProps> = ({
       (closing.kind === 'file' &&
         rightPane === 'code' &&
         activeFileTabPath === closing.path) ||
-      (closing.kind === 'files' &&
+      ((closing.kind === 'files' || closing.kind === 'search') &&
         rightPane === 'code' &&
         !activeFileTabPath) ||
       (closing.kind !== 'file' &&
         closing.kind !== 'files' &&
+        closing.kind !== 'search' &&
         closing.kind === rightPane)
 
     if (!isClosingActive) return
@@ -575,9 +616,12 @@ const BotStageInner: React.FC<BotStageProps> = ({
         path: fallback.path!,
         seq: (prev?.seq ?? 0) + 1
       }))
-    } else if (fallback.kind === 'files' || fallback.kind === 'file') {
+    } else if (fallback.kind === 'files' || fallback.kind === 'search' || fallback.kind === 'file') {
       setActiveFileTabPathByBot((prev) => ({ ...prev, [bot.id]: null }))
       setRightPane('code')
+      if (fallback.kind === 'search') {
+        setRequestedSidebarMode((prev) => ({ mode: 'search', seq: (prev?.seq ?? 0) + 1 }))
+      }
     } else {
       setRightPane(fallback.kind)
     }
@@ -585,11 +629,13 @@ const BotStageInner: React.FC<BotStageProps> = ({
 
   useEffect(() => {
     if (rightPane === 'review') {
-      openDynamicTab({ id: 'review', kind: 'review', label: 'Review' })
+      openDynamicTab({ id: 'review', kind: 'review', label: 'Review', nodeId: botNodeId })
     } else if (rightPane === 'preview') {
-      openDynamicTab({ id: 'preview', kind: 'preview', label: 'Preview' })
+      openDynamicTab({ id: 'preview', kind: 'preview', label: 'Preview', nodeId: botNodeId })
+    } else if (rightPane === 'terminal') {
+      openDynamicTab({ id: 'terminal', kind: 'terminal', label: 'Terminal', nodeId: botNodeId })
     } else if (rightPane === 'code' && !activeFileTabPath) {
-      openDynamicTab({ id: 'files', kind: 'files', label: 'Files' })
+      openDynamicTab({ id: 'files', kind: 'files', label: 'Files', nodeId: botNodeId })
     }
   }, [rightPane, bot.id, activeFileTabPath]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -3541,17 +3587,23 @@ const BotStageInner: React.FC<BotStageProps> = ({
                     (tab.kind === 'file' &&
                       rightPane === 'code' &&
                       activeFileTabPath === tab.path) ||
-                    (tab.kind === 'files' &&
+                    ((tab.kind === 'files' || tab.kind === 'search') &&
                       rightPane === 'code' &&
                       !activeFileTabPath) ||
                     (tab.kind !== 'file' &&
                       tab.kind !== 'files' &&
+                      tab.kind !== 'search' &&
                       rightPane === tab.kind)
                   const isDraggingFileTab = dragFileTabId === tab.id
                   const isDropTargetFileTab =
                     dragOverFileTabId === tab.id &&
                     dragFileTabId !== null &&
                     dragFileTabId !== tab.id
+                  const isDirtyFileTab =
+                    tab.kind === 'file' &&
+                    Boolean(tab.path && dirtyFilePathSet.has(tab.path))
+                  const showNodeBadge =
+                    Boolean(tab.nodeId && tab.nodeId !== botNodeId)
                   return (
                     <div
                       key={tab.id}
@@ -3586,40 +3638,77 @@ const BotStageInner: React.FC<BotStageProps> = ({
                         setDragFileTabId(null)
                         setDragOverFileTabId(null)
                       }}
+                      onMouseDown={(e) => {
+                        if (e.button === 1) {
+                          e.preventDefault()
+                          closeDynamicTab(tab.id)
+                        }
+                      }}
                       onClick={() => {
                         if (tab.kind === 'file' && tab.path) {
-                          openFileTab(tab.path, true)
+                          openFileTab(tab.path, true, tab.nodeId)
+                        } else if (tab.kind === 'search') {
+                          setActiveFileTabPathByBot((prev) => ({
+                            ...prev,
+                            [bot.id]: null
+                          }))
+                          setRequestedSidebarMode((prev) => ({
+                            mode: 'search',
+                            seq: (prev?.seq ?? 0) + 1
+                          }))
+                          setRightPane('code')
                         } else if (tab.kind === 'files' || tab.kind === 'file') {
                           setActiveFileTabPathByBot((prev) => ({
                             ...prev,
                             [bot.id]: null
+                          }))
+                          setRequestedSidebarMode((prev) => ({
+                            mode: 'files',
+                            seq: (prev?.seq ?? 0) + 1
                           }))
                           setRightPane('code')
                         } else {
                           setRightPane(tab.kind)
                         }
                       }}
-                      title={tab.path || tab.label}
-                      className={`group flex max-w-[168px] shrink-0 cursor-pointer select-none items-center gap-1 rounded-md py-1 pl-2 pr-1 transition-colors ${
+                      title={`${tab.path || tab.label}${tab.nodeId ? ` · node:${tab.nodeId}` : ''}`}
+                      className={`group relative flex max-w-[180px] shrink-0 cursor-pointer select-none items-center gap-1 rounded-md py-1 pl-2 pr-1 transition-all duration-150 ${
                         isActive
                           ? 'bg-black/[0.06] font-medium text-neutral-950 dark:bg-white/[0.1] dark:text-neutral-100'
                           : 'text-neutral-500 hover:bg-black/[0.035] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100'
-                      } ${isDraggingFileTab ? 'opacity-45' : ''} ${
-                        isDropTargetFileTab
-                          ? 'ring-2 ring-inset ring-neutral-900/40 dark:ring-neutral-100/50'
-                          : ''
-                      }`}
+                      } ${isDraggingFileTab ? 'scale-[0.96] opacity-45' : ''}`}
                     >
+                      {isDropTargetFileTab && (
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute -left-0.5 bottom-1 top-1 w-0.5 rounded-full bg-sky-500 shadow-[0_0_6px_rgba(14,165,233,0.75)]"
+                        />
+                      )}
                       {tab.kind === 'review' ? (
                         <GitMerge className="h-3 w-3 shrink-0" />
                       ) : tab.kind === 'preview' ? (
                         <Eye className="h-3 w-3 shrink-0" />
+                      ) : tab.kind === 'terminal' ? (
+                        <Terminal className="h-3 w-3 shrink-0" />
+                      ) : tab.kind === 'search' ? (
+                        <Search className="h-3 w-3 shrink-0" />
                       ) : tab.kind === 'files' ? (
                         <Code2 className="h-3 w-3 shrink-0" />
                       ) : (
                         <FileText className="h-3 w-3 shrink-0 opacity-75" />
                       )}
                       <span className="truncate">{tab.label}</span>
+                      {showNodeBadge && (
+                        <span className="shrink-0 rounded bg-sky-500/12 px-1 font-mono text-[9px] font-medium text-sky-700 dark:text-sky-300">
+                          {tab.nodeId}
+                        </span>
+                      )}
+                      {isDirtyFileTab && (
+                        <span
+                          className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500"
+                          title="Unsaved changes"
+                        />
+                      )}
                       {tab.kind === 'review' && (bot.diff_files ?? 0) > 0 && (
                         <span className="rounded bg-black/[0.06] px-1 font-mono text-[10px] dark:bg-white/[0.1]">
                           {bot.diff_files}
@@ -3644,18 +3733,49 @@ const BotStageInner: React.FC<BotStageProps> = ({
                   )
                 })}
 
-                {/* + Add Tab menu trigger */}
+                {/* + Add Tab Launcher (multi-device switcher + ADE views) */}
                 <div ref={addTabMenuRef} className="relative shrink-0">
                   <button
                     type="button"
                     onClick={() => setAddTabMenuOpen((v) => !v)}
-                    className="flex h-6 w-6 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
-                    title="Open a view or browse files"
+                    className="flock-press flex h-6 w-6 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
+                    title="Open a tab (Files, Terminal, Search, Review, Preview)"
                   >
                     <Plus className="h-3.5 w-3.5" />
                   </button>
                   {addTabMenuOpen && (
-                    <div className="absolute left-0 top-7 z-50 w-44 overflow-hidden rounded-xl border border-black/[0.09] bg-white p-1 shadow-xl dark:border-white/[0.1] dark:bg-[#111114]">
+                    <div className="flock-pop-in absolute left-0 top-7 z-50 w-56 overflow-hidden rounded-xl border border-black/[0.09] bg-white p-1.5 shadow-xl dark:border-white/[0.1] dark:bg-[#111114]">
+                      {nodes.length > 1 && (
+                        <div className="mb-1.5 border-b border-black/[0.06] pb-1.5 dark:border-white/[0.08]">
+                          <div className="mb-1 px-1.5 text-[9.5px] font-medium uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
+                            Target Device
+                          </div>
+                          <div className="flex flex-wrap gap-1 px-1">
+                            {nodes.map((node) => {
+                              const selectedNode = launcherNodeId === node.id
+                              return (
+                                <button
+                                  key={node.id}
+                                  type="button"
+                                  onClick={() => setLauncherNodeId(node.id)}
+                                  className={`flock-press inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[10px] transition-colors ${
+                                    selectedNode
+                                      ? 'bg-neutral-950 font-medium text-white dark:bg-neutral-100 dark:text-neutral-950'
+                                      : 'bg-black/[0.04] text-neutral-600 hover:bg-black/[0.08] dark:bg-white/[0.06] dark:text-neutral-300 dark:hover:bg-white/[0.1]'
+                                  }`}
+                                >
+                                  <span
+                                    className={`h-1.5 w-1.5 rounded-full ${
+                                      node.online ? 'bg-emerald-500' : 'bg-neutral-400'
+                                    }`}
+                                  />
+                                  {node.name}
+                                </button>
+                              )
+                            })}
+                          </div>
+                        </div>
+                      )}
                       <button
                         type="button"
                         onClick={() => {
@@ -3663,11 +3783,16 @@ const BotStageInner: React.FC<BotStageProps> = ({
                           openDynamicTab({
                             id: 'files',
                             kind: 'files',
-                            label: 'Files'
+                            label: 'Files',
+                            nodeId: launcherNodeId
                           })
                           setActiveFileTabPathByBot((prev) => ({
                             ...prev,
                             [bot.id]: null
+                          }))
+                          setRequestedSidebarMode((prev) => ({
+                            mode: 'files',
+                            seq: (prev?.seq ?? 0) + 1
                           }))
                           setRightPane('code')
                         }}
@@ -3681,9 +3806,80 @@ const BotStageInner: React.FC<BotStageProps> = ({
                         onClick={() => {
                           setAddTabMenuOpen(false)
                           openDynamicTab({
+                            id: 'files',
+                            kind: 'files',
+                            label: 'Files',
+                            nodeId: launcherNodeId
+                          })
+                          setActiveFileTabPathByBot((prev) => ({
+                            ...prev,
+                            [bot.id]: null
+                          }))
+                          setRightPane('code')
+                          setRequestedQuickOpenSeq((n) => n + 1)
+                        }}
+                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-neutral-700 hover:bg-black/[0.045] hover:text-neutral-950 dark:text-neutral-200 dark:hover:bg-white/[0.07] dark:hover:text-white"
+                      >
+                        <span className="flex items-center gap-2">
+                          <FileText className="h-3.5 w-3.5 text-neutral-400" />
+                          Quick Open File…
+                        </span>
+                        <kbd className="font-mono text-[9.5px] text-neutral-400">
+                          ⌘P
+                        </kbd>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAddTabMenuOpen(false)
+                          openDynamicTab({
+                            id: 'terminal',
+                            kind: 'terminal',
+                            label: 'Terminal',
+                            nodeId: launcherNodeId
+                          })
+                          setRightPane('terminal')
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-neutral-700 hover:bg-black/[0.045] hover:text-neutral-950 dark:text-neutral-200 dark:hover:bg-white/[0.07] dark:hover:text-white"
+                      >
+                        <Terminal className="h-3.5 w-3.5 text-neutral-400" />
+                        Terminal
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAddTabMenuOpen(false)
+                          openDynamicTab({
+                            id: 'search',
+                            kind: 'search',
+                            label: 'Search',
+                            nodeId: launcherNodeId
+                          })
+                          setActiveFileTabPathByBot((prev) => ({
+                            ...prev,
+                            [bot.id]: null
+                          }))
+                          setRequestedSidebarMode((prev) => ({
+                            mode: 'search',
+                            seq: (prev?.seq ?? 0) + 1
+                          }))
+                          setRightPane('code')
+                        }}
+                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-neutral-700 hover:bg-black/[0.045] hover:text-neutral-950 dark:text-neutral-200 dark:hover:bg-white/[0.07] dark:hover:text-white"
+                      >
+                        <Search className="h-3.5 w-3.5 text-neutral-400" />
+                        Search in Workspace
+                      </button>
+                      <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.07]" />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAddTabMenuOpen(false)
+                          openDynamicTab({
                             id: 'review',
                             kind: 'review',
-                            label: 'Review'
+                            label: 'Review',
+                            nodeId: launcherNodeId
                           })
                           setRightPane('review')
                         }}
@@ -3706,7 +3902,8 @@ const BotStageInner: React.FC<BotStageProps> = ({
                           openDynamicTab({
                             id: 'preview',
                             kind: 'preview',
-                            label: 'Preview'
+                            label: 'Preview',
+                            nodeId: launcherNodeId
                           })
                           setRightPane('preview')
                         }}
@@ -4158,6 +4355,15 @@ const BotStageInner: React.FC<BotStageProps> = ({
                   )}
                 </div>
               </>
+            ) : rightPane === 'terminal' ? (
+              <div className="relative flex h-full min-h-0 flex-1 flex-col bg-[#0A0A0C]">
+                <TerminalPane
+                  log={terminalLog}
+                  theme={theme}
+                  onInput={onSendTerminalInput}
+                  onResize={onResizeTerminal}
+                />
+              </div>
             ) : (
               <div className="relative flex h-full flex-col">
                 <CodeWorkspace
@@ -4165,6 +4371,15 @@ const BotStageInner: React.FC<BotStageProps> = ({
                   theme={theme}
                   maximized={inspectorMaximized}
                   requestedFile={requestedCodeFile}
+                  requestedSidebarMode={requestedSidebarMode}
+                  requestedQuickOpenSeq={requestedQuickOpenSeq}
+                  hideInternalTabs
+                  onDirtyPathsChange={(paths) =>
+                    setDirtyFilePathsByBot((prev) => ({
+                      ...prev,
+                      [bot.id]: paths
+                    }))
+                  }
                   onFetchTree={fetchFileTreeCached}
                   onReadFile={onReadFile}
                   onWriteFile={onWriteFile}

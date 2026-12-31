@@ -185,7 +185,7 @@ interface BotStageProps {
     text: string,
     attachments?: StepAttachment[],
     replyToStepId?: string
-  ) => void
+  ) => boolean | void
   onUploadAttachment: (
     filename: string,
     mimeType: string,
@@ -1566,7 +1566,10 @@ const BotStageInner: React.FC<BotStageProps> = ({
         )
       return
     }
-    onSendMessage(msg, sentAttachments, sentReplyToStepId)
+    const sent = onSendMessage(msg, sentAttachments, sentReplyToStepId)
+    if (sent === false) {
+      flashToast('连接断开，消息已暂存，重连后将自动发送')
+    }
   }
 
   const handleUrlSubmit = (e: React.FormEvent) => {

@@ -595,6 +595,7 @@ export type ServerEvent =
   | { type: 'memory_updated'; bot_id: string; path: string }
   | { type: 'usage_updated'; usage: AccountUsageSnapshot }
   | { type: 'dispatch_updated'; dispatch: BotDispatchSummary }
+  | { type: 'command_error'; command: string; error: string }
   | { type: 'error'; message: string }
 
 export type JobStatus = 'todo' | 'in_progress' | 'done'

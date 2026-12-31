@@ -1681,16 +1681,20 @@ async fn handle_socket(socket: WebSocket, manager: BotManager, hub: NodeHub) {
     let sub_bot: std::sync::Arc<std::sync::Mutex<Option<String>>> =
         std::sync::Arc::new(std::sync::Mutex::new(None));
     let sub_bot_send = sub_bot.clone();
+    let (direct_tx, mut direct_rx) = tokio::sync::mpsc::unbounded_channel::<ServerEvent>();
 
     let send_task = tokio::spawn(async move {
         loop {
-            let event = match rx.recv().await {
-                Ok(ev) => ev,
-                Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
-                    warn!("WebSocket client lagged by {skipped} broadcast events; continuing");
-                    continue;
+            let event = tokio::select! {
+                Some(direct) = direct_rx.recv() => direct,
+                res = rx.recv() => match res {
+                    Ok(ev) => ev,
+                    Err(tokio::sync::broadcast::error::RecvError::Lagged(skipped)) => {
+                        warn!("WebSocket client lagged by {skipped} broadcast events; continuing");
+                        continue;
+                    }
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
             };
             {
                 let filter = sub_bot_send.lock().ok().and_then(|g| g.clone());
@@ -1737,12 +1741,24 @@ async fn handle_socket(socket: WebSocket, manager: BotManager, hub: NodeHub) {
                     }
                 }
                 Ok(cmd) => {
+                    let cmd_name = serde_json::from_str::<serde_json::Value>(&text)
+                        .ok()
+                        .and_then(|v| v.get("type").and_then(|t| t.as_str()).map(String::from))
+                        .unwrap_or_else(|| "command".into());
                     if let Err(err) = dispatch_command(&manager, &hub, cmd).await {
-                        warn!("Command error: {err}");
+                        warn!("Command error ({cmd_name}): {err}");
+                        let _ = direct_tx.send(ServerEvent::CommandError {
+                            command: cmd_name,
+                            error: err,
+                        });
                     }
                 }
                 Err(err) => {
                     warn!("Invalid client command payload: {err}");
+                    let _ = direct_tx.send(ServerEvent::CommandError {
+                        command: "invalid".into(),
+                        error: format!("Invalid command payload: {err}"),
+                    });
                 }
             }
         }

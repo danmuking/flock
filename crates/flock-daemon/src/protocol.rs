@@ -904,6 +904,10 @@ pub enum ServerEvent {
     DispatchUpdated {
         dispatch: BotDispatchSummary,
     },
+    CommandError {
+        command: String,
+        error: String,
+    },
     Error {
         message: String,
     },

@@ -34,6 +34,8 @@ const MAX_EXPANDED_HISTORY_BOTS = 4
 const MAX_VIEWPORT_FRAMES = 4
 const MAX_TERMINAL_BOTS = 16
 const STREAM_DRAFT_FLUSH_MS = 120
+const BOT_UPDATE_FLUSH_MS = 100
+const MAX_PENDING_OUTBOX = 50
 
 function trimStepsToBudget(steps: BotTimelineStep[]): BotTimelineStep[] {
   if (steps.length <= 1) return steps
@@ -328,6 +330,14 @@ export function useDaemon() {
   const streamDraftFlushTimerRef = useRef<number | null>(null)
   const pendingBotUpdatesRef = useRef<Record<string, BotState>>({})
   const botUpdateRafRef = useRef<number | null>(null)
+  const pendingOutboxRef = useRef<Array<{ id: string; payload: unknown }>>([])
+  const commandErrorSeqRef = useRef(0)
+  const [lastCommandError, setLastCommandError] = useState<{
+    id: number
+    command: string
+    error: string
+  } | null>(null)
+  const clearCommandError = useCallback(() => setLastCommandError(null), [])
   const pendingViewportFramesRef = useRef<Record<string, string>>({})
   const viewportFlushTimerRef = useRef<number | null>(null)
   const pendingTerminalChunksRef = useRef<Record<string, string>>({})
@@ -441,6 +451,17 @@ export function useDaemon() {
       if (activeId) {
         ws.send(JSON.stringify({ type: 'subscribe', bot_id: activeId }))
       }
+      if (pendingOutboxRef.current.length > 0) {
+        const queued = pendingOutboxRef.current.splice(0, pendingOutboxRef.current.length)
+        for (const item of queued) {
+          try {
+            ws.send(JSON.stringify(item.payload))
+          } catch {
+            pendingOutboxRef.current.push(item)
+            break
+          }
+        }
+      }
     }
 
     ws.onclose = () => {
@@ -479,7 +500,7 @@ export function useDaemon() {
             delete pendingStreamDraftsRef.current[msg.bot.id]
             pendingBotUpdatesRef.current[msg.bot.id] = msg.bot
             if (botUpdateRafRef.current === null) {
-              botUpdateRafRef.current = window.requestAnimationFrame(() => {
+              botUpdateRafRef.current = window.setTimeout(() => {
                 botUpdateRafRef.current = null
                 const batch = pendingBotUpdatesRef.current
                 pendingBotUpdatesRef.current = {}
@@ -508,7 +529,7 @@ export function useDaemon() {
                     return added.length > 0 ? [...added, ...next] : next
                   })
                 })
-              })
+              }, BOT_UPDATE_FLUSH_MS)
             }
             break
           case 'bot_stream_draft':
@@ -642,6 +663,22 @@ export function useDaemon() {
               }, 120)
             }
             break
+          case 'command_error':
+            commandErrorSeqRef.current += 1
+            setLastCommandError({
+              id: commandErrorSeqRef.current,
+              command: msg.command,
+              error: msg.error
+            })
+            break
+          case 'error':
+            commandErrorSeqRef.current += 1
+            setLastCommandError({
+              id: commandErrorSeqRef.current,
+              command: 'server',
+              error: msg.message
+            })
+            break
           default:
             break
         }
@@ -666,7 +703,7 @@ export function useDaemon() {
       }
       pendingStreamDraftsRef.current = {}
       if (botUpdateRafRef.current !== null) {
-        window.cancelAnimationFrame(botUpdateRafRef.current)
+        window.clearTimeout(botUpdateRafRef.current)
         botUpdateRafRef.current = null
       }
       pendingBotUpdatesRef.current = {}
@@ -691,10 +728,45 @@ export function useDaemon() {
     }
   }, [connect])
 
-  const send = useCallback((payload: unknown) => {
+  const send = useCallback((payload: unknown): boolean => {
     if (wsRef.current?.readyState === WebSocket.OPEN) {
       wsRef.current.send(JSON.stringify(payload))
+      return true
     }
+    const obj =
+      payload && typeof payload === 'object'
+        ? (payload as Record<string, unknown>)
+        : null
+    const cmdType = typeof obj?.type === 'string' ? obj.type : 'command'
+    if (cmdType === 'send_message' && obj) {
+      const clientMsgId =
+        typeof obj.client_msg_id === 'string' && obj.client_msg_id
+          ? obj.client_msg_id
+          : `cmsg-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+      if (!pendingOutboxRef.current.some((x) => x.id === clientMsgId)) {
+        if (pendingOutboxRef.current.length >= MAX_PENDING_OUTBOX) {
+          pendingOutboxRef.current.shift()
+        }
+        pendingOutboxRef.current.push({
+          id: clientMsgId,
+          payload: { ...obj, client_msg_id: clientMsgId }
+        })
+      }
+      commandErrorSeqRef.current += 1
+      setLastCommandError({
+        id: commandErrorSeqRef.current,
+        command: 'send_message',
+        error: '连接已断开，消息已暂存，重连后将自动发送'
+      })
+      return false
+    }
+    commandErrorSeqRef.current += 1
+    setLastCommandError({
+      id: commandErrorSeqRef.current,
+      command: cmdType,
+      error: '当前未连接到 daemon，操作未能发送'
+    })
+    return false
   }, [])
 
   const createBot = useCallback(
@@ -1959,6 +2031,8 @@ export function useDaemon() {
         throw new Error(text || 'Failed to remove binding')
       }
     },
+    lastCommandError,
+    clearCommandError,
     listDirectories
   }
 }

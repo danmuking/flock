@@ -144,7 +144,9 @@ export const App: React.FC = () => {
     fetchDaemonSettings,
     updateDaemonSettings,
     fetchRuntimes,
-    fetchWorkspaceInfo
+    fetchWorkspaceInfo,
+    lastCommandError,
+    clearCommandError
   } = useDaemon()
 
   const { settings, updateSettings, resetSettings } = useSettings()
@@ -177,6 +179,28 @@ export const App: React.FC = () => {
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [confirmDeleteBotId, setConfirmDeleteBotId] = useState<string | null>(null)
   const [showSplash, setShowSplash] = useState<boolean>(() => shouldShowFlockSplash())
+  const [uiStalled, setUiStalled] = useState<number | null>(null)
+
+  useEffect(() => {
+    let last = Date.now()
+    const id = window.setInterval(() => {
+      const now = Date.now()
+      const drift = now - last
+      last = now
+      if (drift >= 4000 && typeof document !== 'undefined' && !document.hidden) {
+        setUiStalled(Math.round(drift / 1000))
+      }
+    }, 1000)
+    return () => window.clearInterval(id)
+  }, [])
+
+  useEffect(() => {
+    if (!lastCommandError) return
+    const timer = window.setTimeout(() => {
+      clearCommandError()
+    }, 6000)
+    return () => window.clearTimeout(timer)
+  }, [lastCommandError, clearCommandError])
   const [isMobile, setIsMobile] = useState<boolean>(() =>
     typeof window !== 'undefined'
       ? window.matchMedia('(max-width: 767px)').matches
@@ -1223,6 +1247,47 @@ export const App: React.FC = () => {
           </div>
         )
       })()}
+      {lastCommandError && (
+        <div
+          role="alert"
+          className="fixed bottom-4 left-1/2 z-[90] flex max-w-lg -translate-x-1/2 items-center gap-3 rounded-xl border border-rose-500/30 bg-white px-3.5 py-2.5 text-xs text-neutral-900 shadow-xl dark:border-rose-500/40 dark:bg-[#141418] dark:text-neutral-100"
+        >
+          <span className="h-2 w-2 shrink-0 rounded-full bg-rose-500" />
+          <span className="min-w-0 truncate">
+            <span className="font-medium">{lastCommandError.command}</span>：{lastCommandError.error}
+          </span>
+          <button
+            type="button"
+            onClick={clearCommandError}
+            className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-neutral-500 hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.08] dark:hover:text-white"
+          >
+            关闭
+          </button>
+        </div>
+      )}
+      {uiStalled !== null && (
+        <div
+          role="status"
+          className="fixed right-4 top-12 z-[90] flex items-center gap-2.5 rounded-xl border border-amber-500/35 bg-white px-3 py-2 text-xs text-neutral-900 shadow-xl dark:border-amber-400/35 dark:bg-[#141418] dark:text-neutral-100"
+        >
+          <span className="h-2 w-2 shrink-0 rounded-full bg-amber-500" />
+          <span>检测到 UI 主线程曾卡顿 {uiStalled}s</span>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="rounded-md bg-neutral-950 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-neutral-800 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white"
+          >
+            重载
+          </button>
+          <button
+            type="button"
+            onClick={() => setUiStalled(null)}
+            className="rounded px-1.5 py-0.5 text-[11px] text-neutral-500 hover:bg-black/[0.05] dark:text-neutral-400 dark:hover:bg-white/[0.08]"
+          >
+            忽略
+          </button>
+        </div>
+      )}
       {showSplash && (
         <FlockSplash theme={theme} onDone={() => setShowSplash(false)} />
       )}

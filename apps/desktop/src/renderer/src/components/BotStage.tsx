@@ -102,6 +102,7 @@ import {
   formatTaggedLocalFilePath,
   resolveSourceNodeId
 } from './bot-stage/filePathUtils'
+import { ModelConfigPopover } from './bot-stage/ModelConfigPopover'
 import { ErrorBoundary } from './ErrorBoundary'
 import { UiSelect, type UiSelectOption } from './UiSelect'
 import {
@@ -3473,80 +3474,19 @@ const BotStageInner: React.FC<BotStageProps> = ({
                             正在恢复会话…
                           </span>
                         )}
-                        {!bot.resuming && bot.hibernated && (
-                          <span
-                            title="进程已休眠以节省资源，聚焦或发送消息将自动恢复"
-                            className="inline-flex items-center gap-1 rounded-md border border-black/[0.08] bg-black/[0.04] px-2 py-0.5 text-[11px] font-medium text-neutral-600 dark:border-white/[0.12] dark:bg-white/[0.06] dark:text-neutral-300"
-                          >
-                            已休眠 · 自动恢复
-                          </span>
-                        )}
                         {bot.runtime !== 'shell' &&
-                          bot.runtime !== 'simulated' && (() => {
-                            const runtimeModels = getModelsForRuntime(
-                              bot.runtime,
-                              runtimes
-                            )
-                            const modelOptions: UiSelectOption[] = [
-                              { value: '', label: 'Default' },
-                              ...(bot.model &&
-                              !runtimeModels.includes(bot.model)
-                                ? [
-                                    {
-                                      value: bot.model,
-                                      label: formatModelDisplayLabel(bot.model)
-                                    }
-                                  ]
-                                : []),
-                              ...runtimeModels.map((m) => ({
-                                value: m,
-                                label: formatModelDisplayLabel(m)
-                              }))
-                            ]
-                            return (
-                              <>
-                                <UiSelect
-                                  value={bot.model ?? ''}
-                                  options={modelOptions}
-                                  onChange={(val) =>
-                                    void onUpdateModel(val || null)
-                                  }
-                                  variant="ghost"
-                                  side="top"
-                                  align="right"
-                                  title="Select AI model for this Bot"
-                                  ariaLabel="Select AI model"
-                                  className="max-w-[165px]"
-                                />
-                                <UiSelect
-                                  value={bot.reasoning_effort ?? 'auto'}
-                                  options={REASONING_EFFORT_OPTIONS.map((o) => ({
-                                    value: o.value,
-                                    label:
-                                      o.value === 'auto'
-                                        ? 'Effort: Auto'
-                                        : o.label,
-                                    description: o.description
-                                  }))}
-                                  onChange={(val) =>
-                                    void onUpdateModelConfig({
-                                      reasoning_effort: val as ReasoningEffort
-                                    })
-                                  }
-                                  variant="ghost"
-                                  side="top"
-                                  align="right"
-                                  title={
-                                    supportsNativeReasoningEffort(bot.runtime)
-                                      ? `Reasoning effort (${bot.runtime === 'claude_code' ? 'Claude --effort' : 'Codex model_reasoning_effort'})`
-                                      : 'Reasoning effort (native CLI flag supported on Claude Code & Codex)'
-                                  }
-                                  ariaLabel="Select reasoning effort"
-                                  className="max-w-[110px]"
-                                />
-                              </>
-                            )
-                          })()}
+                          bot.runtime !== 'simulated' && (
+                            <ModelConfigPopover
+                              runtime={bot.runtime}
+                              runtimes={runtimes}
+                              model={bot.model}
+                              reasoningEffort={bot.reasoning_effort}
+                              contextWindowOverride={bot.context_window_override}
+                              modelConfigValues={bot.model_config_values}
+                              onUpdateModel={onUpdateModel}
+                              onUpdateModelConfig={onUpdateModelConfig}
+                            />
+                          )}
 
                         {voice.supported && (
                           <button

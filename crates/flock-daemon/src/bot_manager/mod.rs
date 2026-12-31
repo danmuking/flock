@@ -1548,7 +1548,7 @@ impl BotManager {
                 .checked_sub(std::time::Duration::from_millis(200))
                 .unwrap_or_else(std::time::Instant::now);
             let mut turn_result: Option<Result<serde_json::Value, String>> = None;
-            let acp_idle_timeout = std::time::Duration::from_secs(180);
+            let acp_idle_timeout = std::time::Duration::from_secs(600);
             let idle_sleep = tokio::time::sleep(acp_idle_timeout);
             tokio::pin!(idle_sleep);
 

@@ -1,4 +1,4 @@
-import React, { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { Moon, Plus, Settings, Sun } from 'lucide-react'
 import { EASE_OUT_FAST, EASE_OUT_MICRO, SPRING_SOFT } from './utils/motion'
@@ -267,13 +267,11 @@ export const App: React.FC = () => {
   const selectSession = useCallback(
     (id: string) => {
       const target = bots.find((b) => b.id === id)
-      startTransition(() => {
-        if (target?.parent_bot_id) {
-          setOpenedTaskIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
-        }
-        setOpenTabIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
-        setSelectedBotId(id)
-      })
+      if (target?.parent_bot_id) {
+        setOpenedTaskIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
+      }
+      setOpenTabIds((prev) => (prev.includes(id) ? prev : [...prev, id]))
+      setSelectedBotId(id)
     },
     [bots]
   )
@@ -759,13 +757,7 @@ export const App: React.FC = () => {
         <main className="relative flex min-w-0 flex-1 overflow-hidden">
           {selectedBot && !isOnboarding ? (
             <ErrorBoundary label="Bot Stage" resetKey={selectedBot.id}>
-            <motion.div
-              key={selectedBot.id}
-              initial={{ opacity: 0.92, y: 3 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={EASE_OUT_MICRO}
-              className="flex h-full min-w-0 flex-1"
-            >
+            <div className="flex h-full min-w-0 flex-1">
             <BotStage
               bot={selectedBot}
               bots={bots}
@@ -892,7 +884,7 @@ export const App: React.FC = () => {
                 setSettingsOpen(true)
               }}
             />
-            </motion.div>
+            </div>
             </ErrorBoundary>
           ) : (
             <section className="flex h-full w-full flex-col items-center justify-center bg-white px-6 dark:bg-[#09090B]">

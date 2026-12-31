@@ -24,6 +24,13 @@ contextBridge.exposeInMainWorld('flockNative', {
     filePath: string
   ): Promise<{ filename: string; base64: string; size: number }> =>
     ipcRenderer.invoke('flock:read-local-file', filePath),
+  openFileWindow: (opts: {
+    botId: string
+    filePath: string
+    botName?: string
+    theme?: 'light' | 'dark'
+    nodeId?: string
+  }): Promise<void> => ipcRenderer.invoke('flock:open-file-window', opts),
   onWindowActivity: (cb: (active: boolean) => void): (() => void) => {
     const handler = (_event: Electron.IpcRendererEvent, active: boolean) => {
       cb(Boolean(active))

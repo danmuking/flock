@@ -3816,6 +3816,46 @@ const BotStageInner: React.FC<BotStageProps> = ({
                           {bot.diff_files}
                         </span>
                       )}
+                      {tab.kind === 'file' && tab.path && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            const targetPath = tab.path!
+                            const targetNode = tab.nodeId || bot.node_id || undefined
+                            if (window.flockNative?.openFileWindow) {
+                              void window.flockNative.openFileWindow({
+                                botId: bot.id,
+                                filePath: targetPath,
+                                botName: bot.name,
+                                theme,
+                                nodeId: targetNode
+                              })
+                            } else {
+                              const url = new URL(window.location.href)
+                              url.searchParams.set('standalone', 'file')
+                              url.searchParams.set('botId', bot.id)
+                              url.searchParams.set('filePath', targetPath)
+                              url.searchParams.set('botName', bot.name)
+                              url.searchParams.set('theme', theme)
+                              if (targetNode) url.searchParams.set('nodeId', targetNode)
+                              window.open(
+                                url.toString(),
+                                '_blank',
+                                'popup=yes,width=980,height=740'
+                              )
+                            }
+                          }}
+                          className={`ml-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded transition-opacity hover:bg-black/[0.08] hover:text-neutral-950 dark:hover:bg-white/[0.12] dark:hover:text-white ${
+                            isActive
+                              ? 'opacity-65 hover:opacity-100'
+                              : 'opacity-0 group-hover:opacity-65 hover:!opacity-100'
+                          }`}
+                          title={`Open ${tab.label} in new window`}
+                        >
+                          <ExternalLink className="h-2.5 w-2.5" />
+                        </button>
+                      )}
                       <button
                         type="button"
                         onClick={(e) => {

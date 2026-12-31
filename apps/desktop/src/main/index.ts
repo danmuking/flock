@@ -339,6 +339,84 @@ ipcMain.handle('flock:read-local-file', async (_event, filePath: string) => {
   }
 })
 
+const fileWindows = new Map<string, BrowserWindow>()
+
+ipcMain.handle(
+  'flock:open-file-window',
+  (
+    _event,
+    opts: {
+      botId: string
+      filePath: string
+      botName?: string
+      theme?: 'light' | 'dark'
+      nodeId?: string
+    }
+  ) => {
+    const botId = typeof opts?.botId === 'string' ? opts.botId.trim() : ''
+    const filePath = typeof opts?.filePath === 'string' ? opts.filePath.trim() : ''
+    if (!botId || !filePath) return
+
+    const key = `${botId}::${filePath}`
+    const existing = fileWindows.get(key)
+    if (existing && !existing.isDestroyed()) {
+      if (existing.isMinimized()) existing.restore()
+      existing.show()
+      existing.focus()
+      return
+    }
+
+    const iconPath = join(__dirname, '../../build/icon.png')
+    const isDark = opts?.theme === 'dark'
+    const fileName = basename(filePath)
+    const win = new BrowserWindow({
+      width: 980,
+      height: 740,
+      minWidth: 420,
+      minHeight: 320,
+      show: false,
+      title: opts?.botName ? `${fileName} — ${opts.botName}` : fileName,
+      icon: existsSync(iconPath) ? iconPath : undefined,
+      backgroundColor: isDark ? '#09090B' : '#FFFFFF',
+      titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
+      trafficLightPosition:
+        process.platform === 'darwin' ? { x: 14, y: 12 } : undefined,
+      webPreferences: {
+        preload: join(__dirname, '../preload/index.js'),
+        sandbox: false,
+        backgroundThrottling: true
+      }
+    })
+
+    fileWindows.set(key, win)
+    win.on('ready-to-show', () => win.show())
+    win.on('closed', () => {
+      if (fileWindows.get(key) === win) {
+        fileWindows.delete(key)
+      }
+    })
+
+    const query: Record<string, string> = {
+      standalone: 'file',
+      botId,
+      filePath
+    }
+    if (opts?.botName) query.botName = opts.botName
+    if (opts?.theme) query.theme = opts.theme
+    if (opts?.nodeId) query.nodeId = opts.nodeId
+
+    if (process.env.ELECTRON_RENDERER_URL) {
+      const url = new URL(process.env.ELECTRON_RENDERER_URL)
+      for (const [k, v] of Object.entries(query)) {
+        url.searchParams.set(k, v)
+      }
+      win.loadURL(url.toString())
+    } else {
+      win.loadFile(join(__dirname, '../renderer/index.html'), { query })
+    }
+  }
+)
+
 if (
   process.platform === 'darwin' &&
   process.env.FLOCK_DISABLE_MAC_OCCLUSION !== '1'

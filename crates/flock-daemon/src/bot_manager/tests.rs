@@ -16,6 +16,7 @@ async fn enforces_max_concurrency_and_wakes_queued_dependency_with_handoff() {
             reasoning_effort: None,
             sandbox_mode: None,
             coordinator_mode: None,
+            parent_name: None,
             parent_bot_id: None,
             depends_on: vec![],
             repo_path: Some("/tmp".into()),
@@ -42,6 +43,7 @@ async fn enforces_max_concurrency_and_wakes_queued_dependency_with_handoff() {
             reasoning_effort: None,
             sandbox_mode: None,
             coordinator_mode: None,
+            parent_name: None,
             parent_bot_id: Some(bot_a.id.clone()),
             depends_on: vec![bot_a.id.clone()],
             repo_path: Some("/tmp".into()),
@@ -106,6 +108,7 @@ async fn rejects_missing_or_blank_bot_name() {
             reasoning_effort: None,
             sandbox_mode: None,
             coordinator_mode: None,
+            parent_name: None,
             parent_bot_id: None,
             depends_on: vec![],
             repo_path: Some("/tmp".into()),
@@ -131,6 +134,7 @@ async fn rejects_missing_or_blank_bot_name() {
             reasoning_effort: None,
             sandbox_mode: None,
             coordinator_mode: None,
+            parent_name: None,
             parent_bot_id: None,
             depends_on: vec![],
             repo_path: Some("/tmp".into()),
@@ -162,6 +166,7 @@ async fn creates_idle_bot_when_goal_is_empty() {
             reasoning_effort: None,
             sandbox_mode: None,
             coordinator_mode: None,
+            parent_name: None,
             parent_bot_id: None,
             depends_on: vec![],
             repo_path: Some("/tmp".into()),
@@ -221,6 +226,7 @@ async fn worker_completion_automatically_reports_result_to_parent_bot() {
             reasoning_effort: None,
             sandbox_mode: None,
             coordinator_mode: None,
+            parent_name: None,
             parent_bot_id: None,
             depends_on: vec![],
             repo_path: Some("/tmp".into()),
@@ -245,6 +251,7 @@ async fn worker_completion_automatically_reports_result_to_parent_bot() {
             reasoning_effort: None,
             sandbox_mode: None,
             coordinator_mode: None,
+            parent_name: None,
             parent_bot_id: Some(lead.id.clone()),
             depends_on: vec![],
             repo_path: Some("/tmp".into()),
@@ -347,6 +354,7 @@ async fn rewind_to_checkpoint_restores_worktree_and_truncates_steps() {
             reasoning_effort: None,
             sandbox_mode: None,
             coordinator_mode: None,
+            parent_name: None,
             parent_bot_id: None,
             depends_on: vec![],
             repo_path: Some(tmp.to_string_lossy().to_string()),
@@ -556,6 +564,7 @@ async fn orchestration_worker_done_fences_duplicates_and_coalesces_busy_parent_b
             reasoning_effort: None,
             sandbox_mode: None,
             coordinator_mode: None,
+            parent_name: None,
             parent_bot_id: None,
             depends_on: vec![],
             repo_path: None,
@@ -580,6 +589,7 @@ async fn orchestration_worker_done_fences_duplicates_and_coalesces_busy_parent_b
             reasoning_effort: None,
             sandbox_mode: None,
             coordinator_mode: None,
+            parent_name: None,
             parent_bot_id: Some(lead.id.clone()),
             depends_on: vec![],
             repo_path: None,
@@ -604,6 +614,7 @@ async fn orchestration_worker_done_fences_duplicates_and_coalesces_busy_parent_b
             reasoning_effort: None,
             sandbox_mode: None,
             coordinator_mode: None,
+            parent_name: None,
             parent_bot_id: Some(lead.id.clone()),
             depends_on: vec![],
             repo_path: None,
@@ -709,6 +720,7 @@ async fn orchestration_question_and_reply_wakes_worker() {
             reasoning_effort: None,
             sandbox_mode: None,
             coordinator_mode: None,
+            parent_name: None,
             parent_bot_id: None,
             depends_on: vec![],
             repo_path: None,
@@ -733,6 +745,7 @@ async fn orchestration_question_and_reply_wakes_worker() {
             reasoning_effort: None,
             sandbox_mode: None,
             coordinator_mode: None,
+            parent_name: None,
             parent_bot_id: Some(lead.id.clone()),
             depends_on: vec![],
             repo_path: None,
@@ -804,6 +817,7 @@ async fn queue_steer_streaming_draft_and_compact_lifecycle() {
             reasoning_effort: None,
             sandbox_mode: None,
             coordinator_mode: None,
+            parent_name: None,
             parent_bot_id: None,
             depends_on: vec![],
             repo_path: None,
@@ -925,6 +939,7 @@ async fn lead_coordinator_mode_defaults_and_preamble_switch() {
             reasoning_effort: None,
             sandbox_mode: None,
             coordinator_mode: None,
+            parent_name: None,
             parent_bot_id: None,
             depends_on: vec![],
             repo_path: Some(".".into()),
@@ -951,6 +966,7 @@ async fn lead_coordinator_mode_defaults_and_preamble_switch() {
             reasoning_effort: None,
             sandbox_mode: None,
             coordinator_mode: None,
+            parent_name: None,
             parent_bot_id: Some(lead.id.clone()),
             depends_on: vec![],
             repo_path: Some(".".into()),
@@ -1030,6 +1046,7 @@ async fn child_inherits_parent_runtime_and_redispatch_cancels_previous_task() {
             reasoning_effort: None,
             sandbox_mode: Some(SandboxMode::AutoApprove),
             coordinator_mode: None,
+            parent_name: None,
             parent_bot_id: None,
             depends_on: vec![],
             repo_path: Some(".".into()),
@@ -1055,6 +1072,7 @@ async fn child_inherits_parent_runtime_and_redispatch_cancels_previous_task() {
             reasoning_effort: None,
             sandbox_mode: None,
             coordinator_mode: None,
+            parent_name: None,
             parent_bot_id: Some(lead.id.clone()),
             depends_on: vec![],
             repo_path: None,
@@ -1087,6 +1105,7 @@ async fn child_inherits_parent_runtime_and_redispatch_cancels_previous_task() {
             reasoning_effort: None,
             sandbox_mode: None,
             coordinator_mode: None,
+            parent_name: None,
             parent_bot_id: Some(lead.id.clone()),
             depends_on: vec![],
             repo_path: None,
@@ -1122,6 +1141,7 @@ async fn explicit_worker_done_not_duplicated_by_active_step_and_turn_end() {
             reasoning_effort: None,
             sandbox_mode: None,
             coordinator_mode: None,
+            parent_name: None,
             parent_bot_id: None,
             depends_on: vec![],
             repo_path: Some(".".into()),
@@ -1146,6 +1166,7 @@ async fn explicit_worker_done_not_duplicated_by_active_step_and_turn_end() {
             reasoning_effort: None,
             sandbox_mode: None,
             coordinator_mode: None,
+            parent_name: None,
             parent_bot_id: Some(lead.id.clone()),
             depends_on: vec![],
             repo_path: Some(".".into()),
@@ -1271,6 +1292,7 @@ async fn row62_maybe_auto_compact_triggers_at_threshold_respects_cooldown_and_sk
             reasoning_effort: None,
             sandbox_mode: None,
             coordinator_mode: None,
+            parent_name: None,
             parent_bot_id: None,
             depends_on: vec![],
             repo_path: Some(".".into()),
@@ -1321,6 +1343,7 @@ async fn row62_maybe_auto_compact_triggers_at_threshold_respects_cooldown_and_sk
             reasoning_effort: None,
             sandbox_mode: None,
             coordinator_mode: None,
+            parent_name: None,
             parent_bot_id: None,
             depends_on: vec![],
             repo_path: Some(".".into()),
@@ -1358,6 +1381,7 @@ async fn reply_to_historical_message_persists_truncates_and_blocks_cross_bot() {
             reasoning_effort: None,
             sandbox_mode: None,
             coordinator_mode: None,
+            parent_name: None,
             parent_bot_id: None,
             depends_on: vec![],
             repo_path: Some(".".into()),
@@ -1382,6 +1406,7 @@ async fn reply_to_historical_message_persists_truncates_and_blocks_cross_bot() {
             reasoning_effort: None,
             sandbox_mode: None,
             coordinator_mode: None,
+            parent_name: None,
             parent_bot_id: None,
             depends_on: vec![],
             repo_path: Some(".".into()),
@@ -1572,6 +1597,8 @@ async fn orca_dispatch_reuse_session_persistence_and_busy_conflict() {
         status: "pending".into(),
         created_at: Utc::now(),
         delivered_at: None,
+        origin_node_id: None,
+        target_node_id: None,
     };
     let mut names = HashMap::new();
     names.insert(worker.id.clone(), "AuthWorker".into());
@@ -1595,6 +1622,7 @@ async fn remove_root_bot_cascades_to_descendant_tasks() {
             reasoning_effort: None,
             sandbox_mode: None,
             coordinator_mode: None,
+            parent_name: None,
             parent_bot_id: None,
             depends_on: vec![],
             repo_path: None,
@@ -1619,6 +1647,7 @@ async fn remove_root_bot_cascades_to_descendant_tasks() {
             reasoning_effort: None,
             sandbox_mode: None,
             coordinator_mode: None,
+            parent_name: None,
             parent_bot_id: Some(root.id.clone()),
             depends_on: vec![],
             repo_path: None,
@@ -1643,6 +1672,7 @@ async fn remove_root_bot_cascades_to_descendant_tasks() {
             reasoning_effort: None,
             sandbox_mode: None,
             coordinator_mode: None,
+            parent_name: None,
             parent_bot_id: Some(child.id.clone()),
             depends_on: vec![],
             repo_path: None,
@@ -1667,6 +1697,7 @@ async fn remove_root_bot_cascades_to_descendant_tasks() {
             reasoning_effort: None,
             sandbox_mode: None,
             coordinator_mode: None,
+            parent_name: None,
             parent_bot_id: None,
             depends_on: vec![],
             repo_path: None,
@@ -1994,4 +2025,192 @@ async fn settings_persist_across_restart_and_unviewed_early_release() {
     assert!(mgr2.get_bot(&unviewed.id).await.unwrap().hibernated);
     assert!(!mgr2.get_bot(&viewed.id).await.unwrap().hibernated);
 }
+
+struct MockRelay {
+    self_id: String,
+    online: Arc<std::sync::atomic::AtomicBool>,
+    remote_bots: HashMap<String, String>,
+    delivered: Arc<StdMutex<Vec<OrchestrationMessage>>>,
+}
+
+impl orchestration::OrchestrationRelay for MockRelay {
+    fn self_node_id(&self) -> String {
+        self.self_id.clone()
+    }
+
+    fn resolve_bot_owner<'a>(&'a self, bot_id: &'a str) -> orchestration::BoxFuture<'a, Option<String>> {
+        let owner = self.remote_bots.get(bot_id).cloned();
+        Box::pin(async move { owner })
+    }
+
+    fn bot_exists<'a>(&'a self, bot_id: &'a str) -> orchestration::BoxFuture<'a, bool> {
+        let exists = self.remote_bots.contains_key(bot_id);
+        Box::pin(async move { exists })
+    }
+
+    fn deliver<'a>(&'a self, msg: &'a OrchestrationMessage) -> orchestration::BoxFuture<'a, Result<(), String>> {
+        let online = self.online.load(std::sync::atomic::Ordering::SeqCst);
+        let msg = msg.clone();
+        let delivered = self.delivered.clone();
+        Box::pin(async move {
+            if !online {
+                return Err("relay offline".into());
+            }
+            delivered.lock().unwrap().push(msg);
+            Ok(())
+        })
+    }
+
+    fn fetch_inbox<'a>(
+        &'a self,
+        bot_id: &'a str,
+        _pending_only: bool,
+        _limit: usize,
+    ) -> orchestration::BoxFuture<'a, Result<Vec<OrchestrationMessage>, String>> {
+        let bot_id = bot_id.to_string();
+        let delivered = self.delivered.clone();
+        Box::pin(async move {
+            let list = delivered
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|m| m.to_bot_id == bot_id)
+                .cloned()
+                .collect();
+            Ok(list)
+        })
+    }
+
+    fn get_message<'a>(
+        &'a self,
+        message_id: &'a str,
+    ) -> orchestration::BoxFuture<'a, Result<Option<OrchestrationMessage>, String>> {
+        let message_id = message_id.to_string();
+        let delivered = self.delivered.clone();
+        Box::pin(async move {
+            Ok(delivered
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|m| m.id == message_id)
+                .cloned())
+        })
+    }
+}
+
+#[tokio::test]
+async fn cross_node_worker_done_outbox_retry_and_dedup() {
+    let store = Arc::new(Storage::open_in_memory().unwrap());
+    let mgr = BotManager::new(store.clone(), 17420);
+    let online = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let delivered = Arc::new(StdMutex::new(Vec::new()));
+    let mut remote_bots = HashMap::new();
+    remote_bots.insert("hub-parent-1".to_string(), "hub".to_string());
+    mgr.set_orchestration_relay(Arc::new(MockRelay {
+        self_id: "macbook".into(),
+        online: online.clone(),
+        remote_bots,
+        delivered: delivered.clone(),
+    }))
+    .await;
+
+    let tmp = std::env::temp_dir().join(format!("flock-xnode-test-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let worker = mgr
+        .create_bot(CreateBotRequest {
+            name: Some("RemoteWorker".into()),
+            goal: "Do remote task".into(),
+            runtime: Some(AgentRuntime::Simulated),
+            allow_simulated: Some(true),
+            parent_bot_id: Some("hub-parent-1".into()),
+            parent_name: Some("HubLead".into()),
+            repo_path: Some(tmp.to_string_lossy().to_string()),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+
+    // Send worker_done while relay is offline -> should enqueue into durable outbox
+    let msg = mgr
+        .send_orchestration_message(OrchestrationSendRequest {
+            to_bot_id: Some("hub-parent-1".into()),
+            from_bot_id: Some(worker.id.clone()),
+            kind: Some("worker_done".into()),
+            outcome: Some("succeeded".into()),
+            subject: Some("Done remotely".into()),
+            body: "All checks green".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(msg.origin_node_id.as_deref(), Some("macbook"));
+    assert_eq!(msg.target_node_id.as_deref(), Some("hub"));
+    assert_eq!(delivered.lock().unwrap().len(), 0);
+    assert_eq!(
+        store.count_orchestration_outbox().unwrap(),
+        1,
+        "message must remain in outbox while offline"
+    );
+
+    // Duplicate explicit worker_done for same dispatch must be fenced
+    let dup = mgr
+        .send_orchestration_message(OrchestrationSendRequest {
+            to_bot_id: Some("hub-parent-1".into()),
+            from_bot_id: Some(worker.id.clone()),
+            kind: Some("worker_done".into()),
+            outcome: Some("succeeded".into()),
+            subject: Some("Dup".into()),
+            body: "Dup body".into(),
+            ..Default::default()
+        })
+        .await;
+    assert!(dup.is_err());
+
+    // Bring relay back online and wait for 1s backoff window to become due
+    online.store(true, std::sync::atomic::Ordering::SeqCst);
+    tokio::time::sleep(std::time::Duration::from_millis(1100)).await;
+    mgr.flush_orchestration_outbox_once().await;
+
+    assert_eq!(delivered.lock().unwrap().len(), 1);
+    assert_eq!(store.count_orchestration_outbox().unwrap(), 0);
+
+    // Remote inbox lookup routes via relay
+    let inbox = mgr.list_inbox("hub-parent-1", false, 10).await.unwrap();
+    assert_eq!(inbox.len(), 1);
+    assert_eq!(inbox[0].id, msg.id);
+
+    // Incoming replay dedup (same id + same dispatch_id)
+    let hub_store = Arc::new(Storage::open_in_memory().unwrap());
+    let hub_mgr = BotManager::new(hub_store.clone(), 17421);
+    assert!(hub_mgr
+        .deliver_incoming_orchestration_message(msg.clone())
+        .await
+        .unwrap());
+    assert!(!hub_mgr
+        .deliver_incoming_orchestration_message(msg.clone())
+        .await
+        .unwrap());
+    let mut msg2 = msg.clone();
+    msg2.id = "msg-other-id".into();
+    assert!(!hub_mgr
+        .deliver_incoming_orchestration_message(msg2)
+        .await
+        .unwrap());
+    assert_eq!(
+        hub_store.list_mailbox_messages("hub-parent-1", 10).unwrap().len(),
+        1
+    );
+
+    // Unsafe command body rejected
+    let mut bad = msg.clone();
+    bad.id = "msg-bad".into();
+    bad.body = "rm -rf /".into();
+    assert!(hub_mgr
+        .deliver_incoming_orchestration_message(bad)
+        .await
+        .is_err());
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 

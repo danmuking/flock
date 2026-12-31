@@ -281,6 +281,18 @@ async fn main() {
         });
     }
 
+    manager.set_orchestration_relay(Arc::new(hub.clone())).await;
+    {
+        let outbox_mgr = manager.clone();
+        tokio::spawn(async move {
+            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(5));
+            loop {
+                ticker.tick().await;
+                outbox_mgr.flush_orchestration_outbox_once().await;
+            }
+        });
+    }
+
     let jobs = JobService::new(storage.clone());
     let channels = ChannelService::new(storage.clone(), manager.clone());
     channels.spawn_outbound_relay();
@@ -415,6 +427,14 @@ pub fn build_router(state: AppState) -> Router {
         )
         .route("/api/orchestration/send", post(orchestration_send_handler))
         .route("/api/orchestration/reply", post(orchestration_reply_handler))
+        .route(
+            "/api/orchestration/deliver",
+            post(orchestration_deliver_handler),
+        )
+        .route(
+            "/api/orchestration/messages/{id}",
+            get(orchestration_get_message_handler),
+        )
         .route(
             "/api/orchestration/inbox/{id}",
             get(orchestration_inbox_handler),
@@ -1182,6 +1202,62 @@ async fn orchestration_inbox_handler(
             .into_response(),
         Err(err) => (
             StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+async fn orchestration_deliver_handler(
+    State(manager): State<BotManager>,
+    State(hub): State<NodeHub>,
+    Json(msg): Json<protocol::OrchestrationMessage>,
+) -> impl IntoResponse {
+    if manager.get_bot(&msg.to_bot_id).await.is_some() {
+        return match manager.deliver_incoming_orchestration_message(msg).await {
+            Ok(inserted) => (
+                StatusCode::OK,
+                Json(serde_json::json!({ "ok": true, "inserted": inserted })),
+            )
+                .into_response(),
+            Err(err) => (
+                StatusCode::BAD_REQUEST,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response(),
+        };
+    }
+    if let Some(target_node) = hub.find_bot_node(&msg.to_bot_id).await {
+        let payload = serde_json::to_value(&msg).unwrap_or(serde_json::Value::Null);
+        return match hub.rpc(&target_node, "orchestration_deliver", payload).await {
+            Ok(val) => (StatusCode::OK, Json(val)).into_response(),
+            Err(err) => (
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response(),
+        };
+    }
+    (
+        StatusCode::NOT_FOUND,
+        Json(serde_json::json!({ "error": format!("Target Bot not found: {}", msg.to_bot_id) })),
+    )
+        .into_response()
+}
+
+async fn orchestration_get_message_handler(
+    State(manager): State<BotManager>,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    match manager.storage().get_orchestration_message(&id) {
+        Ok(Some(msg)) => (StatusCode::OK, Json(serde_json::to_value(msg).unwrap())).into_response(),
+        Ok(None) => (
+            StatusCode::NOT_FOUND,
+            Json(serde_json::json!({ "error": format!("Orchestration message not found: {id}") })),
+        )
+            .into_response(),
+        Err(err) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
             Json(serde_json::json!({ "error": err })),
         )
             .into_response(),

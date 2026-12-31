@@ -158,6 +158,26 @@ pub async fn run_node_session_once(
         }
     });
 
+    // Outbox flush task: drains durable cross-node orchestration outbox on connect and every 5s
+    let outbox_tx = out_tx.clone();
+    let outbox_mgr = manager.clone();
+    let outbox_task = tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(5));
+        loop {
+            interval.tick().await;
+            if let Ok(due) = outbox_mgr.storage().list_due_orchestration_outbox(50) {
+                for (_id, _target, message, _attempts) in due {
+                    if outbox_tx
+                        .send(NodeToHubMessage::OrchestrationDeliver { message })
+                        .is_err()
+                    {
+                        return;
+                    }
+                }
+            }
+        }
+    });
+
     struct AbortGuard(Vec<tokio::task::AbortHandle>);
     impl Drop for AbortGuard {
         fn drop(&mut self) {
@@ -170,6 +190,7 @@ pub async fn run_node_session_once(
         write_task.abort_handle(),
         mirror_task.abort_handle(),
         heartbeat_task.abort_handle(),
+        outbox_task.abort_handle(),
     ]);
 
     // Reader loop: handles incoming HubToNodeMessage RPCs
@@ -180,6 +201,7 @@ pub async fn run_node_session_once(
                 write_task.abort();
                 mirror_task.abort();
                 heartbeat_task.abort();
+                outbox_task.abort();
                 return Err(format!("WebSocket read error: {err}"));
             }
         };
@@ -225,12 +247,43 @@ pub async fn run_node_session_once(
                     let _ = tx.send(resp);
                 });
             }
+            HubToNodeMessage::OrchestrationDeliver { message } => {
+                let msg_id = message.id.clone();
+                let ack = match manager.deliver_incoming_orchestration_message(message).await {
+                    Ok(_) => NodeToHubMessage::OrchestrationAck {
+                        message_id: msg_id,
+                        ok: true,
+                        error: None,
+                    },
+                    Err(err) => NodeToHubMessage::OrchestrationAck {
+                        message_id: msg_id,
+                        ok: false,
+                        error: Some(err),
+                    },
+                };
+                let _ = out_tx.send(ack);
+            }
+            HubToNodeMessage::OrchestrationAck {
+                message_id,
+                ok,
+                error,
+            } => {
+                if ok {
+                    let _ = manager.storage().delete_orchestration_outbox(&message_id);
+                } else {
+                    let err_msg = error.unwrap_or_else(|| "Hub rejected delivery".into());
+                    let _ = manager
+                        .storage()
+                        .mark_orchestration_outbox_attempt(&message_id, 2, &err_msg);
+                }
+            }
         }
     }
 
     write_task.abort();
     mirror_task.abort();
     heartbeat_task.abort();
+    outbox_task.abort();
     Ok(())
 }
 
@@ -560,6 +613,49 @@ async fn dispatch_node_rpc(
             let workdir = manager.get_workdir(&bot_id).await?;
             let hits = crate::files::search_workspace_files(&workdir, &query, limit)?;
             serde_json::to_value(hits).map_err(|e| e.to_string())
+        }
+        "orchestration_deliver" => {
+            let msg: crate::protocol::OrchestrationMessage = serde_json::from_value(payload)
+                .map_err(|e| format!("Invalid orchestration_deliver payload: {e}"))?;
+            let inserted = manager.deliver_incoming_orchestration_message(msg).await?;
+            Ok(serde_json::json!({ "ok": true, "inserted": inserted }))
+        }
+        "orchestration_send" => {
+            let req: crate::protocol::OrchestrationSendRequest = serde_json::from_value(payload)
+                .map_err(|e| format!("Invalid orchestration_send payload: {e}"))?;
+            let msg = manager.send_orchestration_message(req).await?;
+            serde_json::to_value(msg).map_err(|e| e.to_string())
+        }
+        "orchestration_reply" => {
+            let req: crate::protocol::OrchestrationReplyRequest = serde_json::from_value(payload)
+                .map_err(|e| format!("Invalid orchestration_reply payload: {e}"))?;
+            let msg = manager.reply_orchestration_message(req).await?;
+            serde_json::to_value(msg).map_err(|e| e.to_string())
+        }
+        "orchestration_inbox" => {
+            let bot_id = req_str(&payload, "bot_id")?;
+            let pending_only = payload
+                .get("pending_only")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            let limit = payload
+                .get("limit")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(50) as usize;
+            let msgs = manager.list_inbox(&bot_id, pending_only, limit).await?;
+            Ok(serde_json::json!({ "messages": msgs }))
+        }
+        "list_bot_dispatches" => {
+            let bot_id = req_str(&payload, "bot_id")?;
+            let limit = payload
+                .get("limit")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(100) as usize;
+            let list = manager
+                .storage()
+                .list_dispatches_for_bot(&bot_id, limit)
+                .unwrap_or_default();
+            serde_json::to_value(list).map_err(|e| e.to_string())
         }
         other => Err(format!("Unsupported node RPC method: {other}")),
     }

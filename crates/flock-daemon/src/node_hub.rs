@@ -9,8 +9,11 @@ use tokio::sync::{mpsc, oneshot, RwLock};
 use tracing::{info, warn};
 use uuid::Uuid;
 
+use crate::bot_manager::orchestration::{BoxFuture, OrchestrationRelay};
 use crate::bot_manager::BotManager;
-use crate::protocol::{BotState, DeviceNode, HubToNodeMessage, NodeToHubMessage, ServerEvent};
+use crate::protocol::{
+    BotState, DeviceNode, HubToNodeMessage, NodeToHubMessage, OrchestrationMessage, ServerEvent,
+};
 
 pub const LOCAL_HUB_NODE_ID: &str = "hub";
 
@@ -509,7 +512,8 @@ impl NodeHub {
                         }
                         other @ (ServerEvent::BotStreamDraft { .. }
                         | ServerEvent::BotTerminalChunk { .. }
-                        | ServerEvent::BotViewportFrame { .. }) => {
+                        | ServerEvent::BotViewportFrame { .. }
+                        | ServerEvent::DispatchUpdated { .. }) => {
                             manager.broadcast_event(other);
                         }
                         _ => {}
@@ -529,6 +533,79 @@ impl NodeHub {
                             Err(error.unwrap_or_else(|| "Remote node RPC failed".to_string()))
                         };
                         let _ = tx.send(res);
+                    }
+                }
+                NodeToHubMessage::OrchestrationDeliver { mut message } => {
+                    let Some(ref nid) = registered_node_id else {
+                        let _ = out_tx.send(HubToNodeMessage::OrchestrationAck {
+                            message_id: message.id,
+                            ok: false,
+                            error: Some("Node not registered".into()),
+                        });
+                        continue;
+                    };
+                    // Stamp authenticated connection's node_id to prevent forged origin_node_id.
+                    message.origin_node_id = Some(nid.clone());
+                    let msg_id = message.id.clone();
+                    let target_local = manager.get_bot(&message.to_bot_id).await.is_some();
+                    let ack = if target_local {
+                        match manager.deliver_incoming_orchestration_message(message).await {
+                            Ok(_) => HubToNodeMessage::OrchestrationAck {
+                                message_id: msg_id,
+                                ok: true,
+                                error: None,
+                            },
+                            Err(err) => HubToNodeMessage::OrchestrationAck {
+                                message_id: msg_id,
+                                ok: false,
+                                error: Some(err),
+                            },
+                        }
+                    } else if let Some(target_node) = self.find_bot_node(&message.to_bot_id).await {
+                        match self
+                            .rpc(
+                                &target_node,
+                                "orchestration_deliver",
+                                serde_json::to_value(&message).unwrap_or(serde_json::Value::Null),
+                            )
+                            .await
+                        {
+                            Ok(_) => HubToNodeMessage::OrchestrationAck {
+                                message_id: msg_id,
+                                ok: true,
+                                error: None,
+                            },
+                            Err(err) => HubToNodeMessage::OrchestrationAck {
+                                message_id: msg_id,
+                                ok: false,
+                                error: Some(err),
+                            },
+                        }
+                    } else {
+                        // Keep on sender outbox by returning ok=false so sender retries on reconnect.
+                        HubToNodeMessage::OrchestrationAck {
+                            message_id: msg_id,
+                            ok: false,
+                            error: Some(format!(
+                                "Target Bot not reachable on Hub or connected nodes: {}",
+                                message.to_bot_id
+                            )),
+                        }
+                    };
+                    let _ = out_tx.send(ack);
+                }
+                NodeToHubMessage::OrchestrationAck {
+                    message_id,
+                    ok,
+                    error,
+                } => {
+                    if ok {
+                        let _ = manager.storage().delete_orchestration_outbox(&message_id);
+                    } else {
+                        let err_msg = error.unwrap_or_else(|| "Remote delivery rejected".into());
+                        let _ = manager
+                            .storage()
+                            .mark_orchestration_outbox_attempt(&message_id, 2, &err_msg);
                     }
                 }
             }
@@ -556,6 +633,118 @@ impl NodeHub {
             let nodes = self.list_nodes(local_count).await;
             manager.broadcast_event(ServerEvent::NodesUpdated { nodes });
         }
+    }
+}
+
+impl OrchestrationRelay for NodeHub {
+    fn self_node_id(&self) -> String {
+        self.upstream()
+            .map(|u| u.self_node_id().to_string())
+            .unwrap_or_else(|| LOCAL_HUB_NODE_ID.to_string())
+    }
+
+    fn resolve_bot_owner<'a>(&'a self, bot_id: &'a str) -> BoxFuture<'a, Option<String>> {
+        Box::pin(async move {
+            if let Some(nid) = self.find_bot_node(bot_id).await {
+                return Some(nid);
+            }
+            if self.upstream().is_some() {
+                return Some(LOCAL_HUB_NODE_ID.to_string());
+            }
+            None
+        })
+    }
+
+    fn bot_exists<'a>(&'a self, bot_id: &'a str) -> BoxFuture<'a, bool> {
+        Box::pin(async move {
+            if self.find_bot_node(bot_id).await.is_some() {
+                return true;
+            }
+            if let Some(upstream) = self.upstream() {
+                return upstream
+                    .get_json(&format!("/api/bots/{bot_id}"))
+                    .await
+                    .is_ok();
+            }
+            false
+        })
+    }
+
+    fn deliver<'a>(&'a self, msg: &'a OrchestrationMessage) -> BoxFuture<'a, Result<(), String>> {
+        Box::pin(async move {
+            let payload = serde_json::to_value(msg)
+                .map_err(|e| format!("Failed to serialize orchestration message: {e}"))?;
+            if let Some(target_node) = self.find_bot_node(&msg.to_bot_id).await {
+                self.rpc(&target_node, "orchestration_deliver", payload)
+                    .await?;
+                return Ok(());
+            }
+            if let Some(upstream) = self.upstream() {
+                upstream
+                    .post_json("/api/orchestration/deliver", &payload)
+                    .await?;
+                return Ok(());
+            }
+            Err(format!(
+                "No connected route for orchestration target Bot {}",
+                msg.to_bot_id
+            ))
+        })
+    }
+
+    fn fetch_inbox<'a>(
+        &'a self,
+        bot_id: &'a str,
+        pending_only: bool,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<OrchestrationMessage>, String>> {
+        Box::pin(async move {
+            let val = if let Some(target_node) = self.find_bot_node(bot_id).await {
+                self.rpc(
+                    &target_node,
+                    "orchestration_inbox",
+                    serde_json::json!({
+                        "bot_id": bot_id,
+                        "pending_only": pending_only,
+                        "limit": limit,
+                    }),
+                )
+                .await?
+            } else if let Some(upstream) = self.upstream() {
+                upstream
+                    .get_json(&format!(
+                        "/api/orchestration/inbox/{bot_id}?pending_only={pending_only}&limit={limit}"
+                    ))
+                    .await?
+            } else {
+                return Err(format!("Target Bot not found on any connected node: {bot_id}"));
+            };
+            let arr = val
+                .get("messages")
+                .cloned()
+                .unwrap_or(val);
+            serde_json::from_value::<Vec<OrchestrationMessage>>(arr)
+                .map_err(|e| format!("Invalid inbox response payload: {e}"))
+        })
+    }
+
+    fn get_message<'a>(
+        &'a self,
+        message_id: &'a str,
+    ) -> BoxFuture<'a, Result<Option<OrchestrationMessage>, String>> {
+        Box::pin(async move {
+            if let Some(upstream) = self.upstream() {
+                let val = upstream
+                    .get_json(&format!("/api/orchestration/messages/{message_id}"))
+                    .await;
+                if let Ok(v) = val {
+                    if let Ok(msg) = serde_json::from_value::<OrchestrationMessage>(v) {
+                        return Ok(Some(msg));
+                    }
+                }
+            }
+            Ok(None)
+        })
     }
 }
 

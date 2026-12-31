@@ -557,6 +557,10 @@ async fn execute_tool(
                     .get("parent_bot_id")
                     .and_then(|v| v.as_str())
                     .map(String::from),
+                parent_name: args
+                    .get("parent_name")
+                    .and_then(|v| v.as_str())
+                    .map(String::from),
                 depends_on,
                 repo_path: args
                     .get("repo_path")
@@ -638,16 +642,16 @@ async fn execute_tool(
                 .get("text")
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| "Missing required argument `text`".to_string())?;
+            let from_bot_id = args.get("from_bot_id").and_then(|v| v.as_str());
             if let Some(node_id) = hub.find_bot_node(to_bot_id).await {
                 hub.rpc(
                     &node_id,
                     "send_message",
-                    json!({ "bot_id": to_bot_id, "text": text }),
+                    json!({ "bot_id": to_bot_id, "text": text, "from_bot_id": from_bot_id }),
                 )
                 .await?;
                 return Ok(json!([{ "type": "text", "text": format!("Forwarded message to remote Bot {to_bot_id} on node {node_id}") }]));
             }
-            let from_bot_id = args.get("from_bot_id").and_then(|v| v.as_str());
             if let Some(upstream) = hub.upstream() {
                 if manager.get_bot(to_bot_id).await.is_none() {
                     upstream

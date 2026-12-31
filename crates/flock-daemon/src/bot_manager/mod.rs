@@ -16,7 +16,7 @@ mod cli_driver;
 mod browser;
 mod extensions_api;
 mod git_ops;
-mod orchestration;
+pub mod orchestration;
 mod prompts;
 #[cfg(test)]
 mod tests;
@@ -72,6 +72,8 @@ struct LiveBotEntry {
     last_auto_compact_at: Option<DateTime<Utc>>,
     /// Digest of the MCP server set delivered to the active ACP session (for targeted hot-reconnect).
     mcp_digest: Option<String>,
+    /// Cached parent Bot display name (forwarded by Hub for cross-node workers).
+    parent_name: Option<String>,
 }
 
 #[derive(Clone)]
@@ -94,6 +96,8 @@ pub struct BotManager {
     pending_wakes: Arc<StdMutex<HashSet<String>>>,
     /// Per-Bot Markdown memory manager (SOUL.md, USER.md, MEMORY.md, memory/*.md).
     memory: crate::bot_memory::BotMemoryManager,
+    /// Optional cross-node orchestration relay (backed by `NodeHub` in server/hybrid mode).
+    relay: Arc<RwLock<Option<Arc<dyn orchestration::OrchestrationRelay>>>>,
 }
 
 impl BotManager {
@@ -141,6 +145,11 @@ impl BotManager {
                         && Self::is_resumable_runtime(&bot.runtime)
                         && matches!(bot.status, BotStatus::Done | BotStatus::Idle);
                     bot.resuming = false;
+                    let restored_dispatch_id = storage
+                        .latest_dispatch_id_for_worker(&bot.id)
+                        .ok()
+                        .flatten()
+                        .unwrap_or_else(|| format!("disp-{}", &Uuid::new_v4().to_string()[..8]));
                     initial_map.insert(
                         bot.id.clone(),
                         LiveBotEntry {
@@ -153,11 +162,12 @@ impl BotManager {
                             cdp: None,
                             trace: VecDeque::with_capacity(12),
                             verify_attempts: 0,
-                            dispatch_id: format!("disp-{}", &Uuid::new_v4().to_string()[..8]),
+                            dispatch_id: restored_dispatch_id,
                             notified_parent: already_done,
                             lead_preamble_injected: had_steps,
                             last_auto_compact_at: None,
                             mcp_digest: None,
+                            parent_name: None,
                         },
                     );
                 }
@@ -190,7 +200,19 @@ impl BotManager {
             viewed_counts: Arc::new(StdMutex::new(HashMap::new())),
             pending_wakes: Arc::new(StdMutex::new(HashSet::new())),
             memory,
+            relay: Arc::new(RwLock::new(None)),
         }
+    }
+
+    pub async fn set_orchestration_relay(
+        &self,
+        relay: Arc<dyn orchestration::OrchestrationRelay>,
+    ) {
+        *self.relay.write().await = Some(relay);
+    }
+
+    pub async fn orchestration_relay(&self) -> Option<Arc<dyn orchestration::OrchestrationRelay>> {
+        self.relay.read().await.clone()
     }
 
     pub fn memory(&self) -> &crate::bot_memory::BotMemoryManager {
@@ -540,6 +562,15 @@ impl BotManager {
             let map = self.bots.read().await;
             if let Some(parent) = map.get(pid) {
                 let p = &parent.state;
+                if req
+                    .parent_name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .is_none()
+                {
+                    req.parent_name = Some(p.name.clone());
+                }
                 if req.parent_runtime.is_none() && p.runtime != AgentRuntime::Simulated {
                     req.parent_runtime = Some(p.runtime.clone());
                 }
@@ -898,6 +929,11 @@ impl BotManager {
                     lead_preamble_injected: false,
                     last_auto_compact_at: None,
                     mcp_digest: None,
+                    parent_name: req
+                        .parent_name
+                        .clone()
+                        .map(|s| s.trim().to_string())
+                        .filter(|s| !s.is_empty()),
                 },
             );
         }
@@ -948,8 +984,16 @@ impl BotManager {
             let mut map = self.bots.write().await;
             let parent_name_lookup = map
                 .get(bot_id)
-                .and_then(|e| e.state.parent_bot_id.clone())
-                .and_then(|pid| map.get(&pid).map(|p| (pid, p.state.name.clone())));
+                .and_then(|e| {
+                    e.state.parent_bot_id.clone().map(|pid| {
+                        let name = map
+                            .get(&pid)
+                            .map(|p| p.state.name.clone())
+                            .or_else(|| e.parent_name.clone())
+                            .unwrap_or_else(|| pid.clone());
+                        (pid, name)
+                    })
+                });
 
             let Some(entry) = map.get_mut(bot_id) else {
                 return;
@@ -3625,6 +3669,7 @@ impl BotManager {
                         lead_preamble_injected: true,
                         last_auto_compact_at: None,
                         mcp_digest: None,
+                        parent_name: None,
                     },
                 );
                 Some(child_state)
@@ -3807,7 +3852,7 @@ impl BotManager {
                 let Some(parent_id) = entry.state.parent_bot_id.clone() else {
                     return;
                 };
-                if parent_id == worker_id || !map.contains_key(&parent_id) {
+                if parent_id == worker_id {
                     return;
                 }
 

@@ -549,6 +549,9 @@ pub struct CreateBotRequest {
     pub sandbox_mode: Option<SandboxMode>,
     pub coordinator_mode: Option<CoordinatorMode>,
     pub parent_bot_id: Option<String>,
+    /// Parent Bot display name forwarded by Hub when creating a child task on a remote DeviceNode.
+    #[serde(default)]
+    pub parent_name: Option<String>,
     #[serde(default)]
     pub depends_on: Vec<String>,
     pub repo_path: Option<String>,
@@ -937,9 +940,21 @@ pub enum NodeToHubMessage {
         #[serde(default)]
         error: Option<String>,
     },
+    /// Durable cross-node orchestration mailbox message forwarded from DeviceNode to Hub.
+    OrchestrationDeliver {
+        message: OrchestrationMessage,
+    },
+    /// Delivery acknowledgement for a Hub -> Node `OrchestrationDeliver`.
+    OrchestrationAck {
+        message_id: String,
+        ok: bool,
+        #[serde(default)]
+        error: Option<String>,
+    },
 }
 
 /// Reverse-tunnel messages sent FROM the central Server Hub TO a remote DeviceNode over `/ws/node`.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum HubToNodeMessage {
@@ -949,6 +964,17 @@ pub enum HubToNodeMessage {
         method: String,
         #[serde(default)]
         payload: serde_json::Value,
+    },
+    /// Durable cross-node orchestration mailbox message forwarded from Hub to DeviceNode.
+    OrchestrationDeliver {
+        message: OrchestrationMessage,
+    },
+    /// Delivery acknowledgement for a Node -> Hub `OrchestrationDeliver`.
+    OrchestrationAck {
+        message_id: String,
+        ok: bool,
+        #[serde(default)]
+        error: Option<String>,
     },
 }
 
@@ -982,6 +1008,12 @@ pub struct OrchestrationMessage {
     pub created_at: DateTime<Utc>,
     #[serde(default)]
     pub delivered_at: Option<DateTime<Utc>>,
+    /// Node that originated the message (e.g. `"hub"` or `"macbook"`).
+    #[serde(default)]
+    pub origin_node_id: Option<String>,
+    /// Node that owns `to_bot_id` (e.g. `"hub"` or `"macbook"`).
+    #[serde(default)]
+    pub target_node_id: Option<String>,
 }
 
 /// Request payload for `POST /api/orchestration/send` and MCP/CLI orchestration messaging.

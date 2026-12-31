@@ -1,4 +1,38 @@
 use super::*;
+use std::future::Future;
+use std::pin::Pin;
+
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Cross-node relay abstraction injected into `BotManager` (backed by `NodeHub` in server/hybrid mode).
+pub trait OrchestrationRelay: Send + Sync {
+    /// Identifier of the local daemon node (e.g. `"hub"` or `"macbook"`).
+    fn self_node_id(&self) -> String;
+
+    /// Returns `Some(node_id)` if `bot_id` is owned by a remote node (or `"hub"` when on upstream),
+    /// or `None` if it should be treated as local/unknown.
+    fn resolve_bot_owner<'a>(&'a self, bot_id: &'a str) -> BoxFuture<'a, Option<String>>;
+
+    /// Returns true if `bot_id` is known on any connected remote node or upstream Hub.
+    fn bot_exists<'a>(&'a self, bot_id: &'a str) -> BoxFuture<'a, bool>;
+
+    /// Delivers a persisted orchestration message across the node boundary.
+    fn deliver<'a>(&'a self, msg: &'a OrchestrationMessage) -> BoxFuture<'a, Result<(), String>>;
+
+    /// Fetches inbox messages for a Bot owned by another node.
+    fn fetch_inbox<'a>(
+        &'a self,
+        bot_id: &'a str,
+        pending_only: bool,
+        limit: usize,
+    ) -> BoxFuture<'a, Result<Vec<OrchestrationMessage>, String>>;
+
+    /// Fetches a single orchestration message by ID from another node (for cross-node reply).
+    fn get_message<'a>(
+        &'a self,
+        message_id: &'a str,
+    ) -> BoxFuture<'a, Result<Option<OrchestrationMessage>, String>>;
+}
 
 impl BotManager {
     /// Returns true if the runtime supports native session resumption (`--resume <cli_session_id>`).
@@ -513,29 +547,56 @@ impl BotManager {
             .filter(|s| !s.is_empty());
 
         // Resolve target Bot ID: when omitted by a Worker, default to its parent Coordinator Bot.
-        let to_bot_id = match req
+        let (to_bot_id, is_worker_parent_target) = match req
             .to_bot_id
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
         {
-            Some(tid) => tid,
+            Some(tid) => {
+                let is_parent = if let Some(fid) = from_bot_id.as_deref() {
+                    self.bots
+                        .read()
+                        .await
+                        .get(fid)
+                        .and_then(|e| e.state.parent_bot_id.as_deref())
+                        .is_some_and(|pid| pid == tid)
+                } else {
+                    false
+                };
+                (tid, is_parent)
+            }
             None => {
                 let fid = from_bot_id.as_deref().ok_or_else(|| {
                     "Missing `to_bot_id` (and no `from_bot_id` to resolve parent coordinator)"
                         .to_string()
                 })?;
                 let map = self.bots.read().await;
-                map.get(fid)
+                let pid = map
+                    .get(fid)
                     .and_then(|e| e.state.parent_bot_id.clone())
                     .ok_or_else(|| {
                         format!("Worker `{fid}` has no parent coordinator; specify `to_bot_id`")
-                    })?
+                    })?;
+                (pid, true)
             }
         };
 
-        if !self.bots.read().await.contains_key(&to_bot_id) {
+        let target_is_local = self.bots.read().await.contains_key(&to_bot_id);
+        let relay = self.orchestration_relay().await;
+        let target_node_id = if target_is_local {
+            relay.as_ref().map(|r| r.self_node_id())
+        } else if let Some(ref r) = relay {
+            if let Some(owner) = r.resolve_bot_owner(&to_bot_id).await {
+                Some(owner)
+            } else if r.bot_exists(&to_bot_id).await || is_worker_parent_target {
+                // Unknown owner locally — let the relay route via Hub/upstream.
+                None
+            } else {
+                return Err(format!("Target Bot not found: {to_bot_id}"));
+            }
+        } else {
             return Err(format!("Target Bot not found: {to_bot_id}"));
-        }
+        };
 
         let outcome = if kind == "worker_done" {
             let norm = req
@@ -570,12 +631,13 @@ impl BotManager {
                 _ => truncate(&req.body, 64),
             });
 
-        // Dispatch fencing for explicit `worker_done`
+        // Pre-validate dispatch fencing for explicit `worker_done` WITHOUT mutating `notified_parent` yet.
+        // `notified_parent` is flipped only AFTER local insert or outbox enqueue succeeds.
         let mut effective_dispatch_id = req.dispatch_id.clone();
         if kind == "worker_done" {
             if let Some(fid) = &from_bot_id {
-                let mut map = self.bots.write().await;
-                if let Some(entry) = map.get_mut(fid) {
+                let map = self.bots.read().await;
+                if let Some(entry) = map.get(fid) {
                     if let Some(provided) = req
                         .dispatch_id
                         .as_deref()
@@ -596,13 +658,67 @@ impl BotManager {
                         .has_worker_done_for_dispatch(fid, &entry.dispatch_id)
                         .unwrap_or(false);
                     if entry.notified_parent || already_persisted {
-                        entry.notified_parent = true;
                         return Err(format!(
                             "Worker `{}` already reported worker_done for dispatch `{}`.",
                             entry.state.name, entry.dispatch_id
                         ));
                     }
+                }
+            }
+        }
 
+        let is_passive = kind == "status";
+        let now = Utc::now();
+        let origin_node_id = relay.as_ref().map(|r| r.self_node_id());
+        let msg = OrchestrationMessage {
+            id: format!("msg-{}", &Uuid::new_v4().to_string()[..12]),
+            to_bot_id: to_bot_id.clone(),
+            from_bot_id: from_bot_id.clone(),
+            kind: kind.clone(),
+            outcome: outcome.clone(),
+            subject: subject.clone(),
+            body: req.body,
+            dispatch_id: effective_dispatch_id,
+            reply_to_id: req.reply_to_id,
+            files_modified: req.files_modified,
+            report_path: req.report_path,
+            status: if is_passive {
+                "handled".into()
+            } else {
+                "pending".into()
+            },
+            created_at: now,
+            delivered_at: if is_passive { Some(now) } else { None },
+            origin_node_id,
+            target_node_id: target_node_id.clone(),
+        };
+
+        if target_is_local {
+            let inserted = self.storage.insert_orchestration_message_if_new(&msg)?;
+            if kind == "worker_done" && !inserted {
+                return Err(format!(
+                    "Duplicate worker_done fenced for dispatch `{}`.",
+                    msg.dispatch_id.as_deref().unwrap_or("")
+                ));
+            }
+        } else {
+            // Remote target: persist locally for dedup + enqueue to durable outbox FIRST.
+            let inserted = self.storage.insert_orchestration_message_if_new(&msg)?;
+            if kind == "worker_done" && !inserted {
+                return Err(format!(
+                    "Duplicate worker_done fenced for dispatch `{}`.",
+                    msg.dispatch_id.as_deref().unwrap_or("")
+                ));
+            }
+            self.storage
+                .enqueue_orchestration_outbox(&msg, target_node_id.as_deref())?;
+        }
+
+        // Now that persistence / outbox enqueue succeeded, mark worker `notified_parent` and settle dispatch.
+        if kind == "worker_done" {
+            if let Some(fid) = &from_bot_id {
+                let mut map = self.bots.write().await;
+                if let Some(entry) = map.get_mut(fid) {
                     entry.notified_parent = true;
                     entry.state.summary = subject.clone();
                     entry.state.updated_at = Utc::now();
@@ -647,30 +763,25 @@ impl BotManager {
             }
         }
 
-        let is_passive = kind == "status";
-        let now = Utc::now();
-        let msg = OrchestrationMessage {
-            id: format!("msg-{}", &Uuid::new_v4().to_string()[..12]),
-            to_bot_id: to_bot_id.clone(),
-            from_bot_id: from_bot_id.clone(),
-            kind: kind.clone(),
-            outcome,
-            subject: subject.clone(),
-            body: req.body,
-            dispatch_id: effective_dispatch_id,
-            reply_to_id: req.reply_to_id,
-            files_modified: req.files_modified,
-            report_path: req.report_path,
-            status: if is_passive {
-                "handled".into()
-            } else {
-                "pending".into()
-            },
-            created_at: now,
-            delivered_at: if is_passive { Some(now) } else { None },
-        };
-
-        self.storage.insert_orchestration_message(&msg)?;
+        if !target_is_local {
+            if let Some(ref r) = relay {
+                match r.deliver(&msg).await {
+                    Ok(()) => {
+                        let _ = self.storage.delete_orchestration_outbox(&msg.id);
+                    }
+                    Err(err) => {
+                        warn!(
+                            "Queued cross-node orchestration message {} in outbox (target={}): {}",
+                            msg.id, msg.to_bot_id, err
+                        );
+                        let _ = self
+                            .storage
+                            .mark_orchestration_outbox_attempt(&msg.id, 1, &err);
+                    }
+                }
+            }
+            return Ok(msg);
+        }
 
         // Passive `status` updates are recorded on the worker/target without waking the coordinator
         if is_passive {
@@ -692,14 +803,80 @@ impl BotManager {
         Ok(msg)
     }
 
+    /// Receives an orchestration message delivered from another node.
+    /// Applies command-safety guard, idempotent dedup (`INSERT OR IGNORE` + `worker_done` unique index),
+    /// and schedules recipient mailbox wake only when a new non-passive message is inserted.
+    pub async fn deliver_incoming_orchestration_message(
+        &self,
+        mut msg: OrchestrationMessage,
+    ) -> Result<bool, String> {
+        if let GuardDecision::Block { reason } = evaluate_command(&msg.body) {
+            return Err(reason);
+        }
+        let is_passive = msg.kind == "status";
+        if is_passive {
+            msg.status = "handled".into();
+            if msg.delivered_at.is_none() {
+                msg.delivered_at = Some(Utc::now());
+            }
+        } else {
+            msg.status = "pending".into();
+            msg.delivered_at = None;
+        }
+        let inserted = self.storage.insert_orchestration_message_if_new(&msg)?;
+        if inserted && !is_passive && self.bots.read().await.contains_key(&msg.to_bot_id) {
+            self.schedule_mailbox_wake(&msg.to_bot_id);
+        }
+        Ok(inserted)
+    }
+
+    /// Flushes due cross-node orchestration outbox entries with exponential backoff and TTL pruning.
+    pub async fn flush_orchestration_outbox_once(&self) {
+        const MAX_ATTEMPTS: u32 = 50;
+        const TTL_DAYS: i64 = 7;
+        if let Ok(pruned) = self
+            .storage
+            .delete_expired_orchestration_outbox(MAX_ATTEMPTS, TTL_DAYS)
+        {
+            if pruned > 0 {
+                warn!("Pruned {pruned} expired orchestration outbox message(s)");
+            }
+        }
+        let Some(relay) = self.orchestration_relay().await else {
+            return;
+        };
+        let due = match self.storage.list_due_orchestration_outbox(50) {
+            Ok(rows) => rows,
+            Err(_) => return,
+        };
+        for (msg_id, _target, msg, attempts) in due {
+            match relay.deliver(&msg).await {
+                Ok(()) => {
+                    let _ = self.storage.delete_orchestration_outbox(&msg_id);
+                }
+                Err(err) => {
+                    let exp = attempts.min(6);
+                    let backoff = (1i64 << exp).min(60);
+                    let _ = self
+                        .storage
+                        .mark_orchestration_outbox_attempt(&msg_id, backoff, &err);
+                }
+            }
+        }
+    }
+
     /// Replies to a worker's `question` (or any orchestration message) and automatically wakes the asker.
     pub async fn reply_orchestration_message(
         &self,
         req: OrchestrationReplyRequest,
     ) -> Result<OrchestrationMessage, String> {
-        let orig = self
-            .storage
-            .get_orchestration_message(&req.reply_to_id)?
+        let mut orig = self.storage.get_orchestration_message(&req.reply_to_id)?;
+        if orig.is_none() {
+            if let Some(relay) = self.orchestration_relay().await {
+                orig = relay.get_message(&req.reply_to_id).await.unwrap_or(None);
+            }
+        }
+        let orig = orig
             .ok_or_else(|| format!("Orchestration message not found: {}", req.reply_to_id))?;
 
         let target_bot_id = orig.from_bot_id.ok_or_else(|| {
@@ -730,10 +907,23 @@ impl BotManager {
         pending_only: bool,
         limit: usize,
     ) -> Result<Vec<OrchestrationMessage>, String> {
+        let capped = limit.clamp(1, 200);
+        if self.bots.read().await.contains_key(bot_id) {
+            return if pending_only {
+                self.storage.list_pending_mailbox_messages(bot_id)
+            } else {
+                self.storage.list_mailbox_messages(bot_id, capped)
+            };
+        }
+        if let Some(relay) = self.orchestration_relay().await {
+            if relay.resolve_bot_owner(bot_id).await.is_some() {
+                return relay.fetch_inbox(bot_id, pending_only, capped).await;
+            }
+        }
         if pending_only {
             self.storage.list_pending_mailbox_messages(bot_id)
         } else {
-            self.storage.list_mailbox_messages(bot_id, limit.clamp(1, 200))
+            self.storage.list_mailbox_messages(bot_id, capped)
         }
     }
 

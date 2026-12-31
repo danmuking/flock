@@ -764,6 +764,7 @@ export const App: React.FC = () => {
             <BotStage
               bot={selectedBot}
               bots={bots}
+              nodes={nodes}
               runtimes={runtimes}
               skills={skills}
               theme={theme}

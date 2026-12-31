@@ -57,6 +57,7 @@ import type {
   BrowserAction,
   CoordinatorMode,
   CreateBotRequest,
+  DeviceNode,
   DiffCommentRequest,
   FileContentResponse,
   FileTreeNode,
@@ -151,6 +152,7 @@ function flattenTreeFiles(nodes: FileTreeNode[]): string[] {
 interface BotStageProps {
   bot: BotState
   bots: BotState[]
+  nodes?: DeviceNode[]
   runtimes: RuntimeInfo[]
   skills: SkillConfig[]
   theme: 'light' | 'dark'
@@ -260,6 +262,7 @@ const STATUS_BADGE: Record<BotStatus, { label: string; dot: string }> = {
 const BotStageInner: React.FC<BotStageProps> = ({
   bot,
   bots,
+  nodes = [],
   runtimes,
   skills,
   theme,
@@ -1089,26 +1092,95 @@ const BotStageInner: React.FC<BotStageProps> = ({
 
   const attachFiles = async (files: FileList | File[]) => {
     const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
+    const getLocalPath = (f: File): string =>
+      window.flockNative?.getPathForFile?.(f) ||
+      ((f as File & { path?: string }).path ?? '')
+
+    const resolveSourceNodeId = (): string => {
+      const nativePlatform = window.flockNative?.platform?.toLowerCase() ?? ''
+      const matchesOs = (nodeOs: string) => {
+        const os = nodeOs.toLowerCase()
+        if (!nativePlatform) return false
+        if (nativePlatform === 'darwin') return os === 'darwin' || os === 'macos'
+        if (nativePlatform === 'win32') return os === 'win32' || os === 'windows'
+        return os === nativePlatform
+      }
+      const localSameOs = nodes.find((n) => n.is_local && matchesOs(n.os))
+      if (localSameOs) return localSameOs.id
+      const onlineSameOs = nodes.find((n) => n.online && matchesOs(n.os))
+      if (onlineSameOs) return onlineSameOs.id
+      const anyLocal = nodes.find((n) => n.is_local)
+      if (anyLocal) return anyLocal.id
+      if (nativePlatform) return `local-${nativePlatform}`
+      return 'local'
+    }
+
+    const sourceNodeId = resolveSourceNodeId()
+
+    const formatInsertedPath = (rawPath: string): string => {
+      const trimmed = rawPath.trim()
+      const quoted = /\s/.test(trimmed)
+        ? `"${trimmed.replace(/"/g, '\\"')}"`
+        : trimmed
+      return `[node:${sourceNodeId}] ${quoted}`
+    }
+
+    const appendPathsToDraft = (targetBotId: string, paths: string[]) => {
+      if (paths.length === 0) return
+      const formatted = paths.map(formatInsertedPath).join('\n')
+      const mergeText = (current: string) => {
+        if (!current.trim()) return formatted
+        const sep = current.endsWith('\n') || current.endsWith(' ') ? '' : '\n'
+        return `${current}${sep}${formatted}`
+      }
+      if (activeDraftBotIdRef.current === targetBotId) {
+        setChatInput((prev) => mergeText(prev))
+      } else {
+        const prevDraft = draftsByBotRef.current[targetBotId] ?? {
+          text: '',
+          attachments: []
+        }
+        draftsByBotRef.current[targetBotId] = {
+          text: mergeText(prevDraft.text),
+          attachments: prevDraft.attachments
+        }
+      }
+    }
+
     const incoming = Array.from(files).filter((f) => {
       if (!f) return false
       if (f.size > 0) return true
-      const localPath =
-        window.flockNative?.getPathForFile?.(f) ||
-        ((f as File & { path?: string }).path ?? '')
+      const localPath = getLocalPath(f)
       return Boolean(localPath && window.flockNative?.readLocalFile)
     })
     if (incoming.length === 0) return
 
+    const targetBotId = bot.id
     const accepted: File[] = []
+    const fallbackPaths: string[] = []
+    const fallbackNames: string[] = []
     for (const f of incoming) {
       if (f.size > MAX_ATTACHMENT_BYTES) {
-        flashToast(`"${f.name || 'File'}" exceeds 10 MB limit`)
+        const localPath = getLocalPath(f)
+        if (localPath) {
+          fallbackPaths.push(localPath)
+          fallbackNames.push(f.name || localPath.split(/[\\/]/).pop() || 'File')
+        } else {
+          flashToast(`"${f.name || 'File'}" exceeds 10 MB limit`)
+        }
       } else {
         accepted.push(f)
       }
     }
+    if (fallbackPaths.length > 0) {
+      appendPathsToDraft(targetBotId, fallbackPaths)
+      const label =
+        fallbackNames.length === 1
+          ? `"${fallbackNames[0]}"`
+          : `${fallbackNames.length} files`
+      flashToast(`${label} > 10 MB — inserted path ([node:${sourceNodeId}])`)
+    }
     if (accepted.length === 0) return
-    const targetBotId = bot.id
 
     // Optimistic previews: blob URL for images, metadata chip for other files
     const tasks = accepted.map((file) => {
@@ -1261,9 +1333,16 @@ const BotStageInner: React.FC<BotStageProps> = ({
               attachments: removeFromList(prevDraft.attachments)
             }
           }
-          flashToast(
-            err instanceof Error ? err.message : 'Failed to attach file'
-          )
+          const localPath = getLocalPath(file)
+          const errMsg = err instanceof Error ? err.message : ''
+          if (localPath && /exceeds\s+10\s*MB/i.test(errMsg)) {
+            appendPathsToDraft(targetBotId, [localPath])
+            const displayName =
+              file.name || localPath.split(/[\\/]/).pop() || 'File'
+            flashToast(`"${displayName}" > 10 MB — inserted path ([node:${sourceNodeId}])`)
+          } else {
+            flashToast(errMsg || 'Failed to attach file')
+          }
         } finally {
           activeUploadCountRef.current = Math.max(
             0,

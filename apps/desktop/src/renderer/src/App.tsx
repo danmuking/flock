@@ -940,7 +940,7 @@ export const App: React.FC = () => {
           key="overlay-new-bot"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
+          exit={{ opacity: 0, pointerEvents: 'none' }}
           transition={EASE_OUT_MICRO}
           className="fixed inset-0 z-50"
         >
@@ -978,7 +978,7 @@ export const App: React.FC = () => {
           key="overlay-settings"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
+          exit={{ opacity: 0, pointerEvents: 'none' }}
           transition={EASE_OUT_MICRO}
           className="fixed inset-0 z-50"
         >
@@ -1048,7 +1048,7 @@ export const App: React.FC = () => {
           key="overlay-routines"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
+          exit={{ opacity: 0, pointerEvents: 'none' }}
           transition={EASE_OUT_MICRO}
           className="fixed inset-0 z-50"
         >
@@ -1084,7 +1084,7 @@ export const App: React.FC = () => {
           key="overlay-jobs"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
-          exit={{ opacity: 0, x: 16 }}
+          exit={{ opacity: 0, x: 16, pointerEvents: 'none' }}
           transition={EASE_OUT_MICRO}
           className="fixed inset-0 z-50"
         >
@@ -1121,7 +1121,7 @@ export const App: React.FC = () => {
           key="overlay-palette"
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
+          exit={{ opacity: 0, pointerEvents: 'none' }}
           transition={EASE_OUT_MICRO}
           className="fixed inset-0 z-50"
         >

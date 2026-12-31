@@ -104,6 +104,9 @@ export const FlockSplash: React.FC<FlockSplashProps> = ({ theme, onDone }) => {
   const [showWordmark, setShowWordmark] = useState(false)
   const [exiting, setExiting] = useState(false)
   const doneRef = useRef(false)
+  const onDoneRef = useRef(onDone)
+  const unmountTimerRef = useRef<number | null>(null)
+  onDoneRef.current = onDone
   const isDark = theme === 'dark'
 
   const finish = () => {
@@ -115,8 +118,12 @@ export const FlockSplash: React.FC<FlockSplashProps> = ({ theme, onDone }) => {
       // Ignore storage quota errors
     }
     setExiting(true)
-    window.setTimeout(() => {
-      onDone()
+    if (unmountTimerRef.current !== null) {
+      window.clearTimeout(unmountTimerRef.current)
+    }
+    unmountTimerRef.current = window.setTimeout(() => {
+      unmountTimerRef.current = null
+      onDoneRef.current()
     }, 420)
   }
 
@@ -125,7 +132,13 @@ export const FlockSplash: React.FC<FlockSplashProps> = ({ theme, onDone }) => {
       if (e.key === 'Escape') finish()
     }
     window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('keydown', onKeyDown)
+      if (unmountTimerRef.current !== null) {
+        window.clearTimeout(unmountTimerRef.current)
+        unmountTimerRef.current = null
+      }
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 

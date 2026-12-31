@@ -532,9 +532,114 @@ pub fn parse_cursor_available_models_response(
     out
 }
 
+/// Extracts `ModelCapability` entries (with non-`model`/non-`mode` `configOptions` such as
+/// `context`, `reasoning_effort`, `thought_level`, `effort`, `fast`) from a standard ACP
+/// `session/new` response.
+pub fn parse_acp_model_capabilities(
+    val: &serde_json::Value,
+    discovered_model_ids: &[String],
+) -> Vec<crate::protocol::ModelCapability> {
+    let Some(result) = val.get("result") else {
+        return Vec::new();
+    };
+
+    let parse_opt_slice = |arr: &[serde_json::Value]| -> Vec<crate::protocol::ModelConfigOption> {
+        let mut opts = Vec::new();
+        for raw in arr {
+            let Ok(opt) = serde_json::from_value::<crate::protocol::ModelConfigOption>(raw.clone())
+            else {
+                continue;
+            };
+            let id_lower = opt.id.trim().to_ascii_lowercase();
+            let cat_lower = opt
+                .category
+                .as_deref()
+                .map(|s| s.trim().to_ascii_lowercase())
+                .unwrap_or_default();
+            if id_lower == "model" || id_lower == "mode" || cat_lower == "model" || cat_lower == "mode" {
+                continue;
+            }
+            if !opt.options.is_empty() {
+                opts.push(opt);
+            }
+        }
+        opts
+    };
+
+    let session_opts = result
+        .get("configOptions")
+        .and_then(|v| v.as_array())
+        .map(|arr| parse_opt_slice(arr))
+        .unwrap_or_default();
+
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+
+    if let Some(arr) = result
+        .pointer("/models/availableModels")
+        .or_else(|| result.get("availableModels"))
+        .and_then(|v| v.as_array())
+    {
+        for item in arr {
+            let Some(obj) = item.as_object() else {
+                continue;
+            };
+            let Some(id) = ["modelId", "id", "value", "slug", "model"]
+                .iter()
+                .find_map(|k| obj.get(*k).and_then(|v| v.as_str()).map(str::trim))
+                .filter(|s| !s.is_empty())
+            else {
+                continue;
+            };
+            if !seen.insert(id.to_string()) {
+                continue;
+            }
+            let name = obj
+                .get("name")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(id)
+                .to_string();
+            let per_model_opts = obj
+                .get("configOptions")
+                .and_then(|v| v.as_array())
+                .map(|opts| parse_opt_slice(opts))
+                .filter(|opts| !opts.is_empty())
+                .unwrap_or_else(|| session_opts.clone());
+            if !per_model_opts.is_empty() {
+                out.push(crate::protocol::ModelCapability {
+                    value: id.to_string(),
+                    name,
+                    config_options: per_model_opts,
+                });
+            }
+        }
+    }
+
+    if !session_opts.is_empty() {
+        for mid in discovered_model_ids {
+            let trimmed = mid.trim();
+            if !trimmed.is_empty() && seen.insert(trimmed.to_string()) {
+                out.push(crate::protocol::ModelCapability {
+                    value: trimmed.to_string(),
+                    name: trimmed.to_string(),
+                    config_options: session_opts.clone(),
+                });
+            }
+        }
+    }
+
+    out
+}
+
 /// Probes an ACP-capable CLI (e.g. `codebuddy --acp`) over stdio JSON-RPC (`initialize` → `session/new`)
-/// to discover live available models without consuming any LLM quota.
-fn probe_acp_models(bin: &Path, acp_args: &[&str], timeout: Duration) -> Vec<String> {
+/// to discover live available models and per-model/session `configOptions` without consuming any LLM quota.
+fn probe_acp_models(
+    bin: &Path,
+    acp_args: &[&str],
+    timeout: Duration,
+) -> (Vec<String>, Vec<crate::protocol::ModelCapability>) {
     tracing::info!(
         "Probing ACP models via {} {:?}",
         bin.display(),
@@ -556,19 +661,19 @@ fn probe_acp_models(bin: &Path, acp_args: &[&str], timeout: Duration) -> Vec<Str
         Ok(c) => c,
         Err(err) => {
             tracing::warn!("Failed to spawn ACP probe {}: {err}", bin.display());
-            return Vec::new();
+            return (Vec::new(), Vec::new());
         }
     };
 
     let Some(mut stdin) = child.stdin.take() else {
         let _ = child.kill();
         let _ = child.wait();
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
     let Some(stdout) = child.stdout.take() else {
         let _ = child.kill();
         let _ = child.wait();
-        return Vec::new();
+        return (Vec::new(), Vec::new());
     };
     let stderr_handle = child.stderr.take().map(|mut err_pipe| {
         std::thread::spawn(move || {
@@ -602,10 +707,11 @@ fn probe_acp_models(bin: &Path, acp_args: &[&str], timeout: Duration) -> Vec<Str
     let _ = writeln!(stdin, "{init_req}");
     let _ = stdin.flush();
 
-    let (tx, rx) = mpsc::channel::<Vec<String>>();
+    let (tx, rx) = mpsc::channel::<(Vec<String>, Vec<crate::protocol::ModelCapability>)>();
     std::thread::spawn(move || {
         let reader = BufReader::new(stdout);
         let mut collected = Vec::new();
+        let mut capabilities = Vec::new();
         let mut sent_session_new = false;
         for line in reader.lines().map_while(Result::ok) {
             let trimmed = line.trim();
@@ -624,6 +730,10 @@ fn probe_acp_models(bin: &Path, acp_args: &[&str], timeout: Duration) -> Vec<Str
                 if !found.is_empty() {
                     collected = found;
                 }
+                let caps = parse_acp_model_capabilities(&val, &collected);
+                if !caps.is_empty() {
+                    capabilities = caps;
+                }
                 if id == Some(1) && !sent_session_new {
                     sent_session_new = true;
                     let _ = writeln!(stdin, "{session_req}");
@@ -640,10 +750,10 @@ fn probe_acp_models(bin: &Path, acp_args: &[&str], timeout: Duration) -> Vec<Str
             }
         }
         drop(stdin);
-        let _ = tx.send(collected);
+        let _ = tx.send((collected, capabilities));
     });
 
-    let models = match rx.recv_timeout(timeout) {
+    let (models, capabilities) = match rx.recv_timeout(timeout) {
         Ok(m) => m,
         Err(_) => {
             tracing::warn!(
@@ -651,7 +761,7 @@ fn probe_acp_models(bin: &Path, acp_args: &[&str], timeout: Duration) -> Vec<Str
                 bin.display(),
                 timeout
             );
-            Vec::new()
+            (Vec::new(), Vec::new())
         }
     };
     let _ = child.kill();
@@ -671,12 +781,13 @@ fn probe_acp_models(bin: &Path, acp_args: &[&str], timeout: Duration) -> Vec<Str
         }
     } else {
         tracing::info!(
-            "ACP probe {} discovered {} model(s)",
+            "ACP probe {} discovered {} model(s), {} capability entry/entries",
             bin.display(),
-            models.len()
+            models.len(),
+            capabilities.len()
         );
     }
-    models
+    (models, capabilities)
 }
 
 /// Probes Cursor CLI over stdio JSON-RPC declaring `parameterizedModelPicker: true`,
@@ -890,8 +1001,9 @@ fn discover_models_for_runtime(
             let mut from_cli = false;
 
             // 1. Live ACP handshake (`codebuddy --acp` initialize -> session/new) returns all
-            //    built-in + custom models available to the signed-in CodeBuddy account.
-            let acp_models = probe_acp_models(bin, &["--acp"], Duration::from_secs(8));
+            //    built-in + custom models and configOptions available to the signed-in CodeBuddy account.
+            let (acp_models, acp_capabilities) =
+                probe_acp_models(bin, &["--acp"], Duration::from_secs(8));
             if !acp_models.is_empty() {
                 from_cli = true;
                 for m in acp_models {
@@ -929,7 +1041,7 @@ fn discover_models_for_runtime(
             }
 
             if !out.is_empty() {
-                return Some((out, if from_cli { "cli" } else { "config" }, vec![]));
+                return Some((out, if from_cli { "cli" } else { "config" }, acp_capabilities));
             }
             None
         }
@@ -1321,7 +1433,7 @@ echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1","models":{"currentModel
         perms.set_mode(0o755);
         std::fs::set_permissions(&script_path, perms).unwrap();
 
-        let models = probe_acp_models(&script_path, &["--acp"], Duration::from_secs(3));
+        let (models, _caps) = probe_acp_models(&script_path, &["--acp"], Duration::from_secs(3));
         let _ = std::fs::remove_file(&script_path);
         assert_eq!(
             models,
@@ -1441,5 +1553,95 @@ echo '{"jsonrpc":"2.0","id":2,"result":{"sessionId":"s1","models":{"currentModel
         assert_eq!(parsed[2].config_options[0].id, "reasoning");
         assert_eq!(parsed[3].config_options[0].id, "optimize_for");
         assert_eq!(parsed[3].config_options[0].options.len(), 3);
+    }
+
+    #[test]
+    fn parses_codebuddy_acp_config_options_capabilities() {
+        let raw = serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "result": {
+                "sessionId": "s-cb-1",
+                "models": {
+                    "currentModelId": "hy4std",
+                    "availableModels": [
+                        {
+                            "modelId": "hy4std",
+                            "name": "HY 4 Std"
+                        },
+                        {
+                            "modelId": "hy4-fast",
+                            "name": "HY 4 Fast",
+                            "configOptions": [
+                                {
+                                    "id": "context",
+                                    "name": "Context",
+                                    "type": "select",
+                                    "currentValue": "256k",
+                                    "options": [
+                                        { "value": "256k", "name": "256K" },
+                                        { "value": "1m", "name": "1M" }
+                                    ]
+                                }
+                            ]
+                        }
+                    ]
+                },
+                "configOptions": [
+                    {
+                        "id": "mode",
+                        "name": "Mode",
+                        "category": "mode",
+                        "type": "select",
+                        "currentValue": "agent",
+                        "options": [{ "value": "agent", "name": "Agent" }]
+                    },
+                    {
+                        "id": "model",
+                        "name": "Model",
+                        "category": "model",
+                        "type": "select",
+                        "currentValue": "hy4std",
+                        "options": [{ "value": "hy4std", "name": "HY 4 Std" }]
+                    },
+                    {
+                        "id": "thought_level",
+                        "name": "Effort",
+                        "category": "thought_level",
+                        "type": "select",
+                        "currentValue": "high",
+                        "options": [
+                            { "value": "low", "name": "Low" },
+                            { "value": "high", "name": "High" }
+                        ]
+                    },
+                    {
+                        "id": "fast",
+                        "name": "Fast",
+                        "category": "model_config",
+                        "type": "select",
+                        "currentValue": "false",
+                        "options": [
+                            { "value": "false", "name": "Off" },
+                            { "value": "true", "name": "Fast" }
+                        ]
+                    }
+                ]
+            }
+        });
+        let ids = parse_acp_models_response(&raw);
+        let caps = parse_acp_model_capabilities(&raw, &ids);
+        assert_eq!(caps.len(), 2);
+        // hy4std inherits session-level thought_level + fast (mode/model filtered out)
+        assert_eq!(caps[0].value, "hy4std");
+        assert_eq!(caps[0].name, "HY 4 Std");
+        assert_eq!(caps[0].config_options.len(), 2);
+        assert_eq!(caps[0].config_options[0].id, "thought_level");
+        assert_eq!(caps[0].config_options[1].id, "fast");
+        // hy4-fast keeps its per-model configOptions override
+        assert_eq!(caps[1].value, "hy4-fast");
+        assert_eq!(caps[1].config_options.len(), 1);
+        assert_eq!(caps[1].config_options[0].id, "context");
+        assert_eq!(caps[1].config_options[0].options[1].value, "1m");
     }
 }

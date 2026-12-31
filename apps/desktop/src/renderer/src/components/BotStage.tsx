@@ -1503,6 +1503,11 @@ const BotStageInner: React.FC<BotStageProps> = ({
             const displayName =
               file.name || localPath.split(/[\\/]/).pop() || 'File'
             flashToast(`"${displayName}" > 10 MB — inserted path ([node:${sourceNodeId}])`)
+          } else if (localPath && /Cannot attach folder/i.test(errMsg)) {
+            appendPathsToDraft(targetBotId, [localPath])
+            const displayName =
+              file.name || localPath.split(/[\\/]/).pop() || 'Folder'
+            flashToast(`"${displayName}" is a folder — inserted path ([node:${sourceNodeId}])`)
           } else {
             flashToast(errMsg || 'Failed to attach file')
           }

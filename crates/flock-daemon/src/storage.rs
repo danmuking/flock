@@ -131,6 +131,10 @@ impl Storage {
             [],
         );
         let _ = conn.execute(
+            "ALTER TABLE bots ADD COLUMN queued_prompts_json TEXT NOT NULL DEFAULT '[]'",
+            [],
+        );
+        let _ = conn.execute(
             "ALTER TABLE bots ADD COLUMN reasoning_effort TEXT NOT NULL DEFAULT 'auto'",
             [],
         );
@@ -447,14 +451,16 @@ impl Storage {
         let deps_json = serde_json::to_string(&bot.depends_on).unwrap_or_else(|_| "[]".into());
         let model_config_json =
             serde_json::to_string(&bot.model_config_values).unwrap_or_else(|_| "{}".into());
+        let queued_prompts_json =
+            serde_json::to_string(&bot.queued_prompts).unwrap_or_else(|_| "[]".into());
         conn.execute(
             "
             INSERT INTO bots (
                 id, name, goal, runtime, model, sandbox_mode, coordinator_mode, status, summary,
                 parent_bot_id, depends_on_json,
                 repo_path, workdir, branch, is_worktree, preview_url, created_at, updated_at,
-                context_window_override, reasoning_effort, model_config_json
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21)
+                context_window_override, reasoning_effort, model_config_json, queued_prompts_json
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22)
             ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name,
                 goal = excluded.goal,
@@ -474,7 +480,8 @@ impl Storage {
                 updated_at = excluded.updated_at,
                 context_window_override = excluded.context_window_override,
                 reasoning_effort = excluded.reasoning_effort,
-                model_config_json = excluded.model_config_json
+                model_config_json = excluded.model_config_json,
+                queued_prompts_json = excluded.queued_prompts_json
             ",
             params![
                 bot.id,
@@ -498,6 +505,7 @@ impl Storage {
                 bot.context_window_override.map(|v| v as i64),
                 bot.reasoning_effort.as_str(),
                 model_config_json,
+                queued_prompts_json,
             ],
         )
         .map_err(|e| format!("Failed to upsert bot: {e}"))?;
@@ -660,7 +668,7 @@ impl Storage {
                 SELECT id, name, goal, runtime, model, sandbox_mode, coordinator_mode, status, summary,
                        parent_bot_id, depends_on_json,
                        repo_path, workdir, branch, is_worktree, preview_url, created_at, updated_at,
-                       context_window_override, reasoning_effort, model_config_json
+                       context_window_override, reasoning_effort, model_config_json, queued_prompts_json
                 FROM bots
                 ORDER BY created_at DESC
                 ",
@@ -687,6 +695,8 @@ impl Storage {
                     row.get::<_, Option<String>>(19)?.unwrap_or_else(|| "auto".into());
                 let model_config_json: String =
                     row.get::<_, Option<String>>(20)?.unwrap_or_else(|| "{}".into());
+                let queued_prompts_json: String =
+                    row.get::<_, Option<String>>(21)?.unwrap_or_else(|| "[]".into());
 
                 let runtime = AgentRuntime::from_str(&runtime_str);
                 let context_window = context_window_override.unwrap_or_else(|| {
@@ -727,7 +737,7 @@ impl Storage {
                     diff_files: 0,
                     diff_additions: 0,
                     diff_deletions: 0,
-                    queued_prompts: Vec::new(),
+                    queued_prompts: serde_json::from_str(&queued_prompts_json).unwrap_or_default(),
                     streaming_thought: None,
                     streaming_reply: None,
                     context_tokens: 0,
@@ -2538,6 +2548,17 @@ mod tests {
         assert_eq!(restored[0].status, BotStatus::Idle);
         assert_eq!(restored[0].steps.len(), 1);
         assert_eq!(restored[0].annotations.len(), 1);
+
+        let mut bot_with_queue = restored[0].clone();
+        bot_with_queue.queued_prompts.push(crate::protocol::QueuedPrompt {
+            id: "q-1".into(),
+            text: "Follow up while active".into(),
+            created_at: now,
+        });
+        store.upsert_bot(&bot_with_queue).unwrap();
+        let restored2 = store.load_all_bots().unwrap();
+        assert_eq!(restored2[0].queued_prompts.len(), 1);
+        assert_eq!(restored2[0].queued_prompts[0].text, "Follow up while active");
 
         store.delete_bot("bot-1").unwrap();
         assert!(store.load_all_bots().unwrap().is_empty());

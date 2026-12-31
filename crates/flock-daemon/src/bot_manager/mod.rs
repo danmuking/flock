@@ -1357,6 +1357,19 @@ impl BotManager {
             let _ = crate::extensions::write_worktree_mcp_config(&workdir, &filtered_mcp);
             let current_mcp_digest = crate::extensions::compute_mcp_digest(&filtered_mcp);
 
+            // 0.5 If a background prewarm_bot is already connecting this Bot's ACP session,
+            //     wait for it to finish so we never race duplicate `session/load` on the same ID.
+            for _ in 0..54 {
+                let still_resuming = {
+                    let map = manager.bots.read().await;
+                    map.get(&bot_id).is_some_and(|e| e.state.resuming)
+                };
+                if !still_resuming {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+            }
+
             // 1. Reuse existing live persistent ACP session if alive AND MCP digest unchanged
             let (existing, coordinator_mode, model_params, resume_sid) = {
                 let mut map = manager.bots.write().await;
@@ -1389,6 +1402,10 @@ impl BotManager {
                         None
                     };
                     let resume_sid = entry.cli_session_id.clone();
+                    if live.is_none() && resume_sid.is_some() {
+                        entry.state.resuming = true;
+                        manager.emit_bot_updated(&entry.state);
+                    }
                     (live, mode, params, resume_sid)
                 } else {
                     (
@@ -1437,6 +1454,12 @@ impl BotManager {
                         s
                     }
                     Err(err) => {
+                        {
+                            let mut map = manager.bots.write().await;
+                            if let Some(entry) = map.get_mut(&bot_id) {
+                                entry.state.resuming = false;
+                            }
+                        }
                         if err.starts_with("ACP_MODEL_ERROR:") {
                             let clean = err.trim_start_matches("ACP_MODEL_ERROR:").trim();
                             warn!(
@@ -2247,6 +2270,7 @@ impl BotManager {
                     created_at: now_q,
                 });
                 entry.state.updated_at = now_q;
+                let _ = self.storage.upsert_bot(&entry.state);
                 self.emit_bot_updated(&entry.state);
                 return Ok(());
             }
@@ -2471,6 +2495,7 @@ impl BotManager {
             entry.state.updated_at = Utc::now();
             entry.state.clone()
         };
+        let _ = self.storage.upsert_bot(&snapshot);
         let _ = self.events.send(ServerEvent::BotUpdated {
             bot: snapshot.clone(),
         });
@@ -2506,6 +2531,7 @@ impl BotManager {
             entry.state.updated_at = Utc::now();
             entry.state.clone()
         };
+        let _ = self.storage.upsert_bot(&snapshot);
         let _ = self.events.send(ServerEvent::BotUpdated {
             bot: snapshot.clone(),
         });
@@ -2531,6 +2557,7 @@ impl BotManager {
             entry.state.updated_at = Utc::now();
             entry.state.clone()
         };
+        let _ = self.storage.upsert_bot(&snapshot);
         let _ = self.events.send(ServerEvent::BotUpdated {
             bot: snapshot.clone(),
         });
@@ -2559,6 +2586,7 @@ impl BotManager {
             let active = entry.state.status.is_active();
             entry.state.updated_at = Utc::now();
             let snap = entry.state.clone();
+            let _ = self.storage.upsert_bot(&snap);
             let _ = self.events.send(ServerEvent::BotUpdated { bot: snap });
             (item.text, active)
         };
@@ -2735,6 +2763,7 @@ impl BotManager {
                         let p = entry.state.queued_prompts.remove(0).text;
                         entry.state.updated_at = Utc::now();
                         let snap = entry.state.clone();
+                        let _ = self.storage.upsert_bot(&snap);
                         let _ = self.events.send(ServerEvent::BotUpdated { bot: snap });
                         Some(p)
                     }

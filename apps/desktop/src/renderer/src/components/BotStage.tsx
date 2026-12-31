@@ -1700,6 +1700,8 @@ const BotStageInner: React.FC<BotStageProps> = ({
     const sent = onSendMessage(msg, sentAttachments, sentReplyToStepId)
     if (sent === false) {
       flashToast('连接断开，消息已暂存，重连后将自动发送')
+    } else if (isBotActive) {
+      flashToast('Bot 正在处理当前轮次，消息已加入下方队列')
     }
   }
 

@@ -168,6 +168,7 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
   const [content, setContent] = useState('')
   const [savedContent, setSavedContent] = useState('')
   const [fileError, setFileError] = useState<string | null>(null)
+  const [failedFilePath, setFailedFilePath] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [justSaved, setJustSaved] = useState(false)
 
@@ -354,6 +355,7 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
 
   const openFile = useCallback(async (path: string, forceReload = false) => {
     setFileError(null)
+    setFailedFilePath(null)
     setJustSaved(false)
     setQuickOpen(false)
     setQuickQuery('')
@@ -411,6 +413,7 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
       }
     } catch (err) {
       if (seq !== openSeqRef.current) return
+      setFailedFilePath(path)
       setFileError(
         err instanceof Error ? err.message : 'Unable to open file'
       )
@@ -1414,8 +1417,34 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
         )}
 
         {fileError && (
-          <div className="border-b border-rose-200/80 bg-rose-50 px-3 py-1.5 text-[11px] text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200">
-            {fileError}
+          <div className="flex items-center justify-between gap-2 border-b border-rose-200/80 bg-rose-50 px-3 py-1.5 text-[11px] text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200">
+            <span className="min-w-0 truncate" title={fileError}>
+              {fileError}
+            </span>
+            <div className="flex shrink-0 items-center gap-1">
+              {failedFilePath && (
+                <button
+                  type="button"
+                  onClick={() => void openFile(failedFilePath, true)}
+                  className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-medium text-rose-700 transition-colors hover:bg-rose-200/60 dark:text-rose-200 dark:hover:bg-rose-500/20"
+                  title={`Retry loading ${failedFilePath}`}
+                >
+                  <RefreshCw className="h-2.5 w-2.5" />
+                  Retry
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setFileError(null)
+                  setFailedFilePath(null)
+                }}
+                className="rounded p-0.5 text-rose-500 transition-colors hover:bg-rose-200/60 hover:text-rose-800 dark:text-rose-300 dark:hover:bg-rose-500/20 dark:hover:text-rose-100"
+                title="Dismiss"
+              >
+                <X className="h-3 w-3" />
+              </button>
+            </div>
           </div>
         )}
 
@@ -1455,6 +1484,31 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
                 className="h-full"
               />
             )
+          ) : fileError && failedFilePath ? (
+            <div className="flex h-full flex-col items-center justify-center gap-3 bg-white px-6 text-center dark:bg-[#09090B]">
+              <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-rose-200/80 bg-rose-50 text-rose-500 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300">
+                <FileCode2 className="h-4 w-4" />
+              </div>
+              <div className="space-y-1">
+                <p className="text-xs font-medium text-neutral-800 dark:text-neutral-200">
+                  Unable to open file
+                </p>
+                <p className="max-w-sm break-all font-mono text-[10.5px] text-neutral-500 dark:text-neutral-400">
+                  {failedFilePath}
+                </p>
+                <p className="max-w-sm text-[11px] text-rose-600 dark:text-rose-300">
+                  {fileError}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void openFile(failedFilePath, true)}
+                className="inline-flex items-center gap-1.5 rounded-md border border-black/[0.08] bg-[#FAFAFA] px-2.5 py-1 text-[11px] font-medium text-neutral-700 transition-colors hover:bg-neutral-100 dark:border-white/[0.1] dark:bg-[#141417] dark:text-neutral-200 dark:hover:bg-white/[0.08]"
+              >
+                <RefreshCw className="h-3 w-3" />
+                Retry
+              </button>
+            </div>
           ) : (
             <div className="flex h-full flex-col items-center justify-center gap-2.5 bg-white px-6 text-center dark:bg-[#09090B]">
               <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-black/[0.07] bg-[#FAFAFA] text-neutral-400 dark:border-white/[0.08] dark:bg-[#141417] dark:text-neutral-500">

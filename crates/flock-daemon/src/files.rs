@@ -293,6 +293,16 @@ fn detect_preview_mime(path: &Path) -> Option<(&'static str, &'static str)> {
 }
 
 fn read_resolved_file(target: &Path, display_path: String) -> Result<FileContentResponse, String> {
+    if !target.exists() {
+        return Err(format!(
+            "File not found: {display_path} (it may still be generating)"
+        ));
+    }
+    if target.is_dir() {
+        return Err(format!(
+            "Path is a directory, not a file: {display_path}"
+        ));
+    }
     if !target.is_file() {
         return Err(format!("Not a readable file: {display_path}"));
     }
@@ -391,7 +401,9 @@ pub fn read_workspace_file_with_fallback(
             }
         }
         if !as_path.exists() {
-            return Err(format!("Not a readable file: {trimmed}"));
+            return Err(format!(
+                "File not found: {trimmed} (it may still be generating)"
+            ));
         }
         let canon = std::fs::canonicalize(as_path)
             .map_err(|e| format!("Failed to resolve path: {e}"))?;
@@ -428,10 +440,18 @@ pub fn read_workspace_file_with_fallback(
     match read_workspace_file(workdir, trimmed) {
         Ok(res) => Ok(res),
         Err(primary_err) => {
+            let mut effective_err = primary_err;
             if let Some(rp) = repo_path {
                 if rp != workdir {
-                    if let Ok(res) = read_workspace_file(rp, trimmed) {
-                        return Ok(res);
+                    match read_workspace_file(rp, trimmed) {
+                        Ok(res) => return Ok(res),
+                        Err(repo_err) => {
+                            if effective_err.starts_with("File not found:")
+                                && !repo_err.starts_with("File not found:")
+                            {
+                                effective_err = repo_err;
+                            }
+                        }
                     }
                 }
             }
@@ -470,7 +490,7 @@ pub fn read_workspace_file_with_fallback(
                 }
             }
 
-            Err(primary_err)
+            Err(effective_err)
         }
     }
 }
@@ -805,6 +825,30 @@ mod tests {
             read_workspace_file_with_fallback(&workdir, Some(&repo), "design.md").unwrap();
         assert_eq!(res_nested.path, "specs/design.md");
         assert_eq!(res_nested.content, "# Spec\n");
+
+        // Missing relative and absolute files report a clear not-found error
+        let missing_rel = read_workspace_file_with_fallback(
+            &workdir,
+            Some(&repo),
+            ".flock/does-not-exist.html",
+        )
+        .unwrap_err();
+        assert!(missing_rel.contains("File not found:"));
+        assert!(missing_rel.contains("still be generating"));
+
+        let missing_abs = repo.join(".flock/missing-abs.html");
+        let missing_abs_err = read_workspace_file_with_fallback(
+            &workdir,
+            Some(&repo),
+            missing_abs.to_str().unwrap(),
+        )
+        .unwrap_err();
+        assert!(missing_abs_err.contains("File not found:"));
+
+        // Directory paths report clearly instead of generic unreadable error
+        let dir_err =
+            read_workspace_file_with_fallback(&workdir, Some(&repo), "specs").unwrap_err();
+        assert!(dir_err.contains("directory"));
 
         let _ = std::fs::remove_dir_all(&base);
     }

@@ -25,7 +25,7 @@ pub(super) fn build_coordinator_system_prompt(
              4. Delegate ALL repository investigation, code changes, bug fixes, builds, tests, and reviews to Worker Bots. Direct file-edit tools are intentionally disabled/blocked in Strict Manager mode.\n\
              5. After dispatching Worker Bot(s), summarize the delegation plan in 1-3 sentences and END YOUR TURN IMMEDIATELY. Do NOT poll or wait — Flock automatically wakes you with an Orchestration Mail Card when workers finish or ask a question.\n\
              6. When a worker asks a question, answer via `flock_reply_message(message_id=\"<id>\", from_bot_id=\"{bot_id}\", body=\"...\")`.\n\
-             7. MULTI-DEVICE DISPATCH: Call `flock_list_nodes` to inspect connected devices (e.g. cloud Linux Server Hub and connected MacBook nodes) and pass `node_id=\"<node_id_or_os>\"` to `flock_spawn_bot` whenever a task belongs on a specific device (e.g. `node_id=\"macos\"` for Mac tasks, `node_id=\"hub\"` for Server tasks).\n\
+             7. MULTI-DEVICE DISPATCH: Call `flock_list_nodes` to inspect connected devices (e.g. cloud Linux Server Hub and connected MacBook nodes) and pass `node_id=\"<node_id_or_os>\"` to `flock_spawn_bot` whenever a task belongs on a specific device (e.g. `node_id=\"macos\"` for Mac tasks, `node_id=\"hub\"` for Server tasks). When a user message contains a tagged file path like `[node:<id>] /abs/path`, that file lives on node `<id>` — ALWAYS dispatch work touching it with `node_id=\"<id>\"`.\n\
              8. TASK & SESSION REUSE (ORCA PATTERN): For follow-up work on an existing idle/done Worker Bot's branch, worktree, or topic, PREFER reusing that Worker Bot via `flock_dispatch_send(target_id=\"<worker_bot_id_or_dispatch_id>\", prompt=\"<follow-up task>\", from_bot_id=\"{bot_id}\")` instead of spawning a duplicate Worker Bot."
         )),
         CoordinatorMode::CoordinatorFirst => Some(format!(
@@ -35,7 +35,7 @@ pub(super) fn build_coordinator_system_prompt(
                `flock_spawn_bot(parent_bot_id=\"{bot_id}\", name=\"<short-worker-name>\", goal=\"<clear scoped task>\", node_id=\"<optional>\", runtime=\"<optional>\", model=\"<optional>\")`\n\
                (or HTTP fallback `POST http://127.0.0.1:{daemon_port}/api/bots` with `parent_bot_id: \"{bot_id}\"`).\n\
              - TASK REUSE: For follow-up work on an existing idle/done Worker Bot's topic or branch, reuse it via `flock_dispatch_send(target_id=\"<worker_bot_id_or_dispatch_id>\", prompt=\"<follow-up>\", from_bot_id=\"{bot_id}\")` instead of spawning a duplicate worker.\n\
-             - Call `flock_list_nodes` to see online devices (Server Hub + connected Mac/Linux nodes) and target a specific machine with `node_id` when appropriate.\n\
+             - Call `flock_list_nodes` to see online devices (Server Hub + connected Mac/Linux nodes) and target a specific machine with `node_id` when appropriate. When a user message contains `[node:<id>] /abs/path`, dispatch work touching that file with `node_id=\"<id>\"`.\n\
              - Do NOT use CLI-internal subagent/Task tools; use `flock_spawn_bot` so tasks appear in Flock's task tree.\n\
              - Only handle pure conversational Q&A or tiny read-only lookups directly.\n\
              - After dispatching Worker Bot(s), briefly summarize what you delegated and END YOUR TURN IMMEDIATELY (Flock wakes you automatically on completion or questions).\n\

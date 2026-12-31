@@ -92,6 +92,9 @@ export const App: React.FC = () => {
     readFile,
     writeFile,
     deleteFile,
+    renameFile,
+    createDir,
+    searchFiles,
     memoryRevisions,
     accountUsage,
     refreshAccountUsage,
@@ -845,6 +848,9 @@ export const App: React.FC = () => {
                 writeFile(selectedBot.id, path, content)
               }
               onDeleteFile={(path) => deleteFile(selectedBot.id, path)}
+              onRenameFile={(from, to) => renameFile(selectedBot.id, from, to)}
+              onCreateDir={(path) => createDir(selectedBot.id, path)}
+              onSearchFiles={(query, limit) => searchFiles(selectedBot.id, query, limit)}
               onSteer={(text) => steerBot(selectedBot.id, text)}
               onCompact={() => compactBot(selectedBot.id).then(() => undefined)}
               onPrewarm={() => prewarmBot(selectedBot.id)}

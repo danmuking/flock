@@ -60,6 +60,7 @@ import type {
   DeviceNode,
   DiffCommentRequest,
   FileContentResponse,
+  FileSearchHit,
   FileTreeNode,
   HookRunResult,
   MergeResult,
@@ -88,6 +89,10 @@ import {
 import { useVoiceInput } from '../hooks/useVoiceInput'
 import { formatModelDisplayLabel, getModelsForRuntime } from '../utils/models'
 import { ChatMessageStream } from './ChatMessageStream'
+import {
+  formatTaggedLocalFilePath,
+  resolveSourceNodeId
+} from './bot-stage/filePathUtils'
 import { ErrorBoundary } from './ErrorBoundary'
 import { UiSelect, type UiSelectOption } from './UiSelect'
 import {
@@ -215,6 +220,9 @@ interface BotStageProps {
   onReadFile: (path: string) => Promise<FileContentResponse>
   onWriteFile: (path: string, content: string) => Promise<void>
   onDeleteFile: (path: string) => Promise<void>
+  onRenameFile?: (from: string, to: string) => Promise<void>
+  onCreateDir?: (path: string) => Promise<void>
+  onSearchFiles?: (query: string, limit?: number) => Promise<FileSearchHit[]>
   onSteer: (text: string) => Promise<void>
   onCompact: () => Promise<void>
   onPrewarm?: () => Promise<boolean>
@@ -313,6 +321,9 @@ const BotStageInner: React.FC<BotStageProps> = ({
   onReadFile,
   onWriteFile,
   onDeleteFile,
+  onRenameFile,
+  onCreateDir,
+  onSearchFiles,
   onSteer,
   onCompact,
   onPrewarm,
@@ -1096,34 +1107,9 @@ const BotStageInner: React.FC<BotStageProps> = ({
       window.flockNative?.getPathForFile?.(f) ||
       ((f as File & { path?: string }).path ?? '')
 
-    const resolveSourceNodeId = (): string => {
-      const nativePlatform = window.flockNative?.platform?.toLowerCase() ?? ''
-      const matchesOs = (nodeOs: string) => {
-        const os = nodeOs.toLowerCase()
-        if (!nativePlatform) return false
-        if (nativePlatform === 'darwin') return os === 'darwin' || os === 'macos'
-        if (nativePlatform === 'win32') return os === 'win32' || os === 'windows'
-        return os === nativePlatform
-      }
-      const localSameOs = nodes.find((n) => n.is_local && matchesOs(n.os))
-      if (localSameOs) return localSameOs.id
-      const onlineSameOs = nodes.find((n) => n.online && matchesOs(n.os))
-      if (onlineSameOs) return onlineSameOs.id
-      const anyLocal = nodes.find((n) => n.is_local)
-      if (anyLocal) return anyLocal.id
-      if (nativePlatform) return `local-${nativePlatform}`
-      return 'local'
-    }
-
-    const sourceNodeId = resolveSourceNodeId()
-
-    const formatInsertedPath = (rawPath: string): string => {
-      const trimmed = rawPath.trim()
-      const quoted = /\s/.test(trimmed)
-        ? `"${trimmed.replace(/"/g, '\\"')}"`
-        : trimmed
-      return `[node:${sourceNodeId}] ${quoted}`
-    }
+    const sourceNodeId = resolveSourceNodeId(nodes)
+    const formatInsertedPath = (rawPath: string): string =>
+      formatTaggedLocalFilePath(sourceNodeId, rawPath)
 
     const appendPathsToDraft = (targetBotId: string, paths: string[]) => {
       if (paths.length === 0) return
@@ -4183,6 +4169,9 @@ const BotStageInner: React.FC<BotStageProps> = ({
                   onReadFile={onReadFile}
                   onWriteFile={onWriteFile}
                   onDeleteFile={onDeleteFile}
+                  onRenameFile={onRenameFile}
+                  onCreateDir={onCreateDir}
+                  onSearchFiles={onSearchFiles}
                   onFileOpened={(p) => openFileTab(p, false)}
                 />
               </div>

@@ -261,3 +261,166 @@ pub(crate) async fn delete_file_handler(
     }
 }
 
+#[derive(Deserialize)]
+pub(crate) struct RenameFileBody {
+    from: String,
+    to: String,
+}
+
+pub(crate) async fn rename_file_handler(
+    State(manager): State<BotManager>,
+    State(hub): State<NodeHub>,
+    Path(bot_id): Path<String>,
+    Json(body): Json<RenameFileBody>,
+) -> impl IntoResponse {
+    if let Some(node_id) = hub.find_bot_node(&bot_id).await {
+        return match hub
+            .rpc(
+                &node_id,
+                "rename_file",
+                serde_json::json!({
+                    "bot_id": bot_id,
+                    "from": body.from,
+                    "to": body.to,
+                }),
+            )
+            .await
+        {
+            Ok(val) => (StatusCode::OK, Json(val)).into_response(),
+            Err(err) => (
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response(),
+        };
+    }
+    let workdir = match manager.get_workdir(&bot_id).await {
+        Ok(w) => w,
+        Err(err) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response()
+        }
+    };
+
+    match files::rename_workspace_file(&workdir, &body.from, &body.to) {
+        Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct MkdirBody {
+    path: String,
+}
+
+pub(crate) async fn mkdir_handler(
+    State(manager): State<BotManager>,
+    State(hub): State<NodeHub>,
+    Path(bot_id): Path<String>,
+    Json(body): Json<MkdirBody>,
+) -> impl IntoResponse {
+    if let Some(node_id) = hub.find_bot_node(&bot_id).await {
+        return match hub
+            .rpc(
+                &node_id,
+                "mkdir",
+                serde_json::json!({ "bot_id": bot_id, "path": body.path }),
+            )
+            .await
+        {
+            Ok(val) => (StatusCode::OK, Json(val)).into_response(),
+            Err(err) => (
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response(),
+        };
+    }
+    let workdir = match manager.get_workdir(&bot_id).await {
+        Ok(w) => w,
+        Err(err) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response()
+        }
+    };
+
+    match files::create_workspace_dir(&workdir, &body.path) {
+        Ok(()) => (StatusCode::OK, Json(serde_json::json!({ "ok": true }))).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+pub(crate) struct SearchFilesQuery {
+    q: String,
+    #[serde(default)]
+    limit: Option<usize>,
+}
+
+pub(crate) async fn search_files_handler(
+    State(manager): State<BotManager>,
+    State(hub): State<NodeHub>,
+    Path(bot_id): Path<String>,
+    Query(query): Query<SearchFilesQuery>,
+) -> impl IntoResponse {
+    if let Some(node_id) = hub.find_bot_node(&bot_id).await {
+        return match hub
+            .rpc(
+                &node_id,
+                "search_files",
+                serde_json::json!({
+                    "bot_id": bot_id,
+                    "query": query.q,
+                    "limit": query.limit,
+                }),
+            )
+            .await
+        {
+            Ok(val) => (StatusCode::OK, Json(val)).into_response(),
+            Err(err) => (
+                StatusCode::BAD_GATEWAY,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response(),
+        };
+    }
+    let workdir = match manager.get_workdir(&bot_id).await {
+        Ok(w) => w,
+        Err(err) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(serde_json::json!({ "error": err })),
+            )
+                .into_response()
+        }
+    };
+
+    let q = query.q;
+    let limit = query.limit;
+    let res = tokio::task::spawn_blocking(move || files::search_workspace_files(&workdir, &q, limit))
+        .await
+        .unwrap_or_else(|e| Err(format!("File search task failed: {e}")));
+    match res {
+        Ok(hits) => (StatusCode::OK, Json(hits)).into_response(),
+        Err(err) => (
+            StatusCode::BAD_REQUEST,
+            Json(serde_json::json!({ "error": err })),
+        )
+            .into_response(),
+    }
+}
+

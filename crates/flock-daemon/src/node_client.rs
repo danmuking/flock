@@ -535,6 +535,32 @@ async fn dispatch_node_rpc(
             crate::files::delete_workspace_file(&workdir, &path)?;
             Ok(serde_json::json!({ "ok": true }))
         }
+        "rename_file" => {
+            let bot_id = req_str(&payload, "bot_id")?;
+            let from = req_str(&payload, "from")?;
+            let to = req_str(&payload, "to")?;
+            let workdir = manager.get_workdir(&bot_id).await?;
+            crate::files::rename_workspace_file(&workdir, &from, &to)?;
+            Ok(serde_json::json!({ "ok": true }))
+        }
+        "mkdir" => {
+            let bot_id = req_str(&payload, "bot_id")?;
+            let path = req_str(&payload, "path")?;
+            let workdir = manager.get_workdir(&bot_id).await?;
+            crate::files::create_workspace_dir(&workdir, &path)?;
+            Ok(serde_json::json!({ "ok": true }))
+        }
+        "search_files" => {
+            let bot_id = req_str(&payload, "bot_id")?;
+            let query = req_str(&payload, "query")?;
+            let limit = payload
+                .get("limit")
+                .and_then(|v| v.as_u64())
+                .map(|v| v as usize);
+            let workdir = manager.get_workdir(&bot_id).await?;
+            let hits = crate::files::search_workspace_files(&workdir, &query, limit)?;
+            serde_json::to_value(hits).map_err(|e| e.to_string())
+        }
         other => Err(format!("Unsupported node RPC method: {other}")),
     }
 }

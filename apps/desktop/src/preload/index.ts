@@ -1,7 +1,10 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
+import os from 'os'
 
 contextBridge.exposeInMainWorld('flockNative', {
   platform: process.platform,
+  hostname: os.hostname(),
+  nodeId: process.env.FLOCK_NODE_ID || undefined,
   setHudMode: (enabled: boolean): Promise<void> =>
     ipcRenderer.invoke('flock:set-hud-mode', enabled),
   pickDirectory: (): Promise<string | null> =>

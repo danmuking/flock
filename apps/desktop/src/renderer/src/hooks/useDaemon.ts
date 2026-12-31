@@ -1,4 +1,5 @@
 import { startTransition, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useFilesApi } from './useFilesApi'
 import type {
   AccountUsageSnapshot,
   BotDiffSummary,
@@ -908,57 +909,15 @@ export function useDaemon() {
     [apiFetch]
   )
 
-  const fetchFileTree = useCallback(
-    async (botId: string) => {
-      const res = await apiFetch(`/api/bots/${botId}/files`)
-      if (!res.ok) throw new Error('Failed to load workspace files')
-      return (await res.json()) as import('../types/protocol').FileTreeNode[]
-    },
-    [apiFetch]
-  )
-
-  const readFile = useCallback(
-    async (botId: string, path: string) => {
-      const res = await apiFetch(
-        `/api/bots/${botId}/files/content?path=${encodeURIComponent(path)}`
-      )
-      if (!res.ok) {
-        const err = (await res.json().catch(() => ({}))) as { error?: string }
-        throw new Error(err.error || 'Failed to read file')
-      }
-      return (await res.json()) as import('../types/protocol').FileContentResponse
-    },
-    [apiFetch]
-  )
-
-  const writeFile = useCallback(
-    async (botId: string, path: string, content: string) => {
-      const res = await apiFetch(`/api/bots/${botId}/files/content`, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path, content })
-      })
-      if (!res.ok) {
-        const err = (await res.json().catch(() => ({}))) as { error?: string }
-        throw new Error(err.error || 'Failed to save file')
-      }
-    },
-    [apiFetch]
-  )
-
-  const deleteFile = useCallback(
-    async (botId: string, path: string) => {
-      const res = await apiFetch(
-        `/api/bots/${botId}/files/content?path=${encodeURIComponent(path)}`,
-        { method: 'DELETE' }
-      )
-      if (!res.ok) {
-        const err = (await res.json().catch(() => ({}))) as { error?: string }
-        throw new Error(err.error || 'Failed to delete file')
-      }
-    },
-    [apiFetch]
-  )
+  const {
+    fetchFileTree,
+    readFile,
+    writeFile,
+    deleteFile,
+    renameFile,
+    createDir,
+    searchFiles
+  } = useFilesApi(apiFetch)
 
   const fetchVisualTrace = useCallback(
     async (botId: string) => {
@@ -1916,6 +1875,9 @@ export function useDaemon() {
     readFile,
     writeFile,
     deleteFile,
+    renameFile,
+    createDir,
+    searchFiles,
     fetchVisualTrace,
     clearHighlights,
     sendDiffComment,

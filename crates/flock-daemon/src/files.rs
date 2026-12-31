@@ -541,6 +541,147 @@ pub fn delete_workspace_file(workdir: &Path, rel_path: &str) -> Result<(), Strin
     Ok(())
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FileSearchHit {
+    pub path: String,
+    pub line: usize,
+    pub text: String,
+}
+
+pub fn rename_workspace_file(
+    workdir: &Path,
+    from_path: &str,
+    to_path: &str,
+) -> Result<(), String> {
+    let from = resolve_safe_path(workdir, from_path)?;
+    let to = resolve_safe_path(workdir, to_path)?;
+    if !from.exists() {
+        return Err(format!("Source does not exist: {from_path}"));
+    }
+    if from == to {
+        return Ok(());
+    }
+    if to.exists() {
+        return Err(format!("Destination already exists: {to_path}"));
+    }
+    if let Some(parent) = to.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create destination parent directory: {e}"))?;
+    }
+    std::fs::rename(&from, &to).map_err(|e| format!("Failed to rename: {e}"))?;
+    invalidate_tree_cache(workdir);
+    Ok(())
+}
+
+pub fn create_workspace_dir(workdir: &Path, rel_path: &str) -> Result<(), String> {
+    let target = resolve_safe_path(workdir, rel_path)?;
+    if target.exists() {
+        if target.is_dir() {
+            return Ok(());
+        }
+        return Err(format!("A file already exists at: {rel_path}"));
+    }
+    std::fs::create_dir_all(&target).map_err(|e| format!("Failed to create folder: {e}"))?;
+    invalidate_tree_cache(workdir);
+    Ok(())
+}
+
+const MAX_SEARCH_HITS: usize = 80;
+const MAX_SEARCH_FILE_BYTES: u64 = 512 * 1024;
+const MAX_SEARCH_LINE_CHARS: usize = 200;
+
+/// Bounded case-insensitive substring search across text files in `workdir`.
+pub fn search_workspace_files(
+    workdir: &Path,
+    query: &str,
+    limit: Option<usize>,
+) -> Result<Vec<FileSearchHit>, String> {
+    let needle = query.trim().to_lowercase();
+    if needle.is_empty() {
+        return Ok(vec![]);
+    }
+    let cap = limit.unwrap_or(MAX_SEARCH_HITS).clamp(1, MAX_SEARCH_HITS);
+    let base = std::fs::canonicalize(workdir)
+        .map_err(|e| format!("Failed to inspect workspace: {e}"))?;
+
+    let mut hits = Vec::new();
+    let mut visited = 0usize;
+    let mut stack = vec![(base.clone(), 0usize)];
+
+    while let Some((dir, depth)) = stack.pop() {
+        if depth >= MAX_TREE_DEPTH || visited >= MAX_INDEX_FILES || hits.len() >= cap {
+            break;
+        }
+        let Ok(read) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in read.flatten().take(MAX_ENTRIES_PER_DIR) {
+            if visited >= MAX_INDEX_FILES || hits.len() >= cap {
+                break;
+            }
+            let Ok(ft) = entry.file_type() else {
+                continue;
+            };
+            if ft.is_symlink() {
+                continue;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            let path = entry.path();
+            if ft.is_dir() {
+                if name != ".git" && !IGNORED_DIRS.contains(&name.as_str()) {
+                    stack.push((path, depth + 1));
+                }
+                continue;
+            }
+            if name == ".DS_Store" {
+                continue;
+            }
+            visited += 1;
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.len() > MAX_SEARCH_FILE_BYTES || detect_preview_mime(&path).is_some() {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&path) else {
+                continue;
+            };
+            if bytes.iter().take(512).any(|&b| b == 0) {
+                continue;
+            }
+            let Ok(text) = std::str::from_utf8(&bytes) else {
+                continue;
+            };
+            let rel = path
+                .strip_prefix(&base)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+
+            for (idx, line) in text.lines().enumerate() {
+                if line.to_lowercase().contains(&needle) {
+                    let preview = if line.chars().count() > MAX_SEARCH_LINE_CHARS {
+                        let s: String = line.chars().take(MAX_SEARCH_LINE_CHARS).collect();
+                        format!("{s}…")
+                    } else {
+                        line.to_string()
+                    };
+                    hits.push(FileSearchHit {
+                        path: rel.clone(),
+                        line: idx + 1,
+                        text: preview,
+                    });
+                    if hits.len() >= cap {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(hits)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -589,8 +730,23 @@ mod tests {
         delete_workspace_file(&tmp, "src/new.ts").unwrap();
         assert!(!tmp.join("src/new.ts").exists());
 
+        create_workspace_dir(&tmp, "src/nested/sub").unwrap();
+        assert!(tmp.join("src/nested/sub").is_dir());
+
+        write_workspace_file(&tmp, "src/nested/hello.txt", "alpha line\nbeta Needle here\ngamma\n").unwrap();
+        rename_workspace_file(&tmp, "src/nested/hello.txt", "src/nested/renamed.txt").unwrap();
+        assert!(!tmp.join("src/nested/hello.txt").exists());
+        assert!(tmp.join("src/nested/renamed.txt").exists());
+
+        let hits = search_workspace_files(&tmp, "needle", Some(10)).unwrap();
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].path, "src/nested/renamed.txt");
+        assert_eq!(hits[0].line, 2);
+        assert!(hits[0].text.contains("Needle"));
+
         assert!(resolve_safe_path(&tmp, "../etc/passwd").is_err());
         assert!(resolve_safe_path(&tmp, "src/../../outside.txt").is_err());
+        assert!(rename_workspace_file(&tmp, "src/nested/renamed.txt", "../escape.txt").is_err());
 
         let _ = std::fs::remove_dir_all(&tmp);
     }

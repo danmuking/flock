@@ -698,10 +698,18 @@ export interface DirectoryListResponse {
   entries: DirectoryEntry[]
 }
 
+export interface FileSearchHit {
+  path: string
+  line: number
+  text: string
+}
+
 declare global {
   interface Window {
     flockNative?: {
       platform: string
+      hostname?: string
+      nodeId?: string
       setHudMode: (enabled: boolean) => Promise<void>
       pickDirectory: () => Promise<string | null>
       openPath?: (targetPath: string) => Promise<string>

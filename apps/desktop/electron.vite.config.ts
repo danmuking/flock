@@ -23,9 +23,17 @@ export default defineConfig({
           manualChunks(id) {
             if (!id.includes('node_modules')) return undefined
             if (
+              id.includes('@codemirror/lang-') ||
+              id.includes('@codemirror/legacy-modes')
+            ) {
+              return undefined
+            }
+            if (
               id.includes('@codemirror') ||
               id.includes('@uiw/react-codemirror') ||
-              id.includes('@lezer')
+              id.includes('@lezer/common') ||
+              id.includes('@lezer/highlight') ||
+              id.includes('@lezer/lr')
             ) {
               return 'vendor-codemirror'
             }

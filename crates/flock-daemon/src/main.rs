@@ -445,6 +445,9 @@ pub fn build_router(state: AppState) -> Router {
                 .put(write_file_handler)
                 .delete(delete_file_handler),
         )
+        .route("/api/bots/{id}/files/rename", post(rename_file_handler))
+        .route("/api/bots/{id}/files/mkdir", post(mkdir_handler))
+        .route("/api/bots/{id}/files/search", get(search_files_handler))
         .route("/api/bots/{id}/memory", get(get_bot_memory_handler))
         .route(
             "/api/bots/{id}/memory/file",

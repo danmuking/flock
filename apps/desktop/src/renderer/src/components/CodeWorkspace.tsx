@@ -1,24 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import CodeMirror, { EditorView } from '@uiw/react-codemirror'
+import CodeMirror, { EditorView, type Extension } from '@uiw/react-codemirror'
 import { oneDark } from '@codemirror/theme-one-dark'
-import { javascript } from '@codemirror/lang-javascript'
-import { rust } from '@codemirror/lang-rust'
-import { json } from '@codemirror/lang-json'
-import { css } from '@codemirror/lang-css'
-import { html } from '@codemirror/lang-html'
-import { markdown } from '@codemirror/lang-markdown'
-import { python } from '@codemirror/lang-python'
-import { yaml } from '@codemirror/lang-yaml'
-import { sql } from '@codemirror/lang-sql'
-import { go } from '@codemirror/lang-go'
-import { java } from '@codemirror/lang-java'
-import { cpp } from '@codemirror/lang-cpp'
-import { xml } from '@codemirror/lang-xml'
-import { php } from '@codemirror/lang-php'
-import { StreamLanguage } from '@codemirror/language'
-import { shell } from '@codemirror/legacy-modes/mode/shell'
-import { toml } from '@codemirror/legacy-modes/mode/toml'
-import { dockerFile } from '@codemirror/legacy-modes/mode/dockerfile'
 import {
   Check,
   ChevronDown,
@@ -33,11 +15,14 @@ import {
   FileText,
   Folder,
   FolderOpen,
+  FolderPlus,
   Image as ImageIcon,
+  Loader2,
   Maximize2,
   Minimize2,
   PanelLeft,
   PanelRightClose,
+  Pencil,
   RefreshCw,
   Save,
   Search,
@@ -46,12 +31,27 @@ import {
   WrapText,
   X
 } from 'lucide-react'
-import type { FileContentResponse, FileTreeNode } from '../types/protocol'
+import type {
+  FileContentResponse,
+  FileSearchHit,
+  FileTreeNode
+} from '../types/protocol'
 import {
   detectRichPreviewKind,
   FilePreview,
   formatFileSize
 } from './FilePreview'
+import {
+  filterFileTree,
+  flattenFiles,
+  flockDarkEditorTheme,
+  flockLightEditorTheme,
+  getAncestorDirs
+} from './code-workspace/editorTheme'
+import {
+  getLanguageLabel,
+  loadLanguageExtension
+} from './code-workspace/langLoader'
 
 interface CodeWorkspaceProps {
   botId: string
@@ -63,288 +63,11 @@ interface CodeWorkspaceProps {
   onReadFile: (path: string) => Promise<FileContentResponse>
   onWriteFile: (path: string, content: string) => Promise<void>
   onDeleteFile: (path: string) => Promise<void>
+  onRenameFile?: (from: string, to: string) => Promise<void>
+  onCreateDir?: (path: string) => Promise<void>
+  onSearchFiles?: (query: string, limit?: number) => Promise<FileSearchHit[]>
   onFileOpened?: (path: string) => void
   onClose?: () => void
-}
-
-const MONO_FONT =
-  '"Geist Mono", "JetBrains Mono", "SF Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace'
-
-const flockLightEditorTheme = EditorView.theme(
-  {
-    '&': {
-      backgroundColor: '#FFFFFF',
-      color: '#171717',
-      fontFamily: MONO_FONT,
-      fontSize: '12.5px',
-      height: '100%'
-    },
-    '&.cm-focused': {
-      outline: 'none'
-    },
-    '.cm-scroller': {
-      fontFamily: MONO_FONT,
-      lineHeight: '1.65',
-      paddingTop: '8px',
-      paddingBottom: '16px',
-      overflow: 'auto'
-    },
-    '.cm-content': {
-      caretColor: '#0A0A0A',
-      paddingLeft: '4px',
-      paddingRight: '16px'
-    },
-    '.cm-cursor, .cm-dropCursor': {
-      borderLeftColor: '#0A0A0A',
-      borderLeftWidth: '1.5px'
-    },
-    '.cm-gutters': {
-      backgroundColor: '#FAFAFA',
-      color: '#A3A3A3',
-      borderRight: '1px solid rgba(0, 0, 0, 0.06)',
-      paddingLeft: '4px',
-      paddingRight: '4px',
-      userSelect: 'none'
-    },
-    '.cm-lineNumbers .cm-gutterElement': {
-      minWidth: '28px',
-      padding: '0 8px 0 4px',
-      fontSize: '11px'
-    },
-    '.cm-activeLine': {
-      backgroundColor: 'rgba(0, 0, 0, 0.028)'
-    },
-    '.cm-activeLineGutter': {
-      backgroundColor: 'rgba(0, 0, 0, 0.04)',
-      color: '#525252'
-    },
-    '.cm-selectionBackground, &.cm-focused .cm-selectionBackground, ::selection':
-      {
-        backgroundColor: 'rgba(0, 0, 0, 0.09) !important'
-      },
-    '.cm-foldGutter .cm-gutterElement': {
-      color: '#A3A3A3',
-      padding: '0 2px'
-    },
-    '.cm-matchingBracket': {
-      backgroundColor: 'rgba(0, 0, 0, 0.08)',
-      outline: '1px solid rgba(0, 0, 0, 0.16)',
-      borderRadius: '2px'
-    }
-  },
-  { dark: false }
-)
-
-const flockDarkEditorTheme = EditorView.theme(
-  {
-    '&': {
-      backgroundColor: '#09090B',
-      color: '#E5E5E5',
-      fontFamily: MONO_FONT,
-      fontSize: '12.5px',
-      height: '100%'
-    },
-    '&.cm-focused': {
-      outline: 'none'
-    },
-    '.cm-scroller': {
-      fontFamily: MONO_FONT,
-      lineHeight: '1.65',
-      paddingTop: '8px',
-      paddingBottom: '16px',
-      overflow: 'auto'
-    },
-    '.cm-content': {
-      caretColor: '#FAFAFA',
-      paddingLeft: '4px',
-      paddingRight: '16px'
-    },
-    '.cm-cursor, .cm-dropCursor': {
-      borderLeftColor: '#FAFAFA',
-      borderLeftWidth: '1.5px'
-    },
-    '.cm-gutters': {
-      backgroundColor: '#0F0F12',
-      color: '#52525B',
-      borderRight: '1px solid rgba(255, 255, 255, 0.06)',
-      paddingLeft: '4px',
-      paddingRight: '4px',
-      userSelect: 'none'
-    },
-    '.cm-lineNumbers .cm-gutterElement': {
-      minWidth: '28px',
-      padding: '0 8px 0 4px',
-      fontSize: '11px'
-    },
-    '.cm-activeLine': {
-      backgroundColor: 'rgba(255, 255, 255, 0.035)'
-    },
-    '.cm-activeLineGutter': {
-      backgroundColor: 'rgba(255, 255, 255, 0.05)',
-      color: '#A1A1AA'
-    },
-    '.cm-selectionBackground, &.cm-focused .cm-selectionBackground, ::selection':
-      {
-        backgroundColor: 'rgba(255, 255, 255, 0.12) !important'
-      },
-    '.cm-foldGutter .cm-gutterElement': {
-      color: '#52525B',
-      padding: '0 2px'
-    }
-  },
-  { dark: true }
-)
-
-function getLanguageExtension(path: string) {
-  const baseName = path.split('/').pop()?.toLowerCase() ?? ''
-  if (baseName === 'dockerfile' || baseName.startsWith('dockerfile.')) {
-    return [StreamLanguage.define(dockerFile)]
-  }
-  const ext = baseName.includes('.') ? baseName.split('.').pop() ?? '' : ''
-  switch (ext) {
-    case 'ts':
-    case 'mts':
-    case 'cts':
-      return [javascript({ typescript: true })]
-    case 'tsx':
-      return [javascript({ typescript: true, jsx: true })]
-    case 'js':
-    case 'mjs':
-    case 'cjs':
-      return [javascript()]
-    case 'jsx':
-      return [javascript({ jsx: true })]
-    case 'rs':
-      return [rust()]
-    case 'json':
-    case 'jsonc':
-      return [json()]
-    case 'css':
-    case 'scss':
-      return [css()]
-    case 'html':
-    case 'htm':
-      return [html()]
-    case 'xml':
-    case 'svg':
-      return [xml()]
-    case 'md':
-    case 'mdx':
-      return [markdown()]
-    case 'py':
-      return [python()]
-    case 'yml':
-    case 'yaml':
-      return [yaml()]
-    case 'sql':
-      return [sql()]
-    case 'go':
-      return [go()]
-    case 'java':
-      return [java()]
-    case 'c':
-    case 'h':
-    case 'cc':
-    case 'cpp':
-    case 'cxx':
-    case 'hpp':
-      return [cpp()]
-    case 'php':
-      return [php()]
-    case 'toml':
-      return [StreamLanguage.define(toml)]
-    case 'sh':
-    case 'bash':
-    case 'zsh':
-    case 'env':
-      return [StreamLanguage.define(shell)]
-    default:
-      return []
-  }
-}
-
-function getLanguageLabel(path: string): string {
-  const baseName = path.split('/').pop()?.toLowerCase() ?? ''
-  if (baseName === 'dockerfile' || baseName.startsWith('dockerfile.')) {
-    return 'Dockerfile'
-  }
-  const ext = baseName.includes('.') ? baseName.split('.').pop() ?? '' : ''
-  switch (ext) {
-    case 'ts':
-    case 'mts':
-    case 'cts':
-      return 'TypeScript'
-    case 'tsx':
-      return 'TSX'
-    case 'js':
-    case 'mjs':
-    case 'cjs':
-      return 'JavaScript'
-    case 'jsx':
-      return 'JSX'
-    case 'rs':
-      return 'Rust'
-    case 'json':
-    case 'jsonc':
-      return 'JSON'
-    case 'css':
-    case 'scss':
-      return 'CSS'
-    case 'html':
-    case 'htm':
-      return 'HTML'
-    case 'xml':
-      return 'XML'
-    case 'svg':
-      return 'SVG'
-    case 'md':
-    case 'mdx':
-      return 'Markdown'
-    case 'py':
-      return 'Python'
-    case 'toml':
-      return 'TOML'
-    case 'yml':
-    case 'yaml':
-      return 'YAML'
-    case 'sql':
-      return 'SQL'
-    case 'go':
-      return 'Go'
-    case 'java':
-      return 'Java'
-    case 'c':
-    case 'h':
-      return 'C'
-    case 'cc':
-    case 'cpp':
-    case 'cxx':
-    case 'hpp':
-      return 'C++'
-    case 'php':
-      return 'PHP'
-    case 'sh':
-    case 'bash':
-    case 'zsh':
-      return 'Shell'
-    case 'csv':
-      return 'CSV'
-    case 'tsv':
-      return 'TSV'
-    case 'pdf':
-      return 'PDF'
-    case 'png':
-    case 'jpg':
-    case 'jpeg':
-    case 'webp':
-    case 'gif':
-    case 'ico':
-    case 'bmp':
-    case 'avif':
-      return 'Image'
-    default:
-      return ext ? ext.toUpperCase() : 'Plain Text'
-  }
 }
 
 function renderFileIcon(name: string) {
@@ -366,47 +89,6 @@ function renderFileIcon(name: string) {
     return <FileText className="h-3.5 w-3.5 shrink-0 opacity-60" />
   }
   return <FileCode2 className="h-3.5 w-3.5 shrink-0 opacity-60" />
-}
-
-function flattenFiles(nodes: FileTreeNode[]): FileTreeNode[] {
-  const out: FileTreeNode[] = []
-  for (const n of nodes) {
-    if (n.is_dir) {
-      if (n.children) out.push(...flattenFiles(n.children))
-    } else {
-      out.push(n)
-    }
-  }
-  return out
-}
-
-function filterFileTree(nodes: FileTreeNode[], query: string): FileTreeNode[] {
-  const q = query.trim().toLowerCase()
-  if (!q) return nodes
-  const out: FileTreeNode[] = []
-  for (const n of nodes) {
-    if (n.is_dir) {
-      const filteredChildren = n.children ? filterFileTree(n.children, q) : []
-      if (filteredChildren.length > 0 || n.name.toLowerCase().includes(q)) {
-        out.push({ ...n, children: filteredChildren })
-      }
-    } else if (
-      n.name.toLowerCase().includes(q) ||
-      n.path.toLowerCase().includes(q)
-    ) {
-      out.push(n)
-    }
-  }
-  return out
-}
-
-function getAncestorDirs(path: string): string[] {
-  const parts = path.split('/').filter(Boolean)
-  const dirs: string[] = []
-  for (let i = 0; i < parts.length - 1; i++) {
-    dirs.push(parts.slice(0, i + 1).join('/'))
-  }
-  return dirs
 }
 
 interface OpenTabDraft {
@@ -436,11 +118,16 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
   onReadFile,
   onWriteFile,
   onDeleteFile,
+  onRenameFile,
+  onCreateDir,
+  onSearchFiles,
   onFileOpened,
   onClose
 }) => {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const openSeqRef = useRef(0)
+  const editorViewRef = useRef<EditorView | null>(null)
+  const pendingJumpLineRef = useRef<number | null>(null)
   const [containerWidth, setContainerWidth] = useState(640)
   const [tree, setTree] = useState<FileTreeNode[]>([])
   const [loadingTree, setLoadingTree] = useState(false)
@@ -471,6 +158,15 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
 
   const [creatingFile, setCreatingFile] = useState(false)
   const [newFilePath, setNewFilePath] = useState('')
+  const [creatingDir, setCreatingDir] = useState(false)
+  const [newDirPath, setNewDirPath] = useState('')
+  const [renamingPath, setRenamingPath] = useState<string | null>(null)
+  const [renameValue, setRenameValue] = useState('')
+
+  const [sidebarMode, setSidebarMode] = useState<'files' | 'search'>('files')
+  const [searchQuery, setSearchQuery] = useState('')
+  const [searchHits, setSearchHits] = useState<FileSearchHit[]>([])
+  const [searching, setSearching] = useState(false)
 
   const [quickOpen, setQuickOpen] = useState(false)
   const [quickQuery, setQuickQuery] = useState('')
@@ -479,9 +175,13 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
   const [openTabs, setOpenTabs] = useState<string[]>([])
   const fileDraftsRef = useRef<Map<string, OpenTabDraft>>(new Map())
   const [dirtyPaths, setDirtyPaths] = useState<Set<string>>(() => new Set())
+  const [confirmCloseTabPath, setConfirmCloseTabPath] = useState<string | null>(
+    null
+  )
   const [treeQuery, setTreeQuery] = useState('')
   const [confirmDeletePath, setConfirmDeletePath] = useState<string | null>(null)
   const [copiedPath, setCopiedPath] = useState(false)
+  const [langExtensions, setLangExtensions] = useState<Extension[]>([])
 
   const isCompact = containerWidth < 520
 
@@ -706,7 +406,12 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
     }
   }, [expandAncestors])
 
-  const closeTab = useCallback((path: string) => {
+  const closeTab = useCallback((path: string, force = false) => {
+    if (!force && dirtyPaths.has(path) && confirmCloseTabPath !== path) {
+      setConfirmCloseTabPath(path)
+      return
+    }
+    setConfirmCloseTabPath(null)
     fileDraftsRef.current.delete(path)
     setDirtyPaths((prev) => {
       if (!prev.has(path)) return prev
@@ -733,7 +438,7 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
       }
       return next
     })
-  }, [activePath, openFile])
+  }, [activePath, confirmCloseTabPath, dirtyPaths, openFile])
 
   const handleCopyPath = useCallback(() => {
     if (!activePath) return
@@ -816,7 +521,7 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
     setFileError(null)
     try {
       await onDeleteFile(path)
-      closeTab(path)
+      closeTab(path, true)
       await loadTree(true)
     } catch (err) {
       setFileError(
@@ -824,6 +529,117 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
       )
     }
   }
+
+  const handleCreateDir = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!onCreateDir) return
+    const path = newDirPath.trim().replace(/^\/+/, '').replace(/\/+$/, '')
+    if (!path) return
+    setFileError(null)
+    try {
+      await onCreateDir(path)
+      setCreatingDir(false)
+      setNewDirPath('')
+      expandAncestors(`${path}/_`)
+      setExpandedDirs((prev) => ({ ...prev, [path]: true }))
+      await loadTree(true)
+    } catch (err) {
+      setFileError(
+        err instanceof Error ? err.message : 'Failed to create folder'
+      )
+    }
+  }
+
+  const handleRenameSubmit = async (e: React.FormEvent, fromPath: string) => {
+    e.preventDefault()
+    if (!onRenameFile) {
+      setRenamingPath(null)
+      return
+    }
+    const toPath = renameValue.trim().replace(/^\/+/, '')
+    if (!toPath || toPath === fromPath) {
+      setRenamingPath(null)
+      return
+    }
+    setFileError(null)
+    try {
+      await onRenameFile(fromPath, toPath)
+      const draft = fileDraftsRef.current.get(fromPath)
+      if (draft) {
+        fileDraftsRef.current.delete(fromPath)
+        fileDraftsRef.current.set(toPath, draft)
+      }
+      setOpenTabs((prev) => prev.map((p) => (p === fromPath ? toPath : p)))
+      setDirtyPaths((prev) => {
+        if (!prev.has(fromPath)) return prev
+        const next = new Set(prev)
+        next.delete(fromPath)
+        next.add(toPath)
+        return next
+      })
+      if (activePath === fromPath) setActivePath(toPath)
+      setRenamingPath(null)
+      expandAncestors(toPath)
+      await loadTree(true)
+    } catch (err) {
+      setFileError(err instanceof Error ? err.message : 'Failed to rename')
+    }
+  }
+
+  const jumpToLine = useCallback((lineNo: number) => {
+    const view = editorViewRef.current
+    if (!view || lineNo < 1) return false
+    const clamped = Math.min(lineNo, view.state.doc.lines)
+    const line = view.state.doc.line(clamped)
+    view.dispatch({
+      selection: { anchor: line.from },
+      effects: EditorView.scrollIntoView(line.from, { y: 'center' })
+    })
+    view.focus()
+    return true
+  }, [])
+
+  const openSearchHit = useCallback(
+    async (hit: FileSearchHit) => {
+      pendingJumpLineRef.current = hit.line
+      await openFile(hit.path)
+      setViewMode('code')
+      window.requestAnimationFrame(() => {
+        if (pendingJumpLineRef.current !== null && jumpToLine(pendingJumpLineRef.current)) {
+          pendingJumpLineRef.current = null
+        }
+      })
+    },
+    [openFile, jumpToLine]
+  )
+
+  useEffect(() => {
+    if (sidebarMode !== 'search' || !onSearchFiles) return
+    const q = searchQuery.trim()
+    if (q.length < 2) {
+      setSearchHits([])
+      setSearching(false)
+      return
+    }
+    let cancelled = false
+    setSearching(true)
+    const timer = window.setTimeout(() => {
+      void onSearchFiles(q, 80)
+        .then((hits) => {
+          if (!cancelled) setSearchHits(hits)
+        })
+        .catch(() => {
+          if (!cancelled) setSearchHits([])
+        })
+        .finally(() => {
+          if (!cancelled) setSearching(false)
+        })
+    }, 220)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+    }
+  }, [sidebarMode, searchQuery, onSearchFiles])
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -837,24 +653,38 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
         setQuickOpen((v) => !v)
       } else if (e.key === 'Escape' && quickOpen) {
         setQuickOpen(false)
+      } else if (e.key === 'Escape' && renamingPath) {
+        setRenamingPath(null)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [activePath, handleSave, quickOpen])
+  }, [activePath, handleSave, quickOpen, renamingPath])
 
   const isLargeTextFile =
     activeFileKind === 'text' && activeSizeBytes > LARGE_TEXT_FILE_BYTES
 
+  useEffect(() => {
+    if (!activePath || isLargeTextFile || activeFileKind !== 'text') {
+      setLangExtensions([])
+      return
+    }
+    let cancelled = false
+    void loadLanguageExtension(activePath).then((exts) => {
+      if (!cancelled) setLangExtensions(exts)
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [activePath, isLargeTextFile, activeFileKind])
+
   const extensions = useMemo(() => {
-    const lang =
-      activePath && !isLargeTextFile ? getLanguageExtension(activePath) : []
     const surface =
       theme === 'dark' ? flockDarkEditorTheme : flockLightEditorTheme
     return wordWrap
-      ? [...lang, surface, EditorView.lineWrapping]
-      : [...lang, surface]
-  }, [activePath, isLargeTextFile, theme, wordWrap])
+      ? [...langExtensions, surface, EditorView.lineWrapping]
+      : [...langExtensions, surface]
+  }, [langExtensions, theme, wordWrap])
 
   const pathParts = activePath ? activePath.split('/') : []
 
@@ -906,6 +736,27 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
         )
       }
 
+      if (renamingPath === node.path) {
+        return (
+          <form
+            key={node.path}
+            onSubmit={(e) => void handleRenameSubmit(e, node.path)}
+            style={{ paddingLeft: `${depth * 11 + 22}px` }}
+            className="flex items-center gap-1 rounded-md bg-black/[0.04] py-0.5 pr-1.5 dark:bg-white/[0.06]"
+          >
+            {renderFileIcon(node.name)}
+            <input
+              autoFocus
+              value={renameValue}
+              onChange={(e) => setRenameValue(e.target.value)}
+              onBlur={() => setRenamingPath(null)}
+              aria-label="Rename file"
+              className="min-w-0 flex-1 bg-transparent font-mono text-[11px] text-neutral-900 focus:outline-none dark:text-neutral-100"
+            />
+          </form>
+        )
+      }
+
       return (
         <div
           key={node.path}
@@ -936,6 +787,21 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
               >
                 {node.git_status}
               </span>
+            )}
+            {onRenameFile && (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation()
+                  setConfirmDeletePath(null)
+                  setRenamingPath(node.path)
+                  setRenameValue(node.path)
+                }}
+                className="hidden rounded p-0.5 text-neutral-400 hover:bg-black/[0.06] hover:text-neutral-800 group-hover:inline-flex dark:text-neutral-500 dark:hover:bg-white/[0.08] dark:hover:text-neutral-100"
+                title={`Rename ${node.path}`}
+              >
+                <Pencil className="h-2.5 w-2.5" />
+              </button>
             )}
             <button
               type="button"
@@ -986,15 +852,42 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
             isCompact ? 'absolute inset-y-0 left-0 z-20 w-60 shadow-xl' : ''
           }`}
         >
-          <div className="flex h-10 shrink-0 items-center justify-between border-b border-black/[0.06] px-2.5 dark:border-white/[0.08]">
-            <span className="text-[10px] font-medium uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
-              Files
-            </span>
+          <div className="flex h-10 shrink-0 items-center justify-between border-b border-black/[0.06] px-2 dark:border-white/[0.08]">
+            {onSearchFiles ? (
+              <div className="inline-flex rounded-md bg-black/[0.045] p-0.5 text-[10px] font-medium dark:bg-white/[0.06]">
+                <button
+                  type="button"
+                  onClick={() => setSidebarMode('files')}
+                  className={`rounded px-1.5 py-0.5 transition-colors ${
+                    sidebarMode === 'files'
+                      ? 'bg-white text-neutral-950 shadow-2xs dark:bg-[#1E1E24] dark:text-neutral-100'
+                      : 'text-neutral-500 hover:text-neutral-800 dark:text-neutral-400'
+                  }`}
+                >
+                  Files
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSidebarMode('search')}
+                  className={`rounded px-1.5 py-0.5 transition-colors ${
+                    sidebarMode === 'search'
+                      ? 'bg-white text-neutral-950 shadow-2xs dark:bg-[#1E1E24] dark:text-neutral-100'
+                      : 'text-neutral-500 hover:text-neutral-800 dark:text-neutral-400'
+                  }`}
+                >
+                  Search
+                </button>
+              </div>
+            ) : (
+              <span className="px-0.5 text-[10px] font-medium uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
+                Files
+              </span>
+            )}
             <div className="flex items-center gap-0.5">
               <button
                 type="button"
                 onClick={() => setQuickOpen(true)}
-                className="rounded-md p-1 text-neutral-400 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-500 dark:hover:bg-white/[0.07] dark:hover:text-neutral-200"
+                className="flock-press rounded-md p-1 text-neutral-400 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-500 dark:hover:bg-white/[0.07] dark:hover:text-neutral-200"
                 title="Quick Open file (⌘P)"
               >
                 <Search className="h-3 w-3" />
@@ -1002,6 +895,8 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
               <button
                 type="button"
                 onClick={() => {
+                  setSidebarMode('files')
+                  setCreatingDir(false)
                   setCreatingFile((v) => {
                     const next = !v
                     if (next && activePath && activePath.includes('/')) {
@@ -1018,6 +913,29 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
               >
                 <FilePlus2 className="h-3 w-3" />
               </button>
+              {onCreateDir && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSidebarMode('files')
+                    setCreatingFile(false)
+                    setCreatingDir((v) => {
+                      const next = !v
+                      if (next && activePath && activePath.includes('/')) {
+                        const dir = activePath.slice(0, activePath.lastIndexOf('/') + 1)
+                        setNewDirPath(dir)
+                      } else if (!next) {
+                        setNewDirPath('')
+                      }
+                      return next
+                    })
+                  }}
+                  className="flock-press rounded-md p-1 text-neutral-400 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 dark:text-neutral-500 dark:hover:bg-white/[0.07] dark:hover:text-neutral-200"
+                  title="New folder"
+                >
+                  <FolderPlus className="h-3 w-3" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setExpandedDirs({})}
@@ -1039,74 +957,165 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
             </div>
           </div>
 
-          <div className="relative shrink-0 border-b border-black/[0.05] px-2 py-1.5 dark:border-white/[0.06]">
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-3 w-3 -translate-y-1/2 text-neutral-400" />
-            <input
-              value={treeQuery}
-              onChange={(e) => setTreeQuery(e.target.value)}
-              placeholder="Filter files…"
-              aria-label="Filter workspace files"
-              className="h-6 w-full rounded-md border border-black/[0.06] bg-white pl-6 pr-6 text-[11px] text-neutral-800 placeholder:text-neutral-400 focus:border-neutral-900/20 focus:outline-none dark:border-white/[0.08] dark:bg-[#09090B] dark:text-neutral-200 dark:focus:border-white/25"
-            />
-            {treeQuery && (
-              <button
-                type="button"
-                onClick={() => setTreeQuery('')}
-                aria-label="Clear file filter"
-                className="absolute right-3.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            )}
-          </div>
-
-          {creatingFile && (
-            <form
-              onSubmit={(e) => void handleCreateFile(e)}
-              className="flock-fade-up flex items-center gap-1 border-b border-black/[0.06] bg-white px-2.5 py-1.5 dark:border-white/[0.08] dark:bg-[#09090B]"
-            >
-              <input
-                autoFocus
-                value={newFilePath}
-                onChange={(e) => setNewFilePath(e.target.value)}
-                placeholder="src/newFile.ts"
-                className="min-w-0 flex-1 bg-transparent font-mono text-[11px] text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:text-neutral-100 dark:placeholder:text-neutral-600"
-              />
-              <button
-                type="button"
-                onClick={() => {
-                  setCreatingFile(false)
-                  setNewFilePath('')
-                }}
-                className="text-neutral-400 hover:text-neutral-700 dark:text-neutral-500 dark:hover:text-neutral-200"
-              >
-                <X className="h-3 w-3" />
-              </button>
-            </form>
-          )}
-
-          <div className="flex-1 overflow-y-auto px-1.5 py-1.5">
-            {tree.length === 0 && loadingTree ? (
-              <div className="space-y-1.5 px-2 py-2" aria-busy="true">
-                {['w-3/4', 'w-2/3', 'w-4/5', 'w-1/2', 'w-3/5', 'w-2/3'].map(
-                  (width, idx) => (
-                    <div
-                      key={idx}
-                      className={`h-3 animate-pulse rounded bg-black/[0.05] dark:bg-white/[0.06] ${width}`}
-                    />
-                  )
+          {sidebarMode === 'search' && onSearchFiles ? (
+            <>
+              <div className="relative shrink-0 border-b border-black/[0.05] px-2 py-1.5 dark:border-white/[0.06]">
+                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-3 w-3 -translate-y-1/2 text-neutral-400" />
+                <input
+                  autoFocus
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search text in workspace…"
+                  aria-label="Search text in workspace"
+                  className="h-6 w-full rounded-md border border-black/[0.06] bg-white pl-6 pr-6 text-[11px] text-neutral-800 placeholder:text-neutral-400 focus:border-neutral-900/20 focus:outline-none dark:border-white/[0.08] dark:bg-[#09090B] dark:text-neutral-200 dark:focus:border-white/25"
+                />
+                {searchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setSearchQuery('')}
+                    aria-label="Clear workspace search"
+                    className="absolute right-3.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
                 )}
               </div>
-            ) : displayedTree.length === 0 && !loadingTree ? (
-              <p className="px-2 py-3 text-[11px] text-neutral-400 dark:text-neutral-600">
-                {treeQuery.trim()
-                  ? 'No matching files.'
-                  : 'No files in workspace.'}
-              </p>
-            ) : (
-              renderNodes(displayedTree)
-            )}
-          </div>
+              <div className="flex-1 overflow-y-auto px-1.5 py-1.5">
+                {searching ? (
+                  <div className="flex items-center justify-center gap-1.5 py-6 text-[11px] text-neutral-400">
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    Searching…
+                  </div>
+                ) : searchQuery.trim().length < 2 ? (
+                  <p className="px-2 py-4 text-center text-[11px] text-neutral-400 dark:text-neutral-600">
+                    Type at least 2 characters to search.
+                  </p>
+                ) : searchHits.length === 0 ? (
+                  <p className="px-2 py-4 text-center text-[11px] text-neutral-400 dark:text-neutral-600">
+                    No matches found.
+                  </p>
+                ) : (
+                  <div className="flex flex-col gap-0.5">
+                    {searchHits.map((hit, idx) => (
+                      <button
+                        key={`${hit.path}:${hit.line}:${idx}`}
+                        type="button"
+                        onClick={() => void openSearchHit(hit)}
+                        className="flex flex-col gap-0.5 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
+                      >
+                        <div className="flex items-center justify-between gap-1 font-mono text-[10.5px] text-neutral-800 dark:text-neutral-200">
+                          <span className="truncate">{hit.path}</span>
+                          <span className="shrink-0 text-[9.5px] text-neutral-400">
+                            :{hit.line}
+                          </span>
+                        </div>
+                        <div className="truncate font-mono text-[10px] text-neutral-500 dark:text-neutral-400">
+                          {hit.text.trim()}
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="relative shrink-0 border-b border-black/[0.05] px-2 py-1.5 dark:border-white/[0.06]">
+                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-3 w-3 -translate-y-1/2 text-neutral-400" />
+                <input
+                  value={treeQuery}
+                  onChange={(e) => setTreeQuery(e.target.value)}
+                  placeholder="Filter files…"
+                  aria-label="Filter workspace files"
+                  className="h-6 w-full rounded-md border border-black/[0.06] bg-white pl-6 pr-6 text-[11px] text-neutral-800 placeholder:text-neutral-400 focus:border-neutral-900/20 focus:outline-none dark:border-white/[0.08] dark:bg-[#09090B] dark:text-neutral-200 dark:focus:border-white/25"
+                />
+                {treeQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setTreeQuery('')}
+                    aria-label="Clear file filter"
+                    className="absolute right-3.5 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-700 dark:hover:text-neutral-200"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+
+              {creatingFile && (
+                <form
+                  onSubmit={(e) => void handleCreateFile(e)}
+                  className="flock-fade-up flex items-center gap-1 border-b border-black/[0.06] bg-white px-2.5 py-1.5 dark:border-white/[0.08] dark:bg-[#09090B]"
+                >
+                  <input
+                    autoFocus
+                    value={newFilePath}
+                    onChange={(e) => setNewFilePath(e.target.value)}
+                    placeholder="src/newFile.ts"
+                    className="min-w-0 flex-1 bg-transparent font-mono text-[11px] text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:text-neutral-100 dark:placeholder:text-neutral-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreatingFile(false)
+                      setNewFilePath('')
+                    }}
+                    className="text-neutral-400 hover:text-neutral-700 dark:text-neutral-500 dark:hover:text-neutral-200"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </form>
+              )}
+
+              {creatingDir && (
+                <form
+                  onSubmit={(e) => void handleCreateDir(e)}
+                  className="flock-fade-up flex items-center gap-1 border-b border-black/[0.06] bg-white px-2.5 py-1.5 dark:border-white/[0.08] dark:bg-[#09090B]"
+                >
+                  <FolderPlus className="h-3 w-3 shrink-0 text-neutral-400" />
+                  <input
+                    autoFocus
+                    value={newDirPath}
+                    onChange={(e) => setNewDirPath(e.target.value)}
+                    placeholder="src/components"
+                    className="min-w-0 flex-1 bg-transparent font-mono text-[11px] text-neutral-900 placeholder:text-neutral-400 focus:outline-none dark:text-neutral-100 dark:placeholder:text-neutral-600"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCreatingDir(false)
+                      setNewDirPath('')
+                    }}
+                    className="text-neutral-400 hover:text-neutral-700 dark:text-neutral-500 dark:hover:text-neutral-200"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </form>
+              )}
+
+              <div className="flex-1 overflow-y-auto px-1.5 py-1.5">
+                {tree.length === 0 && loadingTree ? (
+                  <div className="space-y-1.5 px-2 py-2" aria-busy="true">
+                    {['w-3/4', 'w-2/3', 'w-4/5', 'w-1/2', 'w-3/5', 'w-2/3'].map(
+                      (width, idx) => (
+                        <div
+                          key={idx}
+                          className={`h-3 animate-pulse rounded bg-black/[0.05] dark:bg-white/[0.06] ${width}`}
+                        />
+                      )
+                    )}
+                  </div>
+                ) : displayedTree.length === 0 && !loadingTree ? (
+                  <p className="px-2 py-3 text-[11px] text-neutral-400 dark:text-neutral-600">
+                    {treeQuery.trim()
+                      ? 'No matching files.'
+                      : 'No files in workspace.'}
+                  </p>
+                ) : (
+                  renderNodes(displayedTree)
+                )}
+              </div>
+            </>
+          )}
         </div>
       )}
 
@@ -1316,13 +1325,31 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
                       e.stopPropagation()
                       closeTab(tabPath)
                     }}
-                    className={`flex h-3.5 w-3.5 items-center justify-center rounded text-neutral-400 transition-opacity hover:bg-black/[0.08] hover:text-neutral-900 dark:hover:bg-white/[0.12] dark:hover:text-neutral-100 ${
-                      isTabActive
-                        ? 'opacity-75 hover:opacity-100'
-                        : 'opacity-0 group-hover:opacity-100'
+                    onBlur={() => {
+                      if (confirmCloseTabPath === tabPath) {
+                        setConfirmCloseTabPath(null)
+                      }
+                    }}
+                    title={
+                      confirmCloseTabPath === tabPath
+                        ? 'Click again to discard unsaved changes'
+                        : `Close ${name}`
+                    }
+                    className={`flex items-center justify-center rounded transition-opacity ${
+                      confirmCloseTabPath === tabPath
+                        ? 'bg-rose-500 px-1.5 py-0.5 text-[9.5px] font-medium text-white opacity-100 hover:bg-rose-600'
+                        : `h-3.5 w-3.5 text-neutral-400 hover:bg-black/[0.08] hover:text-neutral-900 dark:hover:bg-white/[0.12] dark:hover:text-neutral-100 ${
+                            isTabActive
+                              ? 'opacity-75 hover:opacity-100'
+                              : 'opacity-0 group-hover:opacity-100'
+                          }`
                     }`}
                   >
-                    <X className="h-2.5 w-2.5" />
+                    {confirmCloseTabPath === tabPath ? (
+                      'Discard'
+                    ) : (
+                      <X className="h-2.5 w-2.5" />
+                    )}
                   </button>
                 </div>
               )
@@ -1353,6 +1380,14 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
                 theme={theme === 'dark' ? oneDark : 'none'}
                 extensions={extensions}
                 onChange={(val) => setContent(val)}
+                onCreateEditor={(view) => {
+                  editorViewRef.current = view
+                  if (pendingJumpLineRef.current !== null) {
+                    const ln = pendingJumpLineRef.current
+                    pendingJumpLineRef.current = null
+                    window.requestAnimationFrame(() => jumpToLine(ln))
+                  }
+                }}
                 basicSetup={{
                   lineNumbers: true,
                   highlightActiveLine: true,

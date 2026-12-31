@@ -8,6 +8,7 @@ import { BotSidebar } from './components/BotSidebar'
 import { BotStage, type RightPaneMode } from './components/BotStage'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { RemoteAuthGate } from './components/RemoteAuthGate'
+import { FlockSplash, shouldShowFlockSplash } from './components/FlockSplash'
 import flockIconUrl from './assets/flock-icon.svg'
 import type { SettingsTab } from './components/SettingsPage'
 import type { CreateBotRequest, RuntimeInfo, SkillConfig } from './types/protocol'
@@ -175,6 +176,7 @@ export const App: React.FC = () => {
   const [jobsOpen, setJobsOpen] = useState(false)
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [confirmDeleteBotId, setConfirmDeleteBotId] = useState<string | null>(null)
+  const [showSplash, setShowSplash] = useState<boolean>(() => shouldShowFlockSplash())
   const [isMobile, setIsMobile] = useState<boolean>(() =>
     typeof window !== 'undefined'
       ? window.matchMedia('(max-width: 767px)').matches
@@ -1229,6 +1231,9 @@ export const App: React.FC = () => {
           </div>
         )
       })()}
+      {showSplash && (
+        <FlockSplash theme={theme} onDone={() => setShowSplash(false)} />
+      )}
     </div>
   )
 }

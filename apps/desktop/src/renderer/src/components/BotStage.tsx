@@ -3085,20 +3085,22 @@ const BotStageInner: React.FC<BotStageProps> = ({
                       }}
                     />
 
-                    {/* Quoted reply target preview bar (Orca-style) */}
+                    {/* Quoted reply target preview bar (in-bubble inset style) */}
                     {replyTarget && (
-                      <div className="mx-3 mt-2.5 flex items-center justify-between gap-2 rounded-lg border border-black/[0.07] border-l-2 border-l-neutral-500 bg-white/80 px-2.5 py-1.5 text-[11px] dark:border-white/[0.08] dark:border-l-neutral-400 dark:bg-[#16161A]">
+                      <div
+                        data-composer-quote="1"
+                        className="mx-3 mt-2.5 flex items-center justify-between gap-2 rounded-xl bg-black/[0.045] px-3 py-1.5 text-[11px] dark:bg-white/[0.06]"
+                      >
                         <button
                           type="button"
                           onClick={() => handleJumpToStep(replyTarget.step_id)}
-                          className="flex min-w-0 flex-1 items-center gap-2 text-left hover:opacity-80"
+                          className="flex min-w-0 flex-1 items-center gap-2 text-left transition-opacity hover:opacity-80"
                           title="Jump to quoted message"
                         >
-                          <CornerUpLeft className="h-3 w-3 shrink-0 text-neutral-500 dark:text-neutral-400" />
-                          <span className="shrink-0 font-medium text-neutral-800 dark:text-neutral-200">
-                            Replying to {replyTarget.author_label}
+                          <span className="shrink-0 rounded bg-neutral-900 px-1.5 py-0.5 text-[9.5px] font-medium text-white dark:bg-neutral-100 dark:text-neutral-950">
+                            {replyTarget.author_label}
                           </span>
-                          <span className="min-w-0 flex-1 truncate text-neutral-500 dark:text-neutral-400">
+                          <span className="min-w-0 flex-1 truncate text-neutral-600 dark:text-neutral-300">
                             {replyTarget.excerpt}
                           </span>
                         </button>

@@ -1,16 +1,14 @@
 import React, { useState } from 'react'
 import { MarkdownContent } from './MarkdownContent'
 import {
-  AlertTriangle,
   ArrowUpRight,
-  Bot,
-  CheckCircle2,
-  ChevronDown,
   Check,
-  ChevronRight,
+  ChevronDown,
+  ChevronUp,
+  FileText,
   GitFork,
   MessageSquare,
-  XCircle
+  X
 } from 'lucide-react'
 
 export interface ParsedMailEntry {
@@ -108,6 +106,15 @@ export function parseOrchestrationMailText(raw: string): ParsedMailEntry[] | nul
   return parsed.length > 0 ? parsed : null
 }
 
+function isLongReportBody(body: string): boolean {
+  return body.length > 420 || body.split('\n').length > 6
+}
+
+function formatArtifactLabel(filePath: string): string {
+  const parts = filePath.split('/').filter(Boolean)
+  return parts.length > 0 ? parts[parts.length - 1] : filePath
+}
+
 export const OrchestrationMailCard: React.FC<{
   entries: ParsedMailEntry[]
   timestamp: string
@@ -124,6 +131,7 @@ export const OrchestrationMailCard: React.FC<{
   const [replyDrafts, setReplyDrafts] = useState<Record<string, string>>({})
   const [replyingId, setReplyingId] = useState<string | null>(null)
   const [repliedIds, setRepliedIds] = useState<Record<string, boolean>>({})
+  const [expandedEntries, setExpandedEntries] = useState<Record<string, boolean>>({})
 
   const handleSendReply = async (msgId: string) => {
     const text = (replyDrafts[msgId] ?? '').trim()
@@ -139,96 +147,127 @@ export const OrchestrationMailCard: React.FC<{
   }
 
   const primary = entries[0]
+  const isSingle = entries.length === 1
   const hasFailed = entries.some(
     (e) => e.outcome === 'failed' || e.kind === 'escalation'
   )
   const hasQuestion = entries.some((e) => e.kind === 'question')
   const isAllDone = entries.every((e) => e.kind === 'worker_done')
 
-  const avatarCls = hasFailed
-    ? 'border-rose-300/80 bg-rose-50 text-rose-600 dark:border-rose-500/35 dark:bg-rose-500/15 dark:text-rose-400'
+  const nodeCls = hasFailed
+    ? 'bg-rose-500/15 text-rose-600 dark:bg-rose-500/20 dark:text-rose-400'
     : hasQuestion
-      ? 'border-amber-300/80 bg-amber-50 text-amber-600 dark:border-amber-500/35 dark:bg-amber-500/15 dark:text-amber-300'
+      ? 'bg-amber-500/15 text-amber-600 dark:bg-amber-500/20 dark:text-amber-300'
       : isAllDone
-        ? 'border-emerald-300/80 bg-emerald-50 text-emerald-600 dark:border-emerald-500/35 dark:bg-emerald-500/15 dark:text-emerald-400'
-        : 'border-black/[0.08] bg-[#FAFAFA] text-neutral-600 dark:border-white/[0.1] dark:bg-[#141417] dark:text-neutral-300'
+        ? 'bg-emerald-500/15 text-emerald-600 dark:bg-emerald-500/20 dark:text-emerald-400'
+        : 'bg-black/[0.06] text-neutral-600 dark:bg-white/[0.1] dark:text-neutral-300'
 
-  const accentBorder = hasFailed
-    ? 'border-l-2 border-l-rose-500/75'
+  const statusTextCls = hasFailed
+    ? 'text-rose-600 dark:text-rose-400'
     : hasQuestion
-      ? 'border-l-2 border-l-amber-500/75'
+      ? 'text-amber-700 dark:text-amber-300'
       : isAllDone
-        ? 'border-l-2 border-l-emerald-500/75'
-        : ''
+        ? 'text-emerald-700 dark:text-emerald-400'
+        : 'text-neutral-600 dark:text-neutral-300'
+
+  const headerStatusLabel = !isSingle
+    ? hasFailed
+      ? `${entries.length} updates · attention needed`
+      : `${entries.length} updates`
+    : primary.kind === 'worker_done'
+      ? primary.outcome === 'failed'
+        ? 'failed'
+        : 'succeeded'
+      : primary.kind === 'question'
+        ? 'question'
+        : primary.kind === 'escalation'
+          ? 'escalation'
+          : 'reply'
+
+  const formattedTime = new Date(timestamp).toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit'
+  })
 
   return (
-    <div className="flex min-w-0 items-start gap-3">
+    <div
+      className="relative min-w-0 pl-8"
+      data-orchestration-timeline="1"
+    >
+      {/* Quiet 1px neutral hairline timeline rail */}
       <div
-        className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border ${avatarCls}`}
+        aria-hidden="true"
+        className="pointer-events-none absolute bottom-1 left-[9.5px] top-6 w-px bg-black/[0.09] dark:bg-white/[0.1]"
+      />
+
+      {/* Compact circular semantic status node */}
+      <div
+        className={`absolute left-0 top-0.5 flex h-5 w-5 items-center justify-center rounded-full ${nodeCls}`}
       >
         {hasFailed ? (
-          <XCircle className="h-3.5 w-3.5" />
+          <X className="h-3 w-3" strokeWidth={2.25} />
         ) : hasQuestion ? (
-          <MessageSquare className="h-3.5 w-3.5" />
+          <MessageSquare className="h-2.5 w-2.5" strokeWidth={2.25} />
         ) : isAllDone ? (
-          <CheckCircle2 className="h-3.5 w-3.5" />
+          <Check className="h-3 w-3" strokeWidth={2.4} />
         ) : (
-          <GitFork className="h-3.5 w-3.5" />
+          <GitFork className="h-2.5 w-2.5" strokeWidth={2.25} />
         )}
       </div>
-      <div
-        className={`min-w-0 flex-1 space-y-2.5 overflow-hidden rounded-2xl border border-black/[0.09] bg-[#FAFAFA] px-4 py-3 text-sm dark:border-white/[0.1] dark:bg-[#141417] ${accentBorder}`}
-      >
-        <div className="flex items-center justify-between gap-2 text-[10px] font-medium uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
-          <span
-            className={
-              hasFailed
-                ? 'text-rose-600 dark:text-rose-400'
-                : hasQuestion
-                  ? 'text-amber-700 dark:text-amber-300'
-                  : isAllDone
-                    ? 'text-emerald-700 dark:text-emerald-400'
-                    : 'text-neutral-600 dark:text-neutral-300'
-            }
-          >
-            {entries.length > 1
-              ? `← Orchestration Mailbox · ${entries.length} Updates`
-              : primary.kind === 'worker_done'
-                ? hasFailed
-                  ? '← Worker Failed'
-                  : '← Worker Completed'
-                : primary.kind === 'question'
-                  ? '← Worker Question'
-                  : primary.kind === 'escalation'
-                    ? '← Worker Escalation'
-                    : '← Coordinator Reply'}
+
+      {/* Floating timeline header row */}
+      <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
+          <span className="truncate font-mono font-medium text-neutral-900 dark:text-neutral-100">
+            {isSingle ? primary.sender : `Orchestration · ${entries.length} bots`}
           </span>
-          <span className="font-mono font-normal">
-            {new Date(timestamp).toLocaleTimeString([], {
-              hour: '2-digit',
-              minute: '2-digit',
-              second: '2-digit'
-            })}
+          <span className="text-neutral-300 dark:text-neutral-600">·</span>
+          <span className={`text-[11px] font-medium ${statusTextCls}`}>
+            {headerStatusLabel}
+          </span>
+          <span className="font-mono text-[10px] text-neutral-400 dark:text-neutral-500">
+            {formattedTime}
           </span>
         </div>
 
-        <div className="space-y-2.5">
-          {entries.map((entry, idx) => {
-            const isFailed =
-              entry.outcome === 'failed' || entry.kind === 'escalation'
-            const isQuestion =
-              entry.kind === 'question' || entry.kind === 'escalation'
-            const msgId = entry.msgId
-            const alreadyReplied = msgId ? repliedIds[msgId] : false
+        {isSingle &&
+          primary.kind === 'worker_done' &&
+          primary.senderBotId &&
+          onInspectBotDiff && (
+            <button
+              type="button"
+              onClick={() => onInspectBotDiff(primary.senderBotId!)}
+              className="inline-flex shrink-0 items-center gap-1 rounded-md border border-black/[0.08] bg-white px-2 py-0.5 text-[11px] font-medium text-neutral-600 transition-colors hover:border-black/[0.16] hover:text-neutral-950 dark:border-white/[0.1] dark:bg-[#141417] dark:text-neutral-300 dark:hover:border-white/[0.2] dark:hover:text-white"
+            >
+              <GitFork className="h-3 w-3" />
+              <span>Inspect Diff</span>
+            </button>
+          )}
+      </div>
 
-            return (
-              <div
-                key={`${entry.msgId ?? entry.sender}-${idx}`}
-                className="rounded-xl border border-black/[0.07] bg-white px-3.5 py-2.5 dark:border-white/[0.08] dark:bg-[#0F0F12]"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* Quiet indented content surfaces */}
+      <div className="space-y-2.5">
+        {entries.map((entry, idx) => {
+          const entryKey = `${entry.msgId ?? entry.sender}-${idx}`
+          const isFailed =
+            entry.outcome === 'failed' || entry.kind === 'escalation'
+          const isQuestion =
+            entry.kind === 'question' || entry.kind === 'escalation'
+          const msgId = entry.msgId
+          const alreadyReplied = msgId ? repliedIds[msgId] : false
+          const canCollapse = !isQuestion && isLongReportBody(entry.body)
+          const isExpanded = !!expandedEntries[entryKey]
+
+          return (
+            <div
+              key={entryKey}
+              className="min-w-0 overflow-hidden rounded-xl bg-[#FAFAFA] px-3.5 py-3 text-sm ring-1 ring-black/[0.045] dark:bg-[#121216] dark:ring-white/[0.06]"
+            >
+              {!isSingle && (
+                <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-2">
-                    <span className="truncate text-xs font-semibold text-neutral-900 dark:text-neutral-100">
+                    <span className="truncate font-mono text-[11px] font-medium text-neutral-700 dark:text-neutral-200">
                       {entry.sender}
                     </span>
                     {entry.kind === 'worker_done' && entry.outcome && (
@@ -261,99 +300,133 @@ export const OrchestrationMailCard: React.FC<{
                       <button
                         type="button"
                         onClick={() => onInspectBotDiff(entry.senderBotId!)}
-                        className="rounded-md border border-black/[0.08] px-2 py-0.5 text-[10px] font-medium text-neutral-600 transition-colors hover:bg-black/[0.04] hover:text-neutral-950 dark:border-white/[0.1] dark:text-neutral-300 dark:hover:bg-white/[0.06]"
+                        className="inline-flex shrink-0 items-center gap-1 rounded-md border border-black/[0.08] bg-white px-2 py-0.5 text-[10px] font-medium text-neutral-600 transition-colors hover:border-black/[0.16] hover:text-neutral-950 dark:border-white/[0.1] dark:bg-[#18181D] dark:text-neutral-300 dark:hover:text-white"
                       >
-                        Inspect Diff
+                        <GitFork className="h-2.5 w-2.5" />
+                        <span>Inspect Diff</span>
                       </button>
                     )}
                 </div>
+              )}
 
-                {entry.subject && (
-                  <p className="mt-1 text-xs font-medium text-neutral-800 dark:text-neutral-200">
-                    {entry.subject}
-                  </p>
-                )}
+              {entry.subject && (
+                <p className="text-[13px] font-medium leading-snug text-neutral-900 dark:text-neutral-100">
+                  {entry.subject}
+                </p>
+              )}
 
-                {entry.body && (
-                  <div className="mt-1.5 text-xs text-neutral-600 dark:text-neutral-400">
+              {entry.body && (
+                <div className="mt-1.5">
+                  <div
+                    className={`text-xs leading-relaxed text-neutral-600 dark:text-neutral-400 ${
+                      canCollapse && !isExpanded ? 'line-clamp-4' : ''
+                    }`}
+                  >
                     <MarkdownContent
                       text={entry.body}
                       onOpenArtifact={onOpenArtifact}
                     />
                   </div>
-                )}
-
-                {entry.filesModified.length > 0 && (
-                  <div className="mt-2 flex flex-wrap gap-1">
-                    {entry.filesModified.map((f) =>
-                      onOpenArtifact ? (
-                        <button
-                          key={f}
-                          type="button"
-                          onClick={() => onOpenArtifact(f)}
-                          className="cursor-pointer rounded bg-black/[0.045] px-1.5 py-0.5 font-mono text-[10px] text-neutral-600 underline decoration-dotted underline-offset-2 transition-colors hover:bg-black/[0.08] hover:text-neutral-950 hover:decoration-solid dark:bg-white/[0.07] dark:text-neutral-300 dark:hover:bg-white/[0.12] dark:hover:text-white"
-                          title={`Open ${f} in Code / Preview`}
-                        >
-                          {f}
-                        </button>
+                  {canCollapse && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedEntries((prev) => ({
+                          ...prev,
+                          [entryKey]: !prev[entryKey]
+                        }))
+                      }
+                      className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-medium text-neutral-500 transition-colors hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-100"
+                    >
+                      {isExpanded ? (
+                        <>
+                          <ChevronUp className="h-3 w-3" />
+                          <span>收起正文</span>
+                        </>
                       ) : (
-                        <span
-                          key={f}
-                          className="rounded bg-black/[0.045] px-1.5 py-0.5 font-mono text-[10px] text-neutral-600 dark:bg-white/[0.07] dark:text-neutral-300"
-                        >
-                          {f}
-                        </span>
-                      )
-                    )}
-                  </div>
-                )}
+                        <>
+                          <ChevronDown className="h-3 w-3" />
+                          <span>显示全文</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+                </div>
+              )}
 
-                {isQuestion && msgId && onReplyOrchestration && (
-                  <div className="mt-2.5 border-t border-black/[0.06] pt-2 dark:border-white/[0.07]">
-                    {alreadyReplied ? (
-                      <div className="inline-flex items-center gap-1 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
-                        <Check className="h-3 w-3" />
-                        Reply sent — worker woken
-                      </div>
-                    ) : (
-                      <form
-                        onSubmit={(e) => {
-                          e.preventDefault()
-                          void handleSendReply(msgId)
-                        }}
-                        className="flex items-center gap-1.5"
+              {entry.filesModified.length > 0 && (
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
+                  {entry.filesModified.map((f) =>
+                    onOpenArtifact ? (
+                      <button
+                        key={f}
+                        type="button"
+                        onClick={() => onOpenArtifact(f)}
+                        className="inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-md border border-black/[0.07] bg-white px-2 py-0.5 font-mono text-[10.5px] text-neutral-600 transition-colors hover:border-black/[0.16] hover:text-neutral-950 dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-neutral-300 dark:hover:border-white/[0.18] dark:hover:text-white"
+                        title={`Open ${f} in Code / Preview`}
                       >
-                        <input
-                          value={replyDrafts[msgId] ?? ''}
-                          onChange={(e) =>
-                            setReplyDrafts((prev) => ({
-                              ...prev,
-                              [msgId]: e.target.value
-                            }))
-                          }
-                          placeholder={`Reply to ${entry.sender}…`}
-                          className="min-w-0 flex-1 rounded-lg border border-black/[0.09] bg-[#FAFAFA] px-2.5 py-1 text-xs text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-900/35 focus:bg-white focus:outline-none dark:border-white/[0.1] dark:bg-[#141417] dark:text-neutral-100"
-                        />
-                        <button
-                          type="submit"
-                          disabled={
-                            replyingId === msgId ||
-                            !(replyDrafts[msgId] ?? '').trim()
-                          }
-                          className="shrink-0 rounded-lg bg-neutral-950 px-2.5 py-1 text-[11px] font-medium text-white transition-colors hover:bg-neutral-800 disabled:opacity-40 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white"
-                        >
-                          {replyingId === msgId ? 'Sending…' : 'Reply'}
-                        </button>
-                      </form>
-                    )}
-                  </div>
-                )}
-              </div>
-            )
-          })}
-        </div>
+                        <FileText className="h-3 w-3 shrink-0 opacity-60" />
+                        <span className="truncate">{formatArtifactLabel(f)}</span>
+                        <ArrowUpRight className="h-2.5 w-2.5 shrink-0 opacity-45" />
+                      </button>
+                    ) : (
+                      <span
+                        key={f}
+                        title={f}
+                        className="inline-flex max-w-full items-center gap-1.5 rounded-md border border-black/[0.07] bg-white px-2 py-0.5 font-mono text-[10.5px] text-neutral-600 dark:border-white/[0.08] dark:bg-white/[0.04] dark:text-neutral-300"
+                      >
+                        <FileText className="h-3 w-3 shrink-0 opacity-60" />
+                        <span className="truncate">{formatArtifactLabel(f)}</span>
+                      </span>
+                    )
+                  )}
+                </div>
+              )}
+
+              {isQuestion && msgId && onReplyOrchestration && (
+                <div className="mt-3 border-t border-black/[0.06] pt-2.5 dark:border-white/[0.07]">
+                  {alreadyReplied ? (
+                    <div className="inline-flex items-center gap-1.5 text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                      <Check className="h-3 w-3" />
+                      Reply sent — worker woken
+                    </div>
+                  ) : (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault()
+                        void handleSendReply(msgId)
+                      }}
+                      className="flex items-center gap-1.5"
+                    >
+                      <input
+                        value={replyDrafts[msgId] ?? ''}
+                        onChange={(e) =>
+                          setReplyDrafts((prev) => ({
+                            ...prev,
+                            [msgId]: e.target.value
+                          }))
+                        }
+                        placeholder={`Reply to ${entry.sender}…`}
+                        className="min-w-0 flex-1 rounded-lg border border-black/[0.09] bg-white px-2.5 py-1 text-xs text-neutral-900 placeholder:text-neutral-400 focus:border-neutral-900/35 focus:outline-none dark:border-white/[0.1] dark:bg-[#18181D] dark:text-neutral-100"
+                      />
+                      <button
+                        type="submit"
+                        disabled={
+                          replyingId === msgId ||
+                          !(replyDrafts[msgId] ?? '').trim()
+                        }
+                        className="shrink-0 rounded-lg bg-neutral-950 px-2.5 py-1 text-[11px] font-medium text-white transition-colors hover:bg-neutral-800 disabled:opacity-40 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white"
+                      >
+                        {replyingId === msgId ? 'Sending…' : 'Reply'}
+                      </button>
+                    </form>
+                  )}
+                </div>
+              )}
+            </div>
+          )
+        })}
       </div>
     </div>
   )
 }
-

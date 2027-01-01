@@ -355,26 +355,33 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
                   : ''
               }`}
             >
-              {step.reply_to && (
-                <button
-                  type="button"
-                  onClick={() => onJumpToStep?.(step.reply_to!.step_id)}
-                  title="Jump to quoted message"
-                  className="flex max-w-[78%] min-w-0 items-start gap-1.5 rounded-lg border border-black/[0.06] border-l-2 border-l-neutral-400 bg-[#FAFAFA] px-2.5 py-1 text-left text-[11px] text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-800 dark:border-white/[0.08] dark:border-l-neutral-500 dark:bg-[#141417] dark:text-neutral-400 dark:hover:bg-[#1C1C20] dark:hover:text-neutral-200"
-                >
-                  <CornerUpLeft className="mt-0.5 h-3 w-3 shrink-0 opacity-70" />
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate font-medium text-neutral-700 dark:text-neutral-300">
-                      {step.reply_to.author_label}
+              <div
+                data-user-bubble="1"
+                className="flex max-w-[84%] min-w-0 flex-col gap-2 overflow-hidden rounded-2xl rounded-tr-sm bg-neutral-950 px-3.5 py-2.5 text-sm text-white shadow-xs selection:bg-white/30 selection:text-white dark:bg-neutral-100 dark:text-neutral-950 dark:selection:bg-neutral-900/25 dark:selection:text-neutral-950"
+              >
+                {step.reply_to && (
+                  <button
+                    type="button"
+                    data-inline-quote="1"
+                    onClick={() => onJumpToStep?.(step.reply_to!.step_id)}
+                    title="Jump to quoted message"
+                    className="flex w-full min-w-0 items-start justify-between gap-2 rounded-xl bg-white/[0.09] px-3 py-2 text-left transition-colors hover:bg-white/[0.14] dark:bg-black/[0.07] dark:hover:bg-black/[0.11]"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 text-[10px] font-medium text-white/75 dark:text-neutral-600">
+                        <CornerUpLeft className="h-2.5 w-2.5 shrink-0" />
+                        <span className="truncate">
+                          {step.reply_to.author_label}
+                        </span>
+                      </div>
+                      <p className="mt-0.5 line-clamp-2 break-words text-[11px] leading-snug text-white/60 [overflow-wrap:anywhere] dark:text-neutral-600">
+                        {step.reply_to.excerpt}
+                      </p>
                     </div>
-                    <div className="line-clamp-2 break-words [overflow-wrap:anywhere]">
-                      {step.reply_to.excerpt}
-                    </div>
-                  </div>
-                </button>
-              )}
+                    <ArrowUpRight className="mt-0.5 h-3 w-3 shrink-0 text-white/45 dark:text-neutral-500" />
+                  </button>
+                )}
 
-              <div className="flex max-w-[84%] min-w-0 flex-col gap-2 overflow-hidden rounded-2xl rounded-tr-sm bg-neutral-950 px-4 py-2.5 text-sm text-white shadow-xs selection:bg-white/30 selection:text-white dark:bg-neutral-100 dark:text-neutral-950 dark:selection:bg-neutral-900/25 dark:selection:text-neutral-950">
                 {step.attachments && step.attachments.length > 0 && (
                   <div className="flex flex-wrap gap-1.5">
                     {step.attachments.map((att) => (
@@ -412,9 +419,12 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
                 </div>
               </div>
 
-              {/* Per-turn Reply & Checkpoint Rewind triggers */}
+              {/* Per-turn Reply & Checkpoint Rewind triggers (bottom-right) */}
               {(ckpt || onReplyToStep) && (
-                <div className="flex items-center gap-1.5 px-1">
+                <div
+                  data-message-actions="user"
+                  className="flex items-center justify-end gap-1.5 px-1"
+                >
                   {onReplyToStep && (
                     <button
                       type="button"
@@ -540,47 +550,36 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
                 <Bot className="h-3.5 w-3.5" />
               )}
             </div>
-            <div
-              className={`min-w-0 flex-1 overflow-hidden rounded-2xl border px-4 py-3 text-sm leading-relaxed ${
-                isError
-                  ? 'border-rose-200/80 bg-rose-50/70 text-rose-900 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-100'
-                  : isOutboundCard
-                    ? 'border-dashed border-black/[0.14] bg-[#FAFAFA]/80 text-neutral-700 dark:border-white/[0.16] dark:bg-[#121216] dark:text-neutral-200'
-                    : isAnnotation
-                      ? 'border-black/[0.1] bg-[#FAFAFA] text-neutral-800 dark:border-white/[0.12] dark:bg-[#141417] dark:text-neutral-100'
-                      : 'border-black/[0.07] bg-white text-neutral-800 shadow-2xs dark:border-white/[0.08] dark:bg-[#0F0F12] dark:text-neutral-200'
-              }`}
-            >
-              <div className="mb-1.5 flex items-center justify-between gap-2 text-[10px] font-medium uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
-                <span
-                  className={
-                    isError
-                      ? 'text-rose-600 dark:text-rose-400'
-                      : 'text-neutral-600 dark:text-neutral-300'
-                  }
-                >
-                  {isError
-                    ? 'Error'
-                    : isAnnotation
-                      ? 'Visual / Diff Feedback'
-                      : isDispatch
-                        ? 'Dispatched Worker →'
-                        : isHandoff
-                          ? 'Task Handoff →'
-                          : botName}
-                </span>
-                <div className="flex items-center gap-2">
-                  {onReplyToStep && (
-                    <button
-                      type="button"
-                      onClick={() => onReplyToStep(step)}
-                      className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 font-sans text-[10px] font-medium normal-case tracking-normal text-neutral-400 opacity-0 transition-all hover:bg-black/[0.05] hover:text-neutral-800 group-hover:opacity-100 dark:text-neutral-500 dark:hover:bg-white/[0.07] dark:hover:text-neutral-200"
-                      title="Quote & reply to this message"
-                    >
-                      <CornerUpLeft className="h-2.5 w-2.5" />
-                      Reply
-                    </button>
-                  )}
+            <div className="flex min-w-0 flex-1 flex-col">
+              <div
+                className={`min-w-0 overflow-hidden rounded-2xl border px-4 py-3 text-sm leading-relaxed ${
+                  isError
+                    ? 'border-rose-200/80 bg-rose-50/70 text-rose-900 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-100'
+                    : isOutboundCard
+                      ? 'border-dashed border-black/[0.14] bg-[#FAFAFA]/80 text-neutral-700 dark:border-white/[0.16] dark:bg-[#121216] dark:text-neutral-200'
+                      : isAnnotation
+                        ? 'border-black/[0.1] bg-[#FAFAFA] text-neutral-800 dark:border-white/[0.12] dark:bg-[#141417] dark:text-neutral-100'
+                        : 'border-black/[0.07] bg-white text-neutral-800 shadow-2xs dark:border-white/[0.08] dark:bg-[#0F0F12] dark:text-neutral-200'
+                }`}
+              >
+                <div className="mb-1.5 flex items-center justify-between gap-2 text-[10px] font-medium uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
+                  <span
+                    className={
+                      isError
+                        ? 'text-rose-600 dark:text-rose-400'
+                        : 'text-neutral-600 dark:text-neutral-300'
+                    }
+                  >
+                    {isError
+                      ? 'Error'
+                      : isAnnotation
+                        ? 'Visual / Diff Feedback'
+                        : isDispatch
+                          ? 'Dispatched Worker →'
+                          : isHandoff
+                            ? 'Task Handoff →'
+                            : botName}
+                  </span>
                   <span className="font-mono font-normal">
                     {new Date(step.timestamp).toLocaleTimeString([], {
                       hour: '2-digit',
@@ -589,12 +588,29 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
                     })}
                   </span>
                 </div>
+
+                <MarkdownContent
+                  text={step.text}
+                  onOpenArtifact={onOpenArtifact}
+                />
               </div>
 
-              <MarkdownContent
-                text={step.text}
-                onOpenArtifact={onOpenArtifact}
-              />
+              {onReplyToStep && (
+                <div
+                  data-message-actions="assistant"
+                  className="mt-1 flex items-center justify-end gap-1.5 px-1"
+                >
+                  <button
+                    type="button"
+                    onClick={() => onReplyToStep(step)}
+                    className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium text-neutral-400 opacity-0 transition-all hover:bg-black/[0.05] hover:text-neutral-800 group-hover:opacity-100 dark:text-neutral-500 dark:hover:bg-white/[0.07] dark:hover:text-neutral-200"
+                    title="Quote & reply to this message"
+                  >
+                    <CornerUpLeft className="h-2.5 w-2.5" />
+                    Reply
+                  </button>
+                </div>
+              )}
             </div>
           </div>
         )

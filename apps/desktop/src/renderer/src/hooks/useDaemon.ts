@@ -10,6 +10,8 @@ import type {
   BotTimelineStep,
   BrowserAction,
   CreateBotRequest,
+  DaemonSettingsInfo,
+  DaemonSettingsPatch,
   DeviceNode,
   JobItem,
   JobPriority,
@@ -22,18 +24,25 @@ import type {
   StepsPageResponse,
   TidyResponse
 } from '../types/protocol'
-import { normalizeServerUrl, toWebSocketUrl } from '../utils/serverUrl'
+import {
+  AUTH_TOKEN_KEY,
+  normalizeServerUrl,
+  SERVER_URL_KEY,
+  toWebSocketUrl
+} from '../utils/serverUrl'
 
-const SERVER_URL_KEY = 'flock:server_url'
-const AUTH_TOKEN_KEY = 'flock:auth_token'
+import {
+  DEFAULT_WINDOW_STEPS,
+  mergeWindowedBotUpdate,
+  setBoundedRecord,
+  trimStepsToBudget
+} from '../utils/botStateMerge'
+
 const BOTS_CACHE_KEY = 'flock:bots_cache_v1'
 const LAST_SELECTED_BOT_KEY = 'flock:last_selected_bot_id'
 const MAX_CACHED_BOTS = 200
 const WS_RECONNECT_DELAYS_MS = [50, 100, 200, 400, 800, 1500, 2500]
 
-const MAX_RENDERER_STEPS = 4000
-const MAX_RENDERER_STEP_CHARS = 16 * 1024 * 1024
-const DEFAULT_WINDOW_STEPS = 80
 const MAX_EXPANDED_HISTORY_BOTS = 4
 const MAX_VIEWPORT_FRAMES = 4
 const MAX_TERMINAL_BOTS = 16
@@ -78,135 +87,6 @@ function saveCachedBots(bots: BotState[]): void {
   } catch {
     // Ignore localStorage quota / private mode errors
   }
-}
-
-function trimStepsToBudget(steps: BotTimelineStep[]): BotTimelineStep[] {
-  if (steps.length <= 1) return steps
-  let start = Math.max(0, steps.length - MAX_RENDERER_STEPS)
-  let totalChars = 0
-  for (let i = steps.length - 1; i >= start; i--) {
-    totalChars += steps[i].text.length
-    if (totalChars > MAX_RENDERER_STEP_CHARS && i < steps.length - 1) {
-      start = i + 1
-      break
-    }
-  }
-  return start > 0 ? steps.slice(start) : steps
-}
-
-function setBoundedRecord<V>(
-  prev: Record<string, V>,
-  key: string,
-  value: V,
-  maxEntries: number
-): Record<string, V> {
-  const next = { ...prev }
-  if (key in next) {
-    delete next[key]
-  }
-  next[key] = value
-  const keys = Object.keys(next)
-  while (keys.length > maxEntries) {
-    const oldest = keys.shift()
-    if (oldest !== undefined) delete next[oldest]
-  }
-  return next
-}
-
-function isBotSnapshotEqual(a: BotState, b: BotState): boolean {
-  if (a === b) return true
-  if (
-    a.updated_at !== b.updated_at ||
-    a.status !== b.status ||
-    a.summary !== b.summary ||
-    a.name !== b.name ||
-    a.model !== b.model ||
-    a.streaming_thought !== b.streaming_thought ||
-    a.streaming_reply !== b.streaming_reply ||
-    a.context_tokens !== b.context_tokens ||
-    a.context_window !== b.context_window ||
-    a.context_window_override !== b.context_window_override ||
-    a.reasoning_effort !== b.reasoning_effort ||
-    a.sandbox_mode !== b.sandbox_mode ||
-    a.coordinator_mode !== b.coordinator_mode ||
-    a.diff_files !== b.diff_files ||
-    a.diff_additions !== b.diff_additions ||
-    a.diff_deletions !== b.diff_deletions ||
-    a.rate_limited !== b.rate_limited ||
-    a.cdp_connected !== b.cdp_connected ||
-    a.steps.length !== b.steps.length ||
-    (a.steps_total ?? 0) !== (b.steps_total ?? 0) ||
-    Boolean(a.steps_has_more) !== Boolean(b.steps_has_more) ||
-    Boolean(a.hibernated) !== Boolean(b.hibernated) ||
-    Boolean(a.resuming) !== Boolean(b.resuming) ||
-    (a.queued_prompts?.length ?? 0) !== (b.queued_prompts?.length ?? 0) ||
-    (a.pending_approval?.prompt ?? null) !== (b.pending_approval?.prompt ?? null) ||
-    (a.annotations?.length ?? 0) !== (b.annotations?.length ?? 0) ||
-    (a.checkpoints?.length ?? 0) !== (b.checkpoints?.length ?? 0) ||
-    (a.bot_highlights?.length ?? 0) !== (b.bot_highlights?.length ?? 0)
-  ) {
-    return false
-  }
-  const len = a.steps.length
-  if (len > 0) {
-    if (
-      a.steps[0].id !== b.steps[0].id ||
-      a.steps[len - 1].id !== b.steps[len - 1].id ||
-      a.steps[len - 1].text !== b.steps[len - 1].text
-    ) {
-      return false
-    }
-  }
-  return true
-}
-
-function mergeWindowedBotUpdate(
-  prevBot: BotState,
-  incoming: BotState
-): BotState {
-  if (isBotSnapshotEqual(prevBot, incoming)) {
-    return prevBot
-  }
-  if (prevBot.steps.length > 0 && incoming.steps.length === 0 && incoming.steps_has_more) {
-    const total = Math.max(incoming.steps_total ?? prevBot.steps.length, prevBot.steps.length)
-    return {
-      ...incoming,
-      steps: prevBot.steps,
-      steps_total: total,
-      steps_has_more: prevBot.steps_has_more ?? total > prevBot.steps.length
-    }
-  }
-  if (!prevBot.steps.length || !incoming.steps.length) {
-    return incoming
-  }
-  const incomingIds = new Set(incoming.steps.map((s) => s.id))
-  const firstIncomingIdx = prevBot.steps.findIndex(
-    (s) => s.id === incoming.steps[0].id
-  )
-  // If prevBot already held older steps preceding the incoming bounded window, preserve them
-  // so live tool streaming updates never wipe loaded history or flicker the pagination button.
-  if (firstIncomingIdx > 0) {
-    const olderPrefix = prevBot.steps
-      .slice(0, firstIncomingIdx)
-      .filter((s) => !incomingIds.has(s.id))
-    const combined = [...olderPrefix, ...incoming.steps]
-    const mergedSteps = trimStepsToBudget(combined)
-    const trimmedOldest = mergedSteps.length < combined.length
-    const total = Math.max(incoming.steps_total ?? combined.length, combined.length)
-    const hasMore =
-      trimmedOldest
-        ? true
-        : prevBot.steps_has_more === false
-          ? false
-          : mergedSteps.length < total
-    return {
-      ...incoming,
-      steps: mergedSteps,
-      steps_total: total,
-      steps_has_more: hasMore
-    }
-  }
-  return incoming
 }
 
 export function useDaemon() {
@@ -1323,41 +1203,21 @@ export function useDaemon() {
     [apiFetch]
   )
 
-  const fetchDaemonSettings = useCallback(async () => {
+  const fetchDaemonSettings = useCallback(async (): Promise<DaemonSettingsInfo> => {
     const res = await apiFetch('/api/settings')
     if (!res.ok) throw new Error('Failed to load daemon settings')
-    return (await res.json()) as {
-      max_concurrency: number
-      idle_hibernate_minutes: number
-      acp_idle_timeout_secs?: number
-      chrome_available: boolean
-      version: string
-      auth_required?: boolean
-      web_ui_served?: boolean
-    }
+    return (await res.json()) as DaemonSettingsInfo
   }, [apiFetch])
 
   const updateDaemonSettings = useCallback(
-    async (patch: {
-      max_concurrency?: number
-      idle_hibernate_minutes?: number
-      acp_idle_timeout_secs?: number
-    }) => {
+    async (patch: DaemonSettingsPatch): Promise<DaemonSettingsInfo> => {
       const res = await apiFetch('/api/settings', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(patch)
       })
       if (!res.ok) throw new Error('Failed to update daemon settings')
-      return (await res.json()) as {
-        max_concurrency: number
-        idle_hibernate_minutes: number
-        acp_idle_timeout_secs?: number
-        chrome_available: boolean
-        version: string
-        auth_required?: boolean
-        web_ui_served?: boolean
-      }
+      return (await res.json()) as DaemonSettingsInfo
     },
     [apiFetch]
   )

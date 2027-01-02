@@ -1,3 +1,5 @@
+export const SERVER_URL_KEY = 'flock:server_url'
+export const AUTH_TOKEN_KEY = 'flock:auth_token'
 const LOCAL_DEFAULT_HTTP = 'http://127.0.0.1:17420'
 
 export function detectDefaultServerUrl(

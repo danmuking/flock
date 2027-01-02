@@ -705,6 +705,22 @@ export interface FileSearchHit {
   text: string
 }
 
+export interface DaemonSettingsInfo {
+  max_concurrency: number
+  idle_hibernate_minutes: number
+  acp_idle_timeout_secs?: number
+  chrome_available: boolean
+  version: string
+  auth_required?: boolean
+  web_ui_served?: boolean
+}
+
+export interface DaemonSettingsPatch {
+  max_concurrency?: number
+  idle_hibernate_minutes?: number
+  acp_idle_timeout_secs?: number
+}
+
 declare global {
   interface Window {
     flockNative?: {

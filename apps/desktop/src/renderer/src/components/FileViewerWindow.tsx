@@ -32,33 +32,13 @@ import {
   loadLanguageExtension
 } from './code-workspace/langLoader'
 import { isGeneratingFileError, subscribeFileSaved } from '../utils/fileSync'
-const SERVER_URL_KEY = 'flock:server_url'
-const AUTH_TOKEN_KEY = 'flock:auth_token'
+import {
+  AUTH_TOKEN_KEY,
+  normalizeServerUrl,
+  SERVER_URL_KEY
+} from '../utils/serverUrl'
 const THEME_STORAGE_KEY = 'flock:theme'
 const LARGE_TEXT_FILE_BYTES = 512_000
-const LOCAL_DEFAULT_HTTP = 'http://127.0.0.1:17420'
-
-function resolveServerBaseUrl(rawSaved: string): string {
-  const trimmed = rawSaved.trim().replace(/\/+$/, '')
-  if (trimmed) {
-    return /^https?:\/\//i.test(trimmed) ? trimmed : `http://${trimmed}`
-  }
-  const { protocol, hostname, port, origin, pathname } = window.location
-  if (
-    (protocol === 'http:' || protocol === 'https:') &&
-    port !== '5173' &&
-    port !== '5174' &&
-    hostname !== ''
-  ) {
-    const originBase = origin.replace(/\/+$/, '')
-    const cleanPath = pathname.trim().replace(/\/+$/, '')
-    const dir = /\.html?$/i.test(cleanPath)
-      ? cleanPath.replace(/\/[^/]+$/, '')
-      : cleanPath
-    return dir && dir !== '/' ? `${originBase}${dir.startsWith('/') ? dir : `/${dir}`}` : originBase
-  }
-  return LOCAL_DEFAULT_HTTP
-}
 
 interface ViewerParams {
   botId: string
@@ -152,7 +132,7 @@ export const FileViewerWindow: React.FC = () => {
     setError(null)
     try {
       const savedUrl = window.localStorage.getItem(SERVER_URL_KEY) || ''
-      const baseUrl = resolveServerBaseUrl(savedUrl)
+      const baseUrl = normalizeServerUrl(savedUrl)
       const token = (window.localStorage.getItem(AUTH_TOKEN_KEY) || '').trim()
       const headers: Record<string, string> = {}
       if (token) headers.Authorization = `Bearer ${token}`

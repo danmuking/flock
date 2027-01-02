@@ -46,6 +46,8 @@ import {
   type CreateChannelRequest,
   type CreateMcpServerRequest,
   type CreateSkillRequest,
+  type DaemonSettingsInfo,
+  type DaemonSettingsPatch,
   type McpProbeResult,
   type McpServerConfig,
   type RuntimeInfo,
@@ -70,16 +72,6 @@ import { FALLBACK_RUNTIMES, getModelsForRuntime } from '../utils/models'
 import { SettingsUsageSection } from './AccountUsageWidget'
 import { ChannelsSettingsPanel } from './ChannelsSettingsPanel'
 import { McpSettingsPanel } from './McpSettingsPanel'
-
-interface DaemonSettingsInfo {
-  max_concurrency: number
-  idle_hibernate_minutes: number
-  acp_idle_timeout_secs?: number
-  chrome_available: boolean
-  version: string
-  auth_required?: boolean
-  web_ui_served?: boolean
-}
 
 export type SettingsTab =
   | 'general'
@@ -112,11 +104,7 @@ interface SettingsPageProps {
   onSaveConnection: (serverUrl: string, token: string) => void
   onRefreshRuntimes: () => Promise<void>
   onFetchDaemonSettings: () => Promise<DaemonSettingsInfo>
-  onUpdateDaemonSettings: (patch: {
-    max_concurrency?: number
-    idle_hibernate_minutes?: number
-    acp_idle_timeout_secs?: number
-  }) => Promise<DaemonSettingsInfo>
+  onUpdateDaemonSettings: (patch: DaemonSettingsPatch) => Promise<DaemonSettingsInfo>
   onFetchMcpServers: () => Promise<McpServerConfig[]>
   onCreateMcpServer: (req: CreateMcpServerRequest) => Promise<McpServerConfig>
   onUpdateMcpServer: (

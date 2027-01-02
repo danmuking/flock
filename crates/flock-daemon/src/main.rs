@@ -624,8 +624,8 @@ struct UpdateSettingsBody {
     acp_idle_timeout_secs: Option<usize>,
 }
 
-async fn get_settings_handler(State(state): State<AppState>) -> impl IntoResponse {
-    Json(serde_json::json!({
+fn daemon_settings_json(state: &AppState) -> serde_json::Value {
+    serde_json::json!({
         "max_concurrency": state.manager.max_concurrency(),
         "idle_hibernate_minutes": state.manager.idle_hibernate_minutes(),
         "acp_idle_timeout_secs": state.manager.acp_idle_timeout_secs(),
@@ -634,7 +634,11 @@ async fn get_settings_handler(State(state): State<AppState>) -> impl IntoRespons
         "version": env!("CARGO_PKG_VERSION"),
         "auth_required": state.auth_token.is_some(),
         "web_ui_served": state.web_dir.is_some(),
-    }))
+    })
+}
+
+async fn get_settings_handler(State(state): State<AppState>) -> impl IntoResponse {
+    Json(daemon_settings_json(&state))
 }
 
 async fn update_settings_handler(
@@ -650,32 +654,17 @@ async fn update_settings_handler(
     if let Some(secs) = body.acp_idle_timeout_secs {
         state.manager.set_acp_idle_timeout_secs(secs);
     }
-    Json(serde_json::json!({
-        "max_concurrency": state.manager.max_concurrency(),
-        "idle_hibernate_minutes": state.manager.idle_hibernate_minutes(),
-        "acp_idle_timeout_secs": state.manager.acp_idle_timeout_secs(),
-        "acp_pool": state.manager.pool_stats(),
-        "chrome_available": cdp::find_chrome_binary().is_some(),
-        "version": env!("CARGO_PKG_VERSION"),
-        "auth_required": state.auth_token.is_some(),
-        "web_ui_served": state.web_dir.is_some(),
-    }))
+    Json(daemon_settings_json(&state))
 }
 
 async fn health_handler(State(state): State<AppState>) -> impl IntoResponse {
-    Json(serde_json::json!({
-        "status": "ok",
-        "service": "flock-daemon",
-        "version": env!("CARGO_PKG_VERSION"),
-        "chrome_available": cdp::find_chrome_binary().is_some(),
-        "max_concurrency": state.manager.max_concurrency(),
-        "idle_hibernate_minutes": state.manager.idle_hibernate_minutes(),
-        "acp_idle_timeout_secs": state.manager.acp_idle_timeout_secs(),
-        "acp_pool": state.manager.pool_stats(),
-        "mcp_endpoint": "/mcp",
-        "auth_required": state.auth_token.is_some(),
-        "web_ui_served": state.web_dir.is_some(),
-    }))
+    let mut payload = daemon_settings_json(&state);
+    if let Some(obj) = payload.as_object_mut() {
+        obj.insert("status".into(), serde_json::json!("ok"));
+        obj.insert("service".into(), serde_json::json!("flock-daemon"));
+        obj.insert("mcp_endpoint".into(), serde_json::json!("/mcp"));
+    }
+    Json(payload)
 }
 
 async fn mcp_handler(

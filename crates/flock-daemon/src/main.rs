@@ -12,18 +12,20 @@ mod hooks;
 mod channels;
 mod imessage;
 mod jobs;
+mod controller;
+use controller::*;
+mod interceptor;
+use interceptor::require_auth_middleware;
 mod mcp;
 mod node_client;
 mod node_hub;
 mod protocol;
 mod reply;
-mod routes;
-use routes::*;
 mod runtimes;
 mod sandbox;
 mod scheduler;
 mod steps_window;
-mod storage;
+mod mapper;
 mod usage;
 mod vision;
 mod workspace;
@@ -35,11 +37,11 @@ use std::sync::Arc;
 use axum::{
     extract::{
         ws::{Message, WebSocket, WebSocketUpgrade},
-        FromRef, Path, Query, Request, State,
+        FromRef, Path, Query, State,
     },
-    http::{header, StatusCode},
-    middleware::{self, Next},
-    response::{IntoResponse, Response},
+    http::StatusCode,
+    middleware,
+    response::IntoResponse,
     routing::{get, patch, post},
     Json, Router,
 };
@@ -62,7 +64,7 @@ use crate::protocol::{
     VerifyBotRequest,
 };
 use crate::scheduler::RoutineScheduler;
-use crate::storage::Storage;
+use crate::mapper::Storage;
 use crate::usage::UsageService;
 
 #[derive(Clone)]
@@ -340,53 +342,6 @@ async fn main() {
         .expect("flock-daemon server error");
 }
 
-async fn require_auth_middleware(
-    State(state): State<AppState>,
-    req: Request,
-    next: Next,
-) -> Response {
-    let Some(expected) = state.auth_token.as_deref() else {
-        return next.run(req).await;
-    };
-
-    // Allow CORS preflight requests to pass through
-    if req.method() == axum::http::Method::OPTIONS {
-        return next.run(req).await;
-    }
-
-    // Check `Authorization: Bearer <token>` header
-    if let Some(auth_header) = req
-        .headers()
-        .get(header::AUTHORIZATION)
-        .and_then(|v| v.to_str().ok())
-    {
-        if let Some(bearer) = auth_header.strip_prefix("Bearer ") {
-            if bearer.trim() == expected {
-                return next.run(req).await;
-            }
-        }
-    }
-
-    // Check `?token=<token>` query param (used by browser WebSocket connections)
-    if let Some(query) = req.uri().query() {
-        for pair in query.split('&') {
-            if let Some(val) = pair.strip_prefix("token=") {
-                if val == expected {
-                    return next.run(req).await;
-                }
-            }
-        }
-    }
-
-    (
-        StatusCode::UNAUTHORIZED,
-        Json(serde_json::json!({
-            "error": "Unauthorized: invalid or missing Flock access token"
-        })),
-    )
-        .into_response()
-}
-
 pub fn build_router(state: AppState) -> Router {
     let web_dir = state.web_dir.clone();
 
@@ -615,56 +570,6 @@ async fn workspace_info_handler(Query(q): Query<WorkspaceInfoQuery>) -> impl Int
         branch: None,
     });
     Json(info)
-}
-
-#[derive(Deserialize)]
-struct UpdateSettingsBody {
-    max_concurrency: Option<usize>,
-    idle_hibernate_minutes: Option<usize>,
-    acp_idle_timeout_secs: Option<usize>,
-}
-
-fn daemon_settings_json(state: &AppState) -> serde_json::Value {
-    serde_json::json!({
-        "max_concurrency": state.manager.max_concurrency(),
-        "idle_hibernate_minutes": state.manager.idle_hibernate_minutes(),
-        "acp_idle_timeout_secs": state.manager.acp_idle_timeout_secs(),
-        "acp_pool": state.manager.pool_stats(),
-        "chrome_available": cdp::find_chrome_binary().is_some(),
-        "version": env!("CARGO_PKG_VERSION"),
-        "auth_required": state.auth_token.is_some(),
-        "web_ui_served": state.web_dir.is_some(),
-    })
-}
-
-async fn get_settings_handler(State(state): State<AppState>) -> impl IntoResponse {
-    Json(daemon_settings_json(&state))
-}
-
-async fn update_settings_handler(
-    State(state): State<AppState>,
-    Json(body): Json<UpdateSettingsBody>,
-) -> impl IntoResponse {
-    if let Some(limit) = body.max_concurrency {
-        state.manager.set_max_concurrency(limit).await;
-    }
-    if let Some(mins) = body.idle_hibernate_minutes {
-        state.manager.set_idle_hibernate_minutes(mins);
-    }
-    if let Some(secs) = body.acp_idle_timeout_secs {
-        state.manager.set_acp_idle_timeout_secs(secs);
-    }
-    Json(daemon_settings_json(&state))
-}
-
-async fn health_handler(State(state): State<AppState>) -> impl IntoResponse {
-    let mut payload = daemon_settings_json(&state);
-    if let Some(obj) = payload.as_object_mut() {
-        obj.insert("status".into(), serde_json::json!("ok"));
-        obj.insert("service".into(), serde_json::json!("flock-daemon"));
-        obj.insert("mcp_endpoint".into(), serde_json::json!("/mcp"));
-    }
-    Json(payload)
 }
 
 async fn mcp_handler(
@@ -2080,6 +1985,7 @@ async fn send_dispatch_follow_up_handler(
 
 #[cfg(test)]
 mod tests {
+    use axum::http::header;
     use super::*;
 
     #[tokio::test]

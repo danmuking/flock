@@ -24,7 +24,7 @@ use uuid::Uuid;
 
 use crate::bot_manager::BotManager;
 use crate::protocol::{BotStatus, CreateBotRequest, ServerEvent};
-use crate::storage::Storage;
+use crate::mapper::Storage;
 
 type HmacSha256 = Hmac<Sha256>;
 type Aes256CbcDec = cbc::Decryptor<aes::Aes256>;

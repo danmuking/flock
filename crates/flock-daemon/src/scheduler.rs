@@ -13,7 +13,7 @@ use crate::protocol::{
     CreateBotRequest, CreateRoutineRequest, Routine, RoutineRun, ScheduleKind,
     UpdateRoutineRequest,
 };
-use crate::storage::Storage;
+use crate::mapper::Storage;
 
 /// Background scheduler that periodically checks persisted `routines` in SQLite and dispatches
 /// Bots automatically (respecting BotManager's `max_concurrency` queue, cron/once schedules,

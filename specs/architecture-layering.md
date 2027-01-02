@@ -47,19 +47,19 @@ crates/flock-daemon/src/
 └── runtime/           # 外部驱动层（Flock 特有）：ACP、CLI、CDP、Git worktree、文件系统
 ```
 
-#### 当前文件 → 目标层映射（渐进迁移）
+#### 当前文件 → 目标层映射（持续渐进迁移）
 
-| 当前路径 | 目标层 | 说明 |
+| 当前路径 | 目标层 | 状态 |
 |---|---|---|
-| `main.rs`（启动部分） | `main.rs` | 保留启动与路由挂载，逐步移出业务 handler |
-| `routes/*`, `mcp.rs`, `main.rs` 中的 handler/WS | `controller/` | 统一管理 HTTP / WS / MCP 入口 |
-| `main.rs` 中的 auth 中间件 | `interceptor/` | 统一鉴权与访问控制 |
-| `bot_manager/{mod,acp_turn,browser,extensions_api,git_ops,orchestration,prompts}.rs`, `scheduler.rs`, `jobs.rs`, `channels.rs`, `bot_memory.rs` | `service/` | 核心业务编排 |
-| `storage.rs` | `mapper/` | 按表/域拆分为小文件 |
-| `protocol.rs`（数据结构） | `entity/` | 与枚举常量分离 |
-| `protocol.rs`（枚举与常量） | `constants/` | 如 `AgentRuntime`、`BotStatus`、默认阈值 |
-| `acp_session.rs`, `acp_pool.rs`, `runtimes.rs`, `cli_driver.rs`, `cdp.rs`, `sandbox.rs`, `hooks.rs`, `workspace.rs`, `files.rs` | `runtime/` | 封装外部进程、Git 与文件系统操作 |
-| `guard.rs`, `reply.rs`, `steps_window.rs` | `utils/` | 纯函数工具 |
+| `main.rs` | `main.rs` | 保留启动、路由挂载与剩余 handler/WS，继续逐步移出 |
+| `controller/{channels,extensions,files,jobs,memory,settings}.rs`, `mcp.rs` | `controller/` | ✅ HTTP 路由与 settings/health 已归位 |
+| `interceptor/auth.rs` | `interceptor/` | ✅ 鉴权中间件已独立 |
+| `bot_manager/{mod,acp_turn,structured_turn,browser,extensions_api,git_ops,orchestration,prompts}.rs`, `scheduler.rs`, `jobs.rs`, `channels.rs`, `bot_memory.rs` | `service/` | ⏳ `acp_turn.rs` 与 `structured_turn.rs` 已拆出，后续可整体迁入 `service/` |
+| `mapper/{mod,bot_mapper,extensions_mapper,jobs_channels_mapper,memory_settings_mapper,orchestration_mapper,tests}.rs` | `mapper/` | ✅ 已从原 `storage.rs`（2,945 行）按域拆分 |
+| `protocol.rs`（数据结构） | `entity/` | ⏳ 待拆 |
+| `protocol.rs`（枚举与常量） | `constants/` | ⏳ 待拆 |
+| `acp_session.rs`, `acp_pool.rs`, `runtimes.rs`, `cli_driver.rs`, `cdp.rs`, `sandbox.rs`, `hooks.rs`, `workspace.rs`, `files.rs` | `runtime/` | ⏳ 待归组 |
+| `guard.rs`, `reply.rs`, `steps_window.rs` | `utils/` | ⏳ 待归组 |
 
 #### 后端调用方向铁律
 

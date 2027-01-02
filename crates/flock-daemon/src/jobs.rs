@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use uuid::Uuid;
 
-use crate::storage::Storage;
+use crate::mapper::Storage;
 
 pub const LOCAL_SOURCE_ID: &str = "local";
 

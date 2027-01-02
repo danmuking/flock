@@ -27,7 +27,7 @@ use tracing::{info, warn};
 use uuid::Uuid;
 
 use crate::protocol::{AgentRuntime, ServerEvent};
-use crate::storage::{BotMemoryHistoryEntry, Storage};
+use crate::mapper::{BotMemoryHistoryEntry, Storage};
 
 pub const SOUL_MAX_BYTES: usize = 8 * 1024;
 pub const USER_MAX_BYTES: usize = 8 * 1024;

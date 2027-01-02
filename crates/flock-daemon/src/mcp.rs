@@ -1140,7 +1140,7 @@ fn require_bot_id(args: &Value) -> Result<&str, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::storage::Storage;
+    use crate::mapper::Storage;
     use std::sync::Arc;
 
     #[tokio::test]

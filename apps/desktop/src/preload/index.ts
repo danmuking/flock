@@ -24,13 +24,6 @@ contextBridge.exposeInMainWorld('flockNative', {
     filePath: string
   ): Promise<{ filename: string; base64: string; size: number }> =>
     ipcRenderer.invoke('flock:read-local-file', filePath),
-  openFileWindow: (opts: {
-    botId: string
-    filePath: string
-    botName?: string
-    theme?: 'light' | 'dark'
-    nodeId?: string
-  }): Promise<void> => ipcRenderer.invoke('flock:open-file-window', opts),
   onWindowActivity: (cb: (active: boolean) => void): (() => void) => {
     const handler = (_event: Electron.IpcRendererEvent, active: boolean) => {
       cb(Boolean(active))
@@ -38,6 +31,25 @@ contextBridge.exposeInMainWorld('flockNative', {
     ipcRenderer.on('flock:window-activity', handler)
     return () => {
       ipcRenderer.removeListener('flock:window-activity', handler)
+    }
+  },
+  openFileWindow: (opts: {
+    botId: string
+    path: string
+    title?: string
+    mode?: 'preview' | 'code'
+    theme?: 'light' | 'dark'
+  }): Promise<{ opened: boolean; reused?: boolean }> =>
+    ipcRenderer.invoke('flock:open-file-window', opts),
+  toggleWindowFullscreen: (): Promise<boolean> =>
+    ipcRenderer.invoke('flock:toggle-window-fullscreen'),
+  onWindowFullscreen: (cb: (fullscreen: boolean) => void): (() => void) => {
+    const handler = (_event: Electron.IpcRendererEvent, fs: boolean) => {
+      cb(Boolean(fs))
+    }
+    ipcRenderer.on('flock:window-fullscreen', handler)
+    return () => {
+      ipcRenderer.removeListener('flock:window-fullscreen', handler)
     }
   }
 })

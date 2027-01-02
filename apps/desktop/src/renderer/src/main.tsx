@@ -1,44 +1,25 @@
-import React from 'react'
+import React, { Suspense, lazy } from 'react'
 import ReactDOM from 'react-dom/client'
 import { MotionConfig } from 'framer-motion'
-import App from './App'
 import './index.css'
 
-const params = new URLSearchParams(window.location.search)
-const standaloneMode = params.get('standalone')
-const standaloneBotId = params.get('botId') ?? ''
-const standaloneFilePath = params.get('filePath') ?? ''
-const isStandaloneFile =
-  standaloneMode === 'file' && Boolean(standaloneBotId) && Boolean(standaloneFilePath)
-
-const StandaloneFileWindow = React.lazy(() =>
-  import('./components/StandaloneFileWindow').then((m) => ({
-    default: m.StandaloneFileWindow
+const App = lazy(() => import('./App'))
+const FileViewerWindow = lazy(() =>
+  import('./components/FileViewerWindow').then((m) => ({
+    default: m.FileViewerWindow
   }))
+)
+
+const isFileViewerRoute = /^#\/?file-viewer(\?|$)/.test(
+  window.location.hash || ''
 )
 
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
   <React.StrictMode>
     <MotionConfig reducedMotion="user">
-      {isStandaloneFile ? (
-        <React.Suspense fallback={<div className="h-screen w-screen bg-white dark:bg-[#09090B]" />}>
-          <StandaloneFileWindow
-            botId={standaloneBotId}
-            filePath={standaloneFilePath}
-            botName={params.get('botName') || undefined}
-            initialTheme={
-              params.get('theme') === 'dark'
-                ? 'dark'
-                : params.get('theme') === 'light'
-                  ? 'light'
-                  : undefined
-            }
-            nodeId={params.get('nodeId') || undefined}
-          />
-        </React.Suspense>
-      ) : (
-        <App />
-      )}
+      <Suspense fallback={null}>
+        {isFileViewerRoute ? <FileViewerWindow /> : <App />}
+      </Suspense>
     </MotionConfig>
   </React.StrictMode>
 )

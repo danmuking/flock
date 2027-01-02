@@ -72,6 +72,7 @@ interface ChatMessageStreamProps {
   restoreInFlight?: boolean
   initialWindowState?: { visibleCount: number; windowStartOffset: number }
   onWindowStateChange?: (next: { visibleCount: number; windowStartOffset: number }) => void
+  resetWindowToBottomSeq?: number
 }
 
 
@@ -100,7 +101,8 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
   onOpenArtifact,
   restoreInFlight,
   initialWindowState,
-  onWindowStateChange
+  onWindowStateChange,
+  resetWindowToBottomSeq
 }) => {
   const [confirmRewindId, setConfirmRewindId] = useState<string | null>(null)
   const [lightboxAtt, setLightboxAtt] = useState<StepAttachment | null>(null)
@@ -196,6 +198,23 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
     setVisibleCount(saved.visibleCount)
     setWindowStartOffset(saved.windowStartOffset)
   }, [botKey, initialWindowState])
+
+  const lastResetBottomSeqRef = useRef<number>(resetWindowToBottomSeq ?? 0)
+  useEffect(() => {
+    if (
+      !resetWindowToBottomSeq ||
+      resetWindowToBottomSeq === lastResetBottomSeqRef.current
+    ) {
+      return
+    }
+    lastResetBottomSeqRef.current = resetWindowToBottomSeq
+    setWindowStartOffset(0)
+    setVisibleCount(WINDOW_DEFAULT_COUNT)
+    windowByBotRef.current[botKey] = {
+      visibleCount: WINDOW_DEFAULT_COUNT,
+      windowStartOffset: 0
+    }
+  }, [resetWindowToBottomSeq, botKey])
 
   useEffect(() => {
     const next = { visibleCount, windowStartOffset }

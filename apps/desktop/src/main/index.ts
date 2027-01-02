@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, screen, shell } from 'electron'
 import {
   appendFileSync,
   closeSync,
@@ -27,6 +27,7 @@ interface HubConnectionConfig {
 }
 
 let mainWindow: BrowserWindow | null = null
+const previewWindows = new Map<string, BrowserWindow>()
 let daemonProcess: ChildProcess | null = null
 let activeHubKey: string | null = null
 let normalBounds = { width: 1360, height: 860 }
@@ -339,46 +340,58 @@ ipcMain.handle('flock:read-local-file', async (_event, filePath: string) => {
   }
 })
 
-const fileWindows = new Map<string, BrowserWindow>()
+interface OpenFileWindowOptions {
+  botId: string
+  path: string
+  title?: string
+  mode?: 'preview' | 'code'
+  theme?: 'light' | 'dark'
+}
 
 ipcMain.handle(
   'flock:open-file-window',
-  (
-    _event,
-    opts: {
-      botId: string
-      filePath: string
-      botName?: string
-      theme?: 'light' | 'dark'
-      nodeId?: string
-    }
-  ) => {
+  (_event, opts: OpenFileWindowOptions) => {
     const botId = typeof opts?.botId === 'string' ? opts.botId.trim() : ''
-    const filePath = typeof opts?.filePath === 'string' ? opts.filePath.trim() : ''
-    if (!botId || !filePath) return
+    const filePath = typeof opts?.path === 'string' ? opts.path.trim() : ''
+    if (!botId || !filePath) {
+      return { opened: false }
+    }
 
     const key = `${botId}::${filePath}`
-    const existing = fileWindows.get(key)
+    const existing = previewWindows.get(key)
     if (existing && !existing.isDestroyed()) {
       if (existing.isMinimized()) existing.restore()
       existing.show()
       existing.focus()
-      return
+      return { opened: true, reused: true }
     }
 
+    const display =
+      mainWindow && !mainWindow.isDestroyed()
+        ? screen.getDisplayMatching(mainWindow.getBounds())
+        : screen.getPrimaryDisplay()
+    const workArea = display.workArea
+    const width = Math.min(1360, Math.max(720, workArea.width - 80))
+    const height = Math.min(920, Math.max(520, workArea.height - 80))
+    const x = Math.round(workArea.x + (workArea.width - width) / 2)
+    const y = Math.round(workArea.y + (workArea.height - height) / 2)
     const iconPath = join(__dirname, '../../build/icon.png')
     const isDark = opts?.theme === 'dark'
-    const fileName = basename(filePath)
+    const windowTitle = opts?.title?.trim() || `${basename(filePath)} — Flock`
+
     const win = new BrowserWindow({
-      width: 980,
-      height: 740,
-      minWidth: 420,
-      minHeight: 320,
+      width,
+      height,
+      x,
+      y,
+      minWidth: 560,
+      minHeight: 400,
       show: false,
-      title: opts?.botName ? `${fileName} — ${opts.botName}` : fileName,
+      title: windowTitle,
+      fullscreenable: true,
       icon: existsSync(iconPath) ? iconPath : undefined,
-      backgroundColor: isDark ? '#09090B' : '#FFFFFF',
-      titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'hidden',
+      backgroundColor: isDark ? '#09090B' : '#ffffff',
+      titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
       trafficLightPosition:
         process.platform === 'darwin' ? { x: 14, y: 12 } : undefined,
       webPreferences: {
@@ -388,34 +401,52 @@ ipcMain.handle(
       }
     })
 
-    fileWindows.set(key, win)
-    win.on('ready-to-show', () => win.show())
-    win.on('closed', () => {
-      if (fileWindows.get(key) === win) {
-        fileWindows.delete(key)
+    previewWindows.set(key, win)
+
+    win.on('ready-to-show', () => {
+      if (!win.isDestroyed()) win.show()
+    })
+    win.on('enter-full-screen', () => {
+      if (!win.isDestroyed()) {
+        win.webContents.send('flock:window-fullscreen', true)
       }
     })
+    win.on('leave-full-screen', () => {
+      if (!win.isDestroyed()) {
+        win.webContents.send('flock:window-fullscreen', false)
+      }
+    })
+    win.on('closed', () => {
+      previewWindows.delete(key)
+    })
 
-    const query: Record<string, string> = {
-      standalone: 'file',
-      botId,
-      filePath
+    const params = new URLSearchParams({ botId, path: filePath })
+    if (opts?.mode === 'code' || opts?.mode === 'preview') {
+      params.set('mode', opts.mode)
     }
-    if (opts?.botName) query.botName = opts.botName
-    if (opts?.theme) query.theme = opts.theme
-    if (opts?.nodeId) query.nodeId = opts.nodeId
+    if (opts?.theme === 'dark' || opts?.theme === 'light') {
+      params.set('theme', opts.theme)
+    }
+    const hash = `/file-viewer?${params.toString()}`
 
     if (process.env.ELECTRON_RENDERER_URL) {
-      const url = new URL(process.env.ELECTRON_RENDERER_URL)
-      for (const [k, v] of Object.entries(query)) {
-        url.searchParams.set(k, v)
-      }
-      win.loadURL(url.toString())
+      const base = process.env.ELECTRON_RENDERER_URL.replace(/#.*$/, '')
+      void win.loadURL(`${base}#${hash}`)
     } else {
-      win.loadFile(join(__dirname, '../renderer/index.html'), { query })
+      void win.loadFile(join(__dirname, '../renderer/index.html'), { hash })
     }
+
+    return { opened: true, reused: false }
   }
 )
+
+ipcMain.handle('flock:toggle-window-fullscreen', (event) => {
+  const win = BrowserWindow.fromWebContents(event.sender)
+  if (!win || win.isDestroyed()) return false
+  const next = !win.isFullScreen()
+  win.setFullScreen(next)
+  return next
+})
 
 if (
   process.platform === 'darwin' &&
@@ -436,7 +467,7 @@ app.whenReady().then(async () => {
   createWindow()
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    if (!mainWindow) createWindow()
   })
 })
 

@@ -8,6 +8,7 @@ import {
   ChevronsDownUp,
   Code2,
   Copy,
+  ExternalLink,
   Eye,
   FileCode2,
   FileJson,
@@ -140,7 +141,7 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
   const [tree, setTree] = useState<FileTreeNode[]>([])
   const [loadingTree, setLoadingTree] = useState(false)
   const [loadingFile, setLoadingFile] = useState(false)
-  const [treeVisible, setTreeVisible] = useState(true)
+  const [treeVisible, setTreeVisible] = useState(false)
   const [treeWidth, setTreeWidth] = useState<number>(() => {
     const raw = window.localStorage.getItem('flock:file_tree_width')
     const num = raw ? Number(raw) : NaN
@@ -312,8 +313,15 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
     }
   }, [])
 
+  const onReadFileRef = useRef(onReadFile)
+  onReadFileRef.current = onReadFile
+  const onFileOpenedRef = useRef(onFileOpened)
+  onFileOpenedRef.current = onFileOpened
+  const lastHandledSeqRef = useRef<number | null>(null)
+
   useEffect(() => {
     openSeqRef.current += 1
+    lastHandledSeqRef.current = null
     setLoadingFile(false)
     setActivePath(null)
     setActiveFileKind('text')
@@ -330,12 +338,6 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
     setConfirmDeletePath(null)
     void loadTree()
   }, [botId, loadTree])
-
-  const onReadFileRef = useRef(onReadFile)
-  onReadFileRef.current = onReadFile
-  const onFileOpenedRef = useRef(onFileOpened)
-  onFileOpenedRef.current = onFileOpened
-  const lastHandledSeqRef = useRef<number | null>(null)
 
   const expandAncestors = useCallback((path: string) => {
     const ancestors = getAncestorDirs(path)
@@ -1312,6 +1314,39 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
                     {saving ? 'Saving…' : 'Save'}
                   </>
                 )}
+              </button>
+            )}
+            {activePath && (
+              <button
+                type="button"
+                onClick={() => {
+                  const mode = canTogglePreview ? viewMode : 'preview'
+                  if (window.flockNative?.openFileWindow) {
+                    void window.flockNative.openFileWindow({
+                      botId,
+                      path: activePath,
+                      mode,
+                      theme
+                    })
+                  } else {
+                    const params = new URLSearchParams({
+                      botId,
+                      path: activePath,
+                      mode,
+                      theme
+                    })
+                    const url = `${window.location.pathname}${window.location.search}#/file-viewer?${params.toString()}`
+                    window.open(
+                      url,
+                      '_blank',
+                      'popup,width=1280,height=860,resizable=yes'
+                    )
+                  }
+                }}
+                className="flex h-6 w-6 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-black/[0.05] hover:text-neutral-700 dark:text-neutral-500 dark:hover:bg-white/[0.07] dark:hover:text-neutral-200"
+                title="Open in standalone window"
+              >
+                <ExternalLink className="h-3.5 w-3.5" />
               </button>
             )}
             {onToggleMaximize && (

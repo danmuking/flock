@@ -116,24 +116,20 @@ import {
   type SlashCommandOption,
   SlashCommandPopover
 } from './SlashCommandPopover'
-import { PinnedTasksBar, TasksInspectorPane } from './TaskPanel'
+import { PinnedTasksBar } from './TaskPanel'
+import {
+  InspectorShell,
+  isPanelMaximizable,
+  useInspectorTabs,
+  type InspectorLauncherActions,
+  type InspectorPanelContext,
+  type RightPaneMode
+} from './inspector'
+import { ContextUsagePopover } from './bot-stage/ContextUsagePopover'
 
-const AnnotationCanvas = React.lazy(() =>
-  import('./AnnotationCanvas').then((m) => ({ default: m.AnnotationCanvas }))
-)
-const CodeWorkspace = React.lazy(() =>
-  import('./CodeWorkspace').then((m) => ({ default: m.CodeWorkspace }))
-)
-const DiffViewer = React.lazy(() =>
-  import('./DiffViewer').then((m) => ({ default: m.DiffViewer }))
-)
 const TerminalPane = React.lazy(() =>
   import('./TerminalPane').then((m) => ({ default: m.TerminalPane }))
 )
-const BotSettingsPane = React.lazy(() =>
-  import('./BotSettingsPane').then((m) => ({ default: m.BotSettingsPane }))
-)
-import { ContextUsagePopover } from './bot-stage/ContextUsagePopover'
 
 const PaneLoadingFallback: React.FC<{ label?: string }> = ({ label }) => (
   <div className="flex h-full w-full items-center justify-center bg-white text-xs text-neutral-400 dark:bg-[#09090B] dark:text-neutral-500">
@@ -141,14 +137,7 @@ const PaneLoadingFallback: React.FC<{ label?: string }> = ({ label }) => (
   </div>
 )
 
-export type RightPaneMode =
-  | 'hidden'
-  | 'tasks'
-  | 'review'
-  | 'preview'
-  | 'code'
-  | 'terminal'
-  | 'memory'
+export type { RightPaneMode }
 
 function flattenTreeFiles(nodes: FileTreeNode[]): string[] {
   const out: string[] = []
@@ -327,7 +316,6 @@ const BotStageInner: React.FC<BotStageProps> = ({
   onFetchVisualTrace,
   onMerge,
   onCreatePr,
-  onVerifyBot,
   onFetchFileTree,
   onReadFile,
   onWriteFile,
@@ -448,47 +436,10 @@ const BotStageInner: React.FC<BotStageProps> = ({
 
   const [centerTab, setCenterTab] = useState<'chat' | 'terminal'>('chat')
   const setRightPane = onChangeRightPane
-  const [inspectorWidthPct, setInspectorWidthPct] = useState<number>(() => {
-    const raw = window.localStorage.getItem('flock:inspector_width_pct')
-    const num = raw ? Number(raw) : NaN
-    return Number.isFinite(num) ? Math.min(76, Math.max(26, num)) : 50
-  })
-  const [draggingSplit, setDraggingSplit] = useState(false)
   const [inspectorMaximized, setInspectorMaximized] = useState(false)
 
   useEffect(() => {
-    if (!draggingSplit) return
-    const onMove = (e: MouseEvent) => {
-      const rect = splitContainerRef.current?.getBoundingClientRect()
-      if (!rect || rect.width <= 0) return
-      const rightWidth = rect.right - e.clientX
-      const pct = Math.min(76, Math.max(26, (rightWidth / rect.width) * 100))
-      setInspectorWidthPct(Math.round(pct * 10) / 10)
-    }
-    const onUp = () => {
-      setDraggingSplit(false)
-    }
-    document.body.style.cursor = 'col-resize'
-    document.body.style.userSelect = 'none'
-    window.addEventListener('mousemove', onMove)
-    window.addEventListener('mouseup', onUp)
-    return () => {
-      document.body.style.cursor = ''
-      document.body.style.userSelect = ''
-      window.removeEventListener('mousemove', onMove)
-      window.removeEventListener('mouseup', onUp)
-    }
-  }, [draggingSplit])
-
-  useEffect(() => {
-    window.localStorage.setItem(
-      'flock:inspector_width_pct',
-      String(inspectorWidthPct)
-    )
-  }, [inspectorWidthPct])
-
-  useEffect(() => {
-    if (rightPane !== 'code' && inspectorMaximized) {
+    if (!isPanelMaximizable(rightPane) && inspectorMaximized) {
       setInspectorMaximized(false)
     }
   }, [rightPane, inspectorMaximized])
@@ -525,7 +476,6 @@ const BotStageInner: React.FC<BotStageProps> = ({
   const [mergeResult, setMergeResult] = useState<MergeResult | null>(null)
   const [prBusy, setPrBusy] = useState(false)
   const [prResult, setPrResult] = useState<PrResult | null>(null)
-  const [verifyBusy, setVerifyBusy] = useState(false)
   const [verifyResult, setVerifyResult] = useState<HookRunResult | null>(null)
   const [actionToast, setActionToast] = useState<string | null>(null)
   const [requestedCodeFile, setRequestedCodeFile] = useState<{
@@ -537,181 +487,83 @@ const BotStageInner: React.FC<BotStageProps> = ({
     seq: number
   } | null>(null)
   const [requestedQuickOpenSeq, setRequestedQuickOpenSeq] = useState(0)
-  type InspectorDynamicTab = {
-    id: string
-    kind: 'file' | 'review' | 'preview' | 'memory' | 'files' | 'terminal' | 'search'
-    label: string
-    path?: string
-    nodeId?: string
-  }
-  const [dynamicTabsByBot, setDynamicTabsByBot] = useState<
-    Record<string, InspectorDynamicTab[]>
-  >(() => {
-    try {
-      const raw = window.localStorage.getItem('flock:inspector_tabs_v1')
-      if (!raw) return {}
-      const parsed = JSON.parse(raw)
-      return parsed && typeof parsed === 'object' ? parsed : {}
-    } catch {
-      return {}
-    }
-  })
-  useEffect(() => {
-    try {
-      window.localStorage.setItem(
-        'flock:inspector_tabs_v1',
-        JSON.stringify(dynamicTabsByBot)
-      )
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [dynamicTabsByBot])
-  const [activeFileTabPathByBot, setActiveFileTabPathByBot] = useState<
-    Record<string, string | null>
-  >({})
-  const [dirtyFilePathsByBot, setDirtyFilePathsByBot] = useState<
-    Record<string, string[]>
-  >({})
-  const dirtyFilePathSet = useMemo(
-    () => new Set(dirtyFilePathsByBot[bot.id] ?? []),
-    [dirtyFilePathsByBot, bot.id]
-  )
   const botNodeId = bot.node_id || 'hub'
-  const [launcherNodeId, setLauncherNodeId] = useState<string>(botNodeId)
-  useEffect(() => {
-    setLauncherNodeId(bot.node_id || 'hub')
-  }, [bot.id, bot.node_id])
-  const [addTabMenuOpen, setAddTabMenuOpen] = useState(false)
-  const addTabMenuRef = useRef<HTMLDivElement | null>(null)
-
-  const dynamicTabs = dynamicTabsByBot[bot.id] ?? []
   const [dragBotTabId, setDragBotTabId] = useState<string | null>(null)
   const [dragOverBotTabId, setDragOverBotTabId] = useState<string | null>(null)
-  const [dragFileTabId, setDragFileTabId] = useState<string | null>(null)
-  const [dragOverFileTabId, setDragOverFileTabId] = useState<string | null>(null)
 
-  const reorderDynamicTab = (sourceId: string, targetId: string) => {
-    if (!sourceId || !targetId || sourceId === targetId) return
-    setDynamicTabsByBot((prev) => {
-      const cur = prev[bot.id] ?? []
-      const fromIdx = cur.findIndex((t) => t.id === sourceId)
-      const toIdx = cur.findIndex((t) => t.id === targetId)
-      if (fromIdx === -1 || toIdx === -1 || fromIdx === toIdx) return prev
-      const next = [...cur]
-      const [moved] = next.splice(fromIdx, 1)
-      next.splice(toIdx, 0, moved)
-      return { ...prev, [bot.id]: next }
-    })
-  }
-  const activeFileTabPath = activeFileTabPathByBot[bot.id] ?? null
-
-  const openDynamicTab = (tab: InspectorDynamicTab) => {
-    setDynamicTabsByBot((prev) => {
-      const cur = prev[bot.id] ?? []
-      if (cur.some((t) => t.id === tab.id)) return prev
-      return { ...prev, [bot.id]: [...cur, tab] }
-    })
+  const requestCodeFile = (path: string) => {
+    setRequestedCodeFile((prev) => ({
+      path,
+      seq: (prev?.seq ?? 0) + 1
+    }))
   }
 
-  const openFileTab = (filePath: string, requestLoad = true, nodeId?: string) => {
-    const clean = filePath.trim()
-    if (!clean) return
-    const label = clean.split('/').pop() || clean
-    openDynamicTab({
-      id: `file:${clean}`,
-      kind: 'file',
-      label,
-      path: clean,
-      nodeId: nodeId ?? botNodeId
-    })
-    setActiveFileTabPathByBot((prev) => ({ ...prev, [bot.id]: clean }))
-    setRightPane('code')
-    if (requestLoad) {
-      setRequestedCodeFile((prev) => ({
-        path: clean,
-        seq: (prev?.seq ?? 0) + 1
-      }))
-    }
+  const requestSidebarMode = (mode: 'files' | 'search') => {
+    setRequestedSidebarMode((prev) => ({
+      mode,
+      seq: (prev?.seq ?? 0) + 1
+    }))
   }
 
-  const closeDynamicTab = (tabId: string) => {
-    const cur = dynamicTabsByBot[bot.id] ?? []
-    const idx = cur.findIndex((t) => t.id === tabId)
-    if (idx === -1) return
-    const closing = cur[idx]
-    const next = cur.filter((t) => t.id !== tabId)
-    setDynamicTabsByBot((prev) => ({ ...prev, [bot.id]: next }))
+  const {
+    dynamicTabs,
+    activeFileTabPath,
+    dirtyFilePathSet,
+    launcherNodeId,
+    setLauncherNodeId,
+    setActiveFileTabPath,
+    setDirtyFilePaths,
+    openTab,
+    openFileTab,
+    closeTab,
+    reorderTab
+  } = useInspectorTabs({
+    botId: bot.id,
+    botNodeId,
+    rightPane,
+    setRightPane,
+    onRequestCodeFile: requestCodeFile,
+    onRequestSidebarMode: requestSidebarMode
+  })
 
-    const isClosingActive =
-      (closing.kind === 'file' &&
-        rightPane === 'code' &&
-        activeFileTabPath === closing.path) ||
-      ((closing.kind === 'files' || closing.kind === 'search') &&
-        rightPane === 'code' &&
-        !activeFileTabPath) ||
-      (closing.kind !== 'file' &&
-        closing.kind !== 'files' &&
-        closing.kind !== 'search' &&
-        closing.kind === rightPane)
-
-    if (!isClosingActive) return
-
-    const fallback = next[Math.min(idx, next.length - 1)]
-    if (!fallback) {
-      setActiveFileTabPathByBot((prev) => ({ ...prev, [bot.id]: null }))
-      setRightPane('tasks')
-      return
-    }
-    if (fallback.kind === 'file' && fallback.path) {
-      setActiveFileTabPathByBot((prev) => ({
-        ...prev,
-        [bot.id]: fallback.path ?? null
-      }))
-      setRightPane('code')
-      setRequestedCodeFile((prev) => ({
-        path: fallback.path!,
-        seq: (prev?.seq ?? 0) + 1
-      }))
-    } else if (fallback.kind === 'files' || fallback.kind === 'search' || fallback.kind === 'file') {
-      setActiveFileTabPathByBot((prev) => ({ ...prev, [bot.id]: null }))
-      setRightPane('code')
-      if (fallback.kind === 'search') {
-        setRequestedSidebarMode((prev) => ({ mode: 'search', seq: (prev?.seq ?? 0) + 1 }))
-      }
-    } else {
-      setRightPane(fallback.kind)
-    }
+  const inspectorLauncherActions: InspectorLauncherActions = {
+    openTab,
+    setRightPane,
+    setActiveFileTabPath,
+    requestSidebarMode,
+    requestQuickOpen: () => setRequestedQuickOpenSeq((n) => n + 1)
   }
-
-  useEffect(() => {
-    if (rightPane === 'review') {
-      openDynamicTab({ id: 'review', kind: 'review', label: 'Review', nodeId: botNodeId })
-    } else if (rightPane === 'preview') {
-      openDynamicTab({ id: 'preview', kind: 'preview', label: 'Preview', nodeId: botNodeId })
-    } else if (rightPane === 'terminal') {
-      openDynamicTab({ id: 'terminal', kind: 'terminal', label: 'Terminal', nodeId: botNodeId })
-    } else if (rightPane === 'code' && !activeFileTabPath) {
-      openDynamicTab({ id: 'files', kind: 'files', label: 'Files', nodeId: botNodeId })
-    }
-  }, [rightPane, activeFileTabPath]) // eslint-disable-line react-hooks/exhaustive-deps
-
-  useEffect(() => {
-    if (!addTabMenuOpen) return
-    const onDocDown = (e: MouseEvent) => {
-      if (
-        addTabMenuRef.current &&
-        !addTabMenuRef.current.contains(e.target as Node)
-      ) {
-        setAddTabMenuOpen(false)
-      }
-    }
-    document.addEventListener('mousedown', onDocDown)
-    return () => document.removeEventListener('mousedown', onDocDown)
-  }, [addTabMenuOpen])
 
   const [previewScale, setPreviewScale] = useState<'fit' | 'actual'>('fit')
   const [contextPopoverOpen, setContextPopoverOpen] = useState(false)
+  const [envPopoverOpen, setEnvPopoverOpen] = useState(false)
+  const envPopoverRef = useRef<HTMLDivElement | null>(null)
   const lastCdpWheelRef = useRef(0)
+
+  useEffect(() => {
+    setEnvPopoverOpen(false)
+  }, [bot.id])
+
+  useEffect(() => {
+    if (!envPopoverOpen) return
+    const handleOutside = (e: MouseEvent) => {
+      if (
+        envPopoverRef.current &&
+        !envPopoverRef.current.contains(e.target as Node)
+      ) {
+        setEnvPopoverOpen(false)
+      }
+    }
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setEnvPopoverOpen(false)
+    }
+    window.addEventListener('mousedown', handleOutside)
+    window.addEventListener('keydown', handleKey)
+    return () => {
+      window.removeEventListener('mousedown', handleOutside)
+      window.removeEventListener('keydown', handleKey)
+    }
+  }, [envPopoverOpen])
 
   const flashToast = (msg: string) => {
     setActionToast(msg)
@@ -1557,6 +1409,8 @@ const BotStageInner: React.FC<BotStageProps> = ({
   const [loadingOlderSteps, setLoadingOlderSteps] = useState(false)
   const [olderStepsError, setOlderStepsError] = useState(false)
   const [showJumpToBottom, setShowJumpToBottom] = useState(false)
+  const [jumpToBottomSeq, setJumpToBottomSeq] = useState(0)
+  const jumpToBottomRafRef = useRef<number | null>(null)
   const autoLoadCountByBotRef = useRef<Record<string, number>>({})
   const MAX_AUTO_LOAD_PAGES = 5
   const isBotActive =
@@ -1620,28 +1474,80 @@ const BotStageInner: React.FC<BotStageProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bot.id, centerTab, bot.steps_has_more, bot.steps.length, isBotActive, olderStepsError, loadingOlderSteps])
 
-  // Row 54: Cmd+ArrowDown / Ctrl+End jumps smoothly to the bottom of the chat stream
+  const scrollToChatBottom = () => {
+    const el = chatScrollRef.current
+    if (!el) return
+    if (jumpToBottomRafRef.current !== null) {
+      window.cancelAnimationFrame(jumpToBottomRafRef.current)
+      jumpToBottomRafRef.current = null
+    }
+    const curWindow = chatWindowByBotRef.current[bot.id]
+    if ((curWindow?.windowStartOffset ?? 0) > 0) {
+      chatWindowByBotRef.current[bot.id] = {
+        visibleCount: DEFAULT_CHAT_WINDOW.visibleCount,
+        windowStartOffset: 0
+      }
+      setJumpToBottomSeq((s) => s + 1)
+    }
+    setShowJumpToBottom(false)
+
+    // Settle scrollTop across frames because resetting the virtual window and
+    // materializing `content-visibility: auto` rows can expand scrollHeight.
+    let attempts = 0
+    let stableFrames = 0
+    let lastHeight = -1
+    const settleBottom = () => {
+      const container = chatScrollRef.current
+      if (!container) {
+        jumpToBottomRafRef.current = null
+        return
+      }
+      const prevH = lastHeight
+      container.scrollTop = container.scrollHeight
+      chatEndRef.current?.scrollIntoView({ block: 'end' })
+      const currentH = container.scrollHeight
+      const dist = currentH - container.scrollTop - container.clientHeight
+      lastHeight = currentH
+      scrollTopByBotRef.current[bot.id] = container.scrollTop
+      if (dist <= 2 && currentH === prevH) {
+        stableFrames += 1
+      } else {
+        stableFrames = 0
+      }
+      attempts += 1
+      if (stableFrames >= 2 || attempts >= 14) {
+        jumpToBottomRafRef.current = null
+        setShowJumpToBottom(false)
+        return
+      }
+      jumpToBottomRafRef.current = window.requestAnimationFrame(settleBottom)
+    }
+    jumpToBottomRafRef.current = window.requestAnimationFrame(settleBottom)
+  }
+
+  useEffect(() => {
+    return () => {
+      if (jumpToBottomRafRef.current !== null) {
+        window.cancelAnimationFrame(jumpToBottomRafRef.current)
+        jumpToBottomRafRef.current = null
+      }
+    }
+  }, [bot.id])
+
+  // Row 54: Cmd+ArrowDown / Ctrl+End jumps to the true bottom of the chat stream
   useEffect(() => {
     if (centerTab !== 'chat') return
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey && e.key === 'ArrowDown') || (e.ctrlKey && e.key === 'End')) {
-        const el = chatScrollRef.current
-        if (!el) return
+        if (!chatScrollRef.current) return
         e.preventDefault()
-        el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
-        setShowJumpToBottom(false)
+        scrollToChatBottom()
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [centerTab])
-
-  const scrollToChatBottom = () => {
-    const el = chatScrollRef.current
-    if (!el) return
-    el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' })
-    setShowJumpToBottom(false)
-  }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [centerTab, bot.id])
 
   const [isMultilineComposer, setIsMultilineComposer] = useState(false)
 
@@ -1820,24 +1726,6 @@ const BotStageInner: React.FC<BotStageProps> = ({
     }
   }
 
-  const handleVerify = async () => {
-    setVerifyBusy(true)
-    try {
-      const res = await onVerifyBot()
-      setVerifyResult(res)
-      if (!res.ran) {
-        flashToast(res.output || 'No .flock.json verify hooks configured')
-      } else if (res.passed) {
-        flashToast('Verify hooks passed!')
-      } else {
-        flashToast('Verify failed — errors sent to Bot to self-heal')
-      }
-    } catch {
-      flashToast('Failed to run verify hooks')
-    } finally {
-      setVerifyBusy(false)
-    }
-  }
 
   const statusMeta = STATUS_BADGE[bot.status]
   const parentBot = bot.parent_bot_id
@@ -2153,16 +2041,6 @@ const BotStageInner: React.FC<BotStageProps> = ({
                 </div>
               )}
 
-              <button
-                type="button"
-                disabled={verifyBusy}
-                onClick={() => void handleVerify()}
-                className="flex h-6 items-center gap-1 rounded-md px-2 text-[11px] font-medium text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 disabled:opacity-50 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
-                title="Run .flock.json verify hooks (auto-heals Bot on failure)"
-              >
-                <ShieldCheck className="h-3.5 w-3.5" />
-                {verifyBusy ? '…' : 'Verify'}
-              </button>
 
               {rightPane === 'hidden' && (
                 <button
@@ -2216,7 +2094,11 @@ const BotStageInner: React.FC<BotStageProps> = ({
                   }
                   const distFromBottom =
                     el.scrollHeight - el.scrollTop - el.clientHeight
-                  setShowJumpToBottom(distFromBottom > 240)
+                  const hasHiddenBottom =
+                    (chatWindowByBotRef.current[bot.id]?.windowStartOffset ?? 0) > 0
+                  if (jumpToBottomRafRef.current === null) {
+                    setShowJumpToBottom(hasHiddenBottom || distFromBottom > 240)
+                  }
                   if (
                     !restoreInFlightRef.current &&
                     el.scrollTop < 160 &&
@@ -2275,6 +2157,7 @@ const BotStageInner: React.FC<BotStageProps> = ({
                     onJumpToStep={handleJumpToStep}
                     highlightedStepId={highlightedStepId}
                     restoreInFlight={restoreInFlight}
+                    resetWindowToBottomSeq={jumpToBottomSeq}
                     initialWindowState={
                       viewStateMapRef.current[bot.id]?.chatWindow ??
                       DEFAULT_CHAT_WINDOW
@@ -2325,7 +2208,11 @@ const BotStageInner: React.FC<BotStageProps> = ({
               </div>
 
               {/* Anchored Center AI Composer */}
-              <div className="relative shrink-0 border-t border-black/[0.06] bg-white px-6 pb-5 pt-3 dark:border-white/[0.06] dark:bg-[#09090B]">
+              <div className="relative shrink-0 bg-gradient-to-t from-white via-white/95 to-transparent px-6 pb-5 pt-2 dark:from-[#09090B] dark:via-[#09090B]/95">
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-x-0 -top-5 h-5 bg-gradient-to-t from-white to-transparent dark:from-[#09090B]"
+                />
                 <AnimatePresence>
                   {showJumpToBottom && (
                     <motion.button
@@ -2756,269 +2643,16 @@ const BotStageInner: React.FC<BotStageProps> = ({
                       )}
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      {(bot.diff_files ?? 0) > 0 && (
-                        <span className="inline-flex shrink-0 items-center gap-1 rounded-md px-1 py-0.5 font-mono text-[10px]">
-                          <span className="text-emerald-600 dark:text-emerald-400">
-                            +{bot.diff_additions ?? 0}
-                          </span>
-                          <span className="text-rose-600 dark:text-rose-400">
-                            -{bot.diff_deletions ?? 0}
-                          </span>
+                    {(bot.diff_files ?? 0) > 0 && (
+                      <span className="inline-flex shrink-0 items-center gap-1 rounded-md px-1 py-0.5 font-mono text-[10px]">
+                        <span className="text-emerald-600 dark:text-emerald-400">
+                          +{bot.diff_additions ?? 0}
                         </span>
-                      )}
-
-                      {/* Interactive Context Usage Ring Indicator & Context Window / Reasoning Effort Popover */}
-                      {bot.runtime !== 'shell' && (() => {
-                        const reported = bot.context_tokens ?? 0
-                        const cap = bot.context_window ?? 200000
-                        const activeOverride = bot.context_window_override ?? 0
-                        const activeEffort: ReasoningEffort =
-                          bot.reasoning_effort ?? 'auto'
-                        const nativeEffortSupported =
-                          supportsNativeReasoningEffort(bot.runtime)
-                        const estimated =
-                          reported > 0
-                            ? reported
-                            : Math.round(
-                                bot.steps.reduce(
-                                  (acc, s) => acc + (s.text?.length ?? 0),
-                                  0
-                                ) / 4
-                              )
-                        const isEstimated = reported === 0 && estimated > 0
-                        const rawPct = Math.round(
-                          (estimated / Math.max(1, cap)) * 100
-                        )
-                        const pct = Math.min(100, rawPct)
-                        const radius = 5.5
-                        const circumference = 2 * Math.PI * radius
-                        const strokeDashoffset =
-                          circumference * (1 - pct / 100)
-                        const ringColor =
-                          pct >= 95
-                            ? 'text-rose-500'
-                            : pct >= 80
-                              ? 'text-amber-500'
-                              : 'text-neutral-700 dark:text-neutral-200'
-                        const fmt = (n: number) =>
-                          n >= 1_000_000
-                            ? `${(n / 1_000_000).toFixed(n % 1_000_000 === 0 ? 0 : 1)}M`
-                            : n >= 1000
-                              ? `${Math.round(n / 1000)}k`
-                              : String(n)
-                        const prefix = isEstimated ? '~' : ''
-                        return (
-                          <div className="relative flex items-center gap-1">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setContextPopoverOpen((open) => !open)
-                              }
-                              className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-1.5 py-0.5 font-mono text-[10px] font-medium transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.08] ${
-                                pct >= 95
-                                  ? 'bg-rose-500/12 text-rose-700 dark:text-rose-300'
-                                  : pct >= 80
-                                    ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
-                                    : 'text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-100'
-                              }`}
-                              title={
-                                isEstimated
-                                  ? `Estimated context usage: ~${estimated.toLocaleString()} / ${cap.toLocaleString()} tokens (${pct}%). Click to adjust context window or compact.`
-                                  : `Context usage: ${estimated.toLocaleString()} / ${cap.toLocaleString()} tokens (${pct}%). Click to adjust context window or compact.`
-                              }
-                            >
-                              <svg
-                                viewBox="0 0 16 16"
-                                className="h-3.5 w-3.5 shrink-0 -rotate-90"
-                                aria-hidden="true"
-                              >
-                                <circle
-                                  cx="8"
-                                  cy="8"
-                                  r={radius}
-                                  fill="none"
-                                  stroke="currentColor"
-                                  strokeWidth="2"
-                                  className="text-black/[0.12] dark:text-white/[0.16]"
-                                />
-                                <circle
-                                  cx="8"
-                                  cy="8"
-                                  r={radius}
-                                  fill="none"
-                                  stroke="currentColor"
-                                  strokeWidth="2"
-                                  strokeLinecap="round"
-                                  strokeDasharray={circumference}
-                                  strokeDashoffset={strokeDashoffset}
-                                  className={`transition-all duration-300 ${ringColor}`}
-                                />
-                              </svg>
-                              <span className="whitespace-nowrap">
-                                {prefix}
-                                {fmt(estimated)}/{fmt(cap)} · {pct}%
-                              </span>
-                              {activeEffort !== 'auto' && (
-                                <span className="rounded bg-black/[0.06] px-1 py-0.25 text-[9px] uppercase text-neutral-700 dark:bg-white/[0.1] dark:text-neutral-200">
-                                  {activeEffort}
-                                </span>
-                              )}
-                            </button>
-
-                            {pct >= 90 && (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  void onCompact()
-                                    .then(() =>
-                                      flashToast(
-                                        'Context compacted into a fresh session'
-                                      )
-                                    )
-                                    .catch((err) =>
-                                      flashToast(
-                                        err instanceof Error
-                                          ? err.message
-                                          : 'Compact failed'
-                                      )
-                                    )
-                                }}
-                                className="inline-flex shrink-0 items-center gap-1 rounded-md bg-rose-500/15 px-1.5 py-0.5 text-[10px] font-medium text-rose-700 transition-colors hover:bg-rose-500/25 dark:text-rose-300"
-                                title="Context limit reached — click to compact now"
-                              >
-                                <Sparkles className="h-2.5 w-2.5" />
-                                Compact
-                              </button>
-                            )}
-
-                            {contextPopoverOpen && (
-                              <ContextUsagePopover
-                                bot={bot}
-                                skills={skills}
-                                childTasksCount={childTasks.length}
-                                estimated={estimated}
-                                cap={cap}
-                                pct={pct}
-                                activeOverride={activeOverride}
-                                activeEffort={activeEffort}
-                                nativeEffortSupported={nativeEffortSupported}
-                                availableModels={getModelsForRuntime(
-                                  bot.runtime,
-                                  runtimes
-                                )}
-                                modelCapability={
-                                  runtimes
-                                    .find((r) => r.id === bot.runtime)
-                                    ?.model_capabilities?.find(
-                                      (c) => c.value === bot.model
-                                    ) ?? null
-                                }
-                                fmt={fmt}
-                                onUpdateModel={onUpdateModel}
-                                onUpdateModelConfig={onUpdateModelConfig}
-                                onToast={flashToast}
-                                onClose={() => setContextPopoverOpen(false)}
-                              />
-                            )}
-                          </div>
-                        )
-                      })()}
-
-                      {!bot.parent_bot_id && bot.runtime !== 'shell' && (() => {
-                        const mode: CoordinatorMode =
-                          bot.coordinator_mode ?? 'strict'
-                        const nextMode: CoordinatorMode =
-                          mode === 'strict'
-                            ? 'coordinator_first'
-                            : mode === 'coordinator_first'
-                              ? 'direct'
-                              : 'strict'
-                        const label =
-                          mode === 'strict'
-                            ? 'Strict Manager'
-                            : mode === 'direct'
-                              ? 'Direct'
-                              : 'Coord-First'
-                        const title =
-                          mode === 'strict'
-                            ? 'Strict Manager (Orca · Default): blocks direct file edits & internal subagents, delegates all execution to Worker Bots. Click to switch to Coord-First.'
-                            : mode === 'direct'
-                              ? 'Direct Coder: executes tasks directly without coordinator restrictions. Click to switch to Strict Manager.'
-                              : 'Coord-First: prefers delegating via Worker Bots; allows quick Q&A. Click to switch to Direct.'
-                        return (
-                          <button
-                            type="button"
-                            onClick={async () => {
-                              try {
-                                await onUpdateCoordinatorMode(nextMode)
-                                flashToast(
-                                  nextMode === 'strict'
-                                    ? 'Strict Manager (Orca) — blocks direct edits & delegates all execution to Worker Bots'
-                                    : nextMode === 'direct'
-                                      ? 'Direct Coder — executes tasks directly without coordinator restrictions'
-                                      : 'Coord-First — prefers delegating via Worker Bots'
-                                )
-                              } catch (err) {
-                                flashToast(
-                                  err instanceof Error
-                                    ? err.message
-                                    : 'Failed to update coordinator mode'
-                                )
-                              }
-                            }}
-                            className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
-                              mode === 'strict'
-                                ? 'bg-neutral-900/10 text-neutral-900 hover:bg-neutral-900/15 dark:bg-white/12 dark:text-neutral-100 dark:hover:bg-white/18'
-                                : 'text-neutral-500 hover:bg-black/[0.04] hover:text-neutral-800 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-200'
-                            }`}
-                            title={title}
-                          >
-                            <GitFork className="h-2.5 w-2.5" />
-                            {label}
-                          </button>
-                        )
-                      })()}
-
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          const next =
-                            bot.sandbox_mode === 'auto_approve'
-                              ? 'standard'
-                              : 'auto_approve'
-                          try {
-                            await onUpdateSandbox(next)
-                            flashToast(
-                              next === 'auto_approve'
-                                ? 'Auto-Approve enabled — CLI can now run Shell & Edit commands'
-                                : 'Switched to Read-Only / Ask mode'
-                            )
-                          } catch (err) {
-                            flashToast(
-                              err instanceof Error
-                                ? err.message
-                                : 'Failed to update permission mode'
-                            )
-                          }
-                        }}
-                        className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium transition-colors ${
-                          bot.sandbox_mode === 'auto_approve'
-                            ? 'text-neutral-500 hover:bg-black/[0.04] hover:text-neutral-800 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-200'
-                            : 'bg-amber-500/12 text-amber-700 hover:bg-amber-500/20 dark:bg-amber-500/15 dark:text-amber-300'
-                        }`}
-                        title={
-                          bot.sandbox_mode === 'auto_approve'
-                            ? 'Auto-Approve ON (--force / --full-auto). Click to switch to Read-Only.'
-                            : 'Auto-Approve is OFF — headless CLI will reject Shell/Edit commands. Click to enable.'
-                        }
-                      >
-                        <ShieldCheck className="h-2.5 w-2.5" />
-                        {bot.sandbox_mode === 'auto_approve'
-                          ? 'Auto-Approve'
-                          : 'Enable Auto-Approve'}
-                      </button>
-                    </div>
+                        <span className="text-rose-600 dark:text-rose-400">
+                          -{bot.diff_deletions ?? 0}
+                        </span>
+                      </span>
+                    )}
                   </div>
 
                   <form
@@ -3044,10 +2678,10 @@ const BotStageInner: React.FC<BotStageProps> = ({
                         void attachFiles(e.dataTransfer.files)
                       }
                     }}
-                    className={`relative mb-[env(safe-area-inset-bottom)] flex flex-col rounded-[22px] border transition-colors ${
+                    className={`relative mb-[env(safe-area-inset-bottom)] flex flex-col rounded-2xl border transition-all ${
                       dragOverComposer
                         ? 'border-neutral-900 bg-neutral-50 ring-2 ring-neutral-900/10 dark:border-neutral-100 dark:bg-[#18181B] dark:ring-white/10'
-                        : 'border-black/[0.1] bg-white shadow-2xs focus-within:border-neutral-900/25 dark:border-white/[0.1] dark:bg-[#121216] dark:focus-within:border-white/25'
+                        : 'border-black/[0.09] bg-white shadow-[0_2px_10px_-2px_rgba(0,0,0,0.05),0_8px_24px_-6px_rgba(0,0,0,0.06)] focus-within:border-neutral-900/30 dark:border-white/[0.11] dark:bg-[#131317] dark:shadow-[0_4px_20px_-4px_rgba(0,0,0,0.45)] dark:focus-within:border-white/25'
                     }`}
                   >
                     <MentionPopover
@@ -3206,15 +2840,15 @@ const BotStageInner: React.FC<BotStageProps> = ({
                     )}
 
                     {/* Cursor-style always two-row composer: full-width input on top, toolbar below (never collapses in narrow panes) */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 px-3 pb-2 pt-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-1.5 px-3 pb-2.5 pt-2.5">
                       <div className="relative order-2 shrink-0">
                         <button
                           type="button"
                           onClick={() => setComposerMenuOpen((v) => !v)}
-                          className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
+                          className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${
                             composerMenuOpen
                               ? 'bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-950'
-                              : 'bg-black/[0.05] text-neutral-600 hover:bg-black/[0.09] hover:text-neutral-950 dark:bg-white/[0.08] dark:text-neutral-300 dark:hover:bg-white/[0.14] dark:hover:text-neutral-100'
+                              : 'text-neutral-500 hover:bg-black/[0.06] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.08] dark:hover:text-white'
                           }`}
                           title="Add context, image, or tools"
                           aria-label="Composer actions"
@@ -3466,7 +3100,7 @@ const BotStageInner: React.FC<BotStageProps> = ({
                         className="order-first max-h-40 min-h-[34px] w-full basis-full resize-none overflow-x-hidden break-words bg-transparent px-1 pb-1.5 pt-0.5 text-sm leading-5 text-neutral-900 placeholder:text-neutral-400 focus:outline-none [overflow-wrap:anywhere] dark:text-neutral-100 dark:placeholder:text-neutral-500"
                       />
 
-                      <div className="order-3 ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1.5">
+                      <div className="order-3 ml-auto flex min-w-0 max-w-full flex-wrap items-center justify-end gap-1">
                         {bot.runtime === 'simulated' && (
                           <span
                             title="该 Bot 运行在 Simulated 演示模式下，未执行真实 CLI"
@@ -3483,6 +3117,281 @@ const BotStageInner: React.FC<BotStageProps> = ({
                             正在恢复会话…
                           </span>
                         )}
+
+                        {/* Compact Context Usage Ring */}
+                        {bot.runtime !== 'shell' && (() => {
+                          const reported = bot.context_tokens ?? 0
+                          const cap = bot.context_window ?? 200000
+                          const activeOverride = bot.context_window_override ?? 0
+                          const activeEffort: ReasoningEffort =
+                            bot.reasoning_effort ?? 'auto'
+                          const nativeEffortSupported =
+                            supportsNativeReasoningEffort(bot.runtime)
+                          const estimated =
+                            reported > 0
+                              ? reported
+                              : Math.round(
+                                  bot.steps.reduce(
+                                    (acc, s) => acc + (s.text?.length ?? 0),
+                                    0
+                                  ) / 4
+                                )
+                          const isEstimated = reported === 0 && estimated > 0
+                          const rawPct = Math.round(
+                            (estimated / Math.max(1, cap)) * 100
+                          )
+                          const pct = Math.min(100, rawPct)
+                          const radius = 5.5
+                          const circumference = 2 * Math.PI * radius
+                          const strokeDashoffset =
+                            circumference * (1 - pct / 100)
+                          const ringColor =
+                            pct >= 95
+                              ? 'text-rose-500'
+                              : pct >= 80
+                                ? 'text-amber-500'
+                                : 'text-neutral-700 dark:text-neutral-200'
+                          const fmt = (n: number) =>
+                            n >= 1_000_000
+                              ? `${(n / 1_000_000).toFixed(n % 1_000_000 === 0 ? 0 : 1)}M`
+                              : n >= 1000
+                                ? `${Math.round(n / 1000)}k`
+                                : String(n)
+                          return (
+                            <div className="relative flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setContextPopoverOpen((open) => !open)
+                                }
+                                className={`inline-flex h-7 shrink-0 items-center gap-1 rounded-lg px-1.5 font-mono text-[10px] font-medium transition-colors hover:bg-black/[0.05] dark:hover:bg-white/[0.07] ${
+                                  pct >= 95
+                                    ? 'bg-rose-500/12 text-rose-700 dark:text-rose-300'
+                                    : pct >= 80
+                                      ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                                      : 'text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-100'
+                                }`}
+                                title={
+                                  isEstimated
+                                    ? `Estimated context usage: ~${estimated.toLocaleString()} / ${cap.toLocaleString()} tokens (${pct}%). Click to adjust context window or compact.`
+                                    : `Context usage: ${estimated.toLocaleString()} / ${cap.toLocaleString()} tokens (${pct}%). Click to adjust context window or compact.`
+                                }
+                              >
+                                <svg
+                                  viewBox="0 0 16 16"
+                                  className="h-3.5 w-3.5 shrink-0 -rotate-90"
+                                  aria-hidden="true"
+                                >
+                                  <circle
+                                    cx="8"
+                                    cy="8"
+                                    r={radius}
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="2"
+                                    className="text-black/[0.12] dark:text-white/[0.16]"
+                                  />
+                                  <circle
+                                    cx="8"
+                                    cy="8"
+                                    r={radius}
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth="2"
+                                    strokeLinecap="round"
+                                    strokeDasharray={circumference}
+                                    strokeDashoffset={strokeDashoffset}
+                                    className={`transition-all duration-300 ${ringColor}`}
+                                  />
+                                </svg>
+                                <span className="whitespace-nowrap">{pct}%</span>
+                              </button>
+
+                              {pct >= 90 && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    void onCompact()
+                                      .then(() =>
+                                        flashToast(
+                                          'Context compacted into a fresh session'
+                                        )
+                                      )
+                                      .catch((err) =>
+                                        flashToast(
+                                          err instanceof Error
+                                            ? err.message
+                                            : 'Compact failed'
+                                        )
+                                      )
+                                  }}
+                                  className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg bg-rose-500/15 px-1.5 text-[10px] font-medium text-rose-700 transition-colors hover:bg-rose-500/25 dark:text-rose-300"
+                                  title="Context limit reached — click to compact now"
+                                >
+                                  <Sparkles className="h-2.5 w-2.5" />
+                                  Compact
+                                </button>
+                              )}
+
+                              {contextPopoverOpen && (
+                                <ContextUsagePopover
+                                  bot={bot}
+                                  skills={skills}
+                                  childTasksCount={childTasks.length}
+                                  estimated={estimated}
+                                  cap={cap}
+                                  pct={pct}
+                                  activeOverride={activeOverride}
+                                  activeEffort={activeEffort}
+                                  nativeEffortSupported={nativeEffortSupported}
+                                  availableModels={getModelsForRuntime(
+                                    bot.runtime,
+                                    runtimes
+                                  )}
+                                  modelCapability={
+                                    runtimes
+                                      .find((r) => r.id === bot.runtime)
+                                      ?.model_capabilities?.find(
+                                        (c) => c.value === bot.model
+                                      ) ?? null
+                                  }
+                                  fmt={fmt}
+                                  onUpdateModel={onUpdateModel}
+                                  onUpdateModelConfig={onUpdateModelConfig}
+                                  onToast={flashToast}
+                                  onClose={() => setContextPopoverOpen(false)}
+                                />
+                              )}
+                            </div>
+                          )
+                        })()}
+
+                        {/* Folded Coordinator Mode & Auto-Approve Popover */}
+                        {(() => {
+                          const showCoord =
+                            !bot.parent_bot_id && bot.runtime !== 'shell'
+                          const mode: CoordinatorMode =
+                            bot.coordinator_mode ?? 'strict'
+                          const nextMode: CoordinatorMode =
+                            mode === 'strict'
+                              ? 'coordinator_first'
+                              : mode === 'coordinator_first'
+                                ? 'direct'
+                                : 'strict'
+                          const shortModeLabel =
+                            mode === 'strict'
+                              ? 'Strict'
+                              : mode === 'direct'
+                                ? 'Direct'
+                                : 'Coord'
+                          const fullModeLabel =
+                            mode === 'strict'
+                              ? 'Strict Manager'
+                              : mode === 'direct'
+                                ? 'Direct'
+                                : 'Coord-First'
+                          const isAutoApprove =
+                            bot.sandbox_mode === 'auto_approve'
+                          return (
+                            <div ref={envPopoverRef} className="relative">
+                              <button
+                                type="button"
+                                onClick={() => setEnvPopoverOpen((v) => !v)}
+                                className={`inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-medium transition-colors ${
+                                  !isAutoApprove
+                                    ? 'bg-amber-500/12 text-amber-700 hover:bg-amber-500/20 dark:bg-amber-500/15 dark:text-amber-300'
+                                    : envPopoverOpen
+                                      ? 'bg-black/[0.06] text-neutral-950 dark:bg-white/[0.1] dark:text-white'
+                                      : 'text-neutral-600 hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-300 dark:hover:bg-white/[0.07] dark:hover:text-white'
+                                }`}
+                                title={
+                                  showCoord
+                                    ? `${fullModeLabel} · ${isAutoApprove ? 'Auto-Approve' : 'Ask / Read-Only'}（点击切换）`
+                                    : `${isAutoApprove ? 'Auto-Approve' : 'Ask / Read-Only'}（点击切换）`
+                                }
+                              >
+                                <SlidersHorizontal className="h-3 w-3 shrink-0" />
+                                {showCoord && (
+                                  <span className="hidden sm:inline">
+                                    {shortModeLabel}
+                                  </span>
+                                )}
+                                {!isAutoApprove && (
+                                  <span className="h-1.5 w-1.5 rounded-full bg-amber-500" />
+                                )}
+                              </button>
+
+                              {envPopoverOpen && (
+                                <div className="flock-pop-in absolute bottom-9 right-0 z-40 w-56 rounded-xl border border-black/[0.09] bg-white p-2 text-[11px] shadow-xl dark:border-white/[0.12] dark:bg-[#18181C]">
+                                  {showCoord && (
+                                    <div className="mb-1.5 flex items-center justify-between gap-2 px-1.5 py-1 text-neutral-500 dark:text-neutral-400">
+                                      <span>协作模式</span>
+                                      <button
+                                        type="button"
+                                        onClick={async () => {
+                                          try {
+                                            await onUpdateCoordinatorMode(nextMode)
+                                            flashToast(
+                                              nextMode === 'strict'
+                                                ? 'Strict Manager (Orca) — blocks direct edits & delegates all execution to Worker Bots'
+                                                : nextMode === 'direct'
+                                                  ? 'Direct Coder — executes tasks directly without coordinator restrictions'
+                                                  : 'Coord-First — prefers delegating via Worker Bots'
+                                            )
+                                          } catch (err) {
+                                            flashToast(
+                                              err instanceof Error
+                                                ? err.message
+                                                : 'Failed to update coordinator mode'
+                                            )
+                                          }
+                                        }}
+                                        className="inline-flex items-center gap-1 rounded-md bg-black/[0.06] px-2 py-0.5 font-medium text-neutral-900 transition-colors hover:bg-black/[0.1] dark:bg-white/[0.1] dark:text-white dark:hover:bg-white/[0.16]"
+                                      >
+                                        <GitFork className="h-2.5 w-2.5" />
+                                        {fullModeLabel}
+                                      </button>
+                                    </div>
+                                  )}
+                                  <div className="flex items-center justify-between gap-2 px-1.5 py-1 text-neutral-500 dark:text-neutral-400">
+                                    <span>权限审批</span>
+                                    <button
+                                      type="button"
+                                      onClick={async () => {
+                                        const next = isAutoApprove
+                                          ? 'standard'
+                                          : 'auto_approve'
+                                        try {
+                                          await onUpdateSandbox(next)
+                                          flashToast(
+                                            next === 'auto_approve'
+                                              ? 'Auto-Approve enabled — CLI can now run Shell & Edit commands'
+                                              : 'Switched to Read-Only / Ask mode'
+                                          )
+                                        } catch (err) {
+                                          flashToast(
+                                            err instanceof Error
+                                              ? err.message
+                                              : 'Failed to update permission mode'
+                                          )
+                                        }
+                                      }}
+                                      className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition-colors ${
+                                        isAutoApprove
+                                          ? 'bg-black/[0.06] text-neutral-900 hover:bg-black/[0.1] dark:bg-white/[0.1] dark:text-white dark:hover:bg-white/[0.16]'
+                                          : 'bg-amber-500/15 text-amber-700 hover:bg-amber-500/25 dark:text-amber-300'
+                                      }`}
+                                    >
+                                      <ShieldCheck className="h-2.5 w-2.5" />
+                                      {isAutoApprove ? 'Auto-Approve' : 'Ask'}
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          )
+                        })()}
+
                         {bot.runtime !== 'shell' &&
                           bot.runtime !== 'simulated' && (
                             <ModelConfigPopover
@@ -3501,10 +3410,10 @@ const BotStageInner: React.FC<BotStageProps> = ({
                           <button
                             type="button"
                             onClick={voice.toggle}
-                            className={`flex h-8 w-8 items-center justify-center rounded-full transition-colors ${
+                            className={`flex h-7 w-7 items-center justify-center rounded-lg transition-colors ${
                               voice.listening
                                 ? 'bg-rose-50 text-rose-600 animate-pulse dark:bg-rose-500/20 dark:text-rose-300'
-                                : 'bg-black/[0.05] text-neutral-600 hover:bg-black/[0.09] hover:text-neutral-950 dark:bg-white/[0.08] dark:text-neutral-300 dark:hover:bg-white/[0.14] dark:hover:text-neutral-100'
+                                : 'text-neutral-500 hover:bg-black/[0.06] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.08] dark:hover:text-white'
                             }`}
                             title={
                               voice.listening ? 'Stop voice input' : 'Talk to Bot'
@@ -3532,7 +3441,7 @@ const BotStageInner: React.FC<BotStageProps> = ({
                               <button
                                 type="button"
                                 onClick={onStop}
-                                className="flex h-8 w-8 items-center justify-center rounded-full bg-neutral-950 text-white transition-colors hover:bg-neutral-800 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white"
+                                className="ml-0.5 flex h-7 w-7 items-center justify-center rounded-full bg-neutral-950 text-white transition-colors hover:bg-neutral-800 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200"
                                 title="Stop Bot"
                               >
                                 <Square className="h-3 w-3 fill-current" />
@@ -3573,8 +3482,8 @@ const BotStageInner: React.FC<BotStageProps> = ({
                               <button
                                 type="submit"
                                 disabled={!hasInput}
-                                className={`flock-press flex h-8 w-8 items-center justify-center rounded-full bg-neutral-950 text-white transition-all duration-150 hover:bg-neutral-800 disabled:scale-95 disabled:opacity-35 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white ${
-                                  hasInput ? 'scale-100 shadow-sm' : 'scale-95'
+                                className={`flock-press ml-0.5 flex h-7 w-7 items-center justify-center rounded-full bg-neutral-950 text-white transition-all duration-150 hover:bg-neutral-800 disabled:scale-95 disabled:opacity-30 dark:bg-white dark:text-neutral-950 dark:hover:bg-neutral-200 ${
+                                  hasInput ? 'scale-100 shadow-xs' : 'scale-95'
                                 }`}
                                 title={
                                   isBotActive
@@ -3582,7 +3491,7 @@ const BotStageInner: React.FC<BotStageProps> = ({
                                     : 'Send'
                                 }
                               >
-                                <ArrowUp className={`h-4 w-4 transition-transform duration-150 ${hasInput ? '-translate-y-px' : ''}`} />
+                                <ArrowUp className={`h-3.5 w-3.5 transition-transform duration-150 ${hasInput ? '-translate-y-px' : ''}`} />
                               </button>
                             </>
                           )
@@ -3597,950 +3506,104 @@ const BotStageInner: React.FC<BotStageProps> = ({
         </section>
         )}
 
-        {/* Draggable Split Resize Handle */}
-        {rightPane !== 'hidden' && !inspectorMaximized && (
-          <div
-            onMouseDown={(e) => {
-              e.preventDefault()
-              setDraggingSplit(true)
-            }}
-            onDoubleClick={() => setInspectorWidthPct(50)}
-            title="Drag to resize · Double-click to reset"
-            className={`group relative z-10 flex w-1 shrink-0 cursor-col-resize items-center justify-center transition-colors ${
-              draggingSplit
-                ? 'bg-neutral-900/20 dark:bg-white/25'
-                : 'bg-transparent hover:bg-black/[0.08] dark:hover:bg-white/[0.12]'
-            }`}
-          >
-            <div className="h-8 w-0.5 rounded-full bg-black/[0.1] opacity-0 transition-opacity group-hover:opacity-100 dark:bg-white/[0.2]" />
-          </div>
-        )}
-
-        {/* RIGHT COLLAPSIBLE INSPECTOR: Delegated Tasks, Skydive Live Preview, or Code Editor */}
-        {rightPane !== 'hidden' && (
-          <aside
-            style={
-              inspectorMaximized
-                ? undefined
-                : { width: `${inspectorWidthPct}%` }
-            }
-            className={`flex min-w-0 flex-col border-l border-black/[0.06] bg-[#FAFAFA] dark:border-white/[0.08] dark:bg-[#09090B] ${
-              inspectorMaximized ? 'flex-1 border-l-0' : 'shrink-0'
-            }`}
-          >
-            {/* Unified Right Sidebar Top Bar (aligned h-10 with Left & Center columns) */}
-            <div
-              className={`titlebar-drag flex h-10 shrink-0 items-center justify-between gap-2 border-b border-black/[0.06] bg-white pr-2.5 dark:border-white/[0.08] dark:bg-[#09090B] ${
-                inspectorMaximized && !leftSidebarOpen && isMacDesktop
-                  ? 'pl-[76px]'
-                  : 'pl-2.5'
-              }`}
-            >
-              <div className="titlebar-no-drag flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto text-[11px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-                {/* Pinned Tasks Tab */}
-                <button
-                  type="button"
-                  onClick={() => setRightPane('tasks')}
-                  className={`flock-press relative flex shrink-0 items-center gap-1 rounded-md px-2 py-1 transition-colors ${
-                    rightPane === 'tasks'
-                      ? 'font-medium text-neutral-950 dark:text-neutral-100'
-                      : 'text-neutral-500 hover:bg-black/[0.03] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100'
-                  }`}
-                >
-                  {rightPane === 'tasks' && (
-                    <motion.span
-                      layoutId="bot-stage-right-tab"
-                      transition={SPRING_SNAPPY}
-                      className="pointer-events-none absolute inset-0 rounded-md bg-black/[0.06] dark:bg-white/[0.1]"
-                    />
-                  )}
-                  <ListTodo className="relative z-10 h-3 w-3 shrink-0" />
-                  <span className="relative z-10">Tasks</span>
-                  {childTasks.length > 0 && (
-                    <span className="relative z-10 rounded bg-black/[0.06] px-1 font-mono text-[10px] dark:bg-white/[0.1]">
-                      {childTasks.length}
-                    </span>
-                  )}
-                </button>
-
-                {/* Pinned Tab 2: Bot 设置 (Memory + per-Bot config) */}
-                <button
-                  type="button"
-                  onClick={() => setRightPane('memory')}
-                  title="Bot 设置（记忆与当前 Bot 配置）"
-                  className={`flock-press relative flex shrink-0 items-center gap-1 rounded-md px-2 py-1 transition-colors ${
-                    rightPane === 'memory'
-                      ? 'font-medium text-neutral-950 dark:text-neutral-100'
-                      : 'text-neutral-500 hover:bg-black/[0.03] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100'
-                  }`}
-                >
-                  {rightPane === 'memory' && (
-                    <motion.span
-                      layoutId="bot-stage-right-tab"
-                      transition={SPRING_SNAPPY}
-                      className="pointer-events-none absolute inset-0 rounded-md bg-black/[0.06] dark:bg-white/[0.1]"
-                    />
-                  )}
-                  <SlidersHorizontal className="relative z-10 h-3 w-3 shrink-0" />
-                  <span className="relative z-10">Bot 设置</span>
-                </button>
-
-                {/* Dynamic per-file & on-demand view tabs */}
-                {dynamicTabs.map((tab) => {
-                  const isActive =
-                    (tab.kind === 'file' &&
-                      rightPane === 'code' &&
-                      activeFileTabPath === tab.path) ||
-                    ((tab.kind === 'files' || tab.kind === 'search') &&
-                      rightPane === 'code' &&
-                      !activeFileTabPath) ||
-                    (tab.kind !== 'file' &&
-                      tab.kind !== 'files' &&
-                      tab.kind !== 'search' &&
-                      rightPane === tab.kind)
-                  const isDraggingFileTab = dragFileTabId === tab.id
-                  const isDropTargetFileTab =
-                    dragOverFileTabId === tab.id &&
-                    dragFileTabId !== null &&
-                    dragFileTabId !== tab.id
-                  const isDirtyFileTab =
-                    tab.kind === 'file' &&
-                    Boolean(tab.path && dirtyFilePathSet.has(tab.path))
-                  const showNodeBadge =
-                    Boolean(tab.nodeId && tab.nodeId !== botNodeId)
-                  return (
-                    <div
-                      key={tab.id}
-                      draggable
-                      onDragStart={(e) => {
-                        setDragFileTabId(tab.id)
-                        e.dataTransfer.effectAllowed = 'move'
-                        e.dataTransfer.setData('text/plain', tab.id)
-                      }}
-                      onDragOver={(e) => {
-                        if (!dragFileTabId || dragFileTabId === tab.id) return
-                        e.preventDefault()
-                        e.dataTransfer.dropEffect = 'move'
-                        if (dragOverFileTabId !== tab.id) {
-                          setDragOverFileTabId(tab.id)
-                        }
-                      }}
-                      onDragLeave={() => {
-                        if (dragOverFileTabId === tab.id) {
-                          setDragOverFileTabId(null)
-                        }
-                      }}
-                      onDrop={(e) => {
-                        e.preventDefault()
-                        if (dragFileTabId && dragFileTabId !== tab.id) {
-                          reorderDynamicTab(dragFileTabId, tab.id)
-                        }
-                        setDragFileTabId(null)
-                        setDragOverFileTabId(null)
-                      }}
-                      onDragEnd={() => {
-                        setDragFileTabId(null)
-                        setDragOverFileTabId(null)
-                      }}
-                      onMouseDown={(e) => {
-                        if (e.button === 1) {
-                          e.preventDefault()
-                          closeDynamicTab(tab.id)
-                        }
-                      }}
-                      onClick={() => {
-                        if (tab.kind === 'file' && tab.path) {
-                          openFileTab(tab.path, true, tab.nodeId)
-                        } else if (tab.kind === 'search') {
-                          setActiveFileTabPathByBot((prev) => ({
-                            ...prev,
-                            [bot.id]: null
-                          }))
-                          setRequestedSidebarMode((prev) => ({
-                            mode: 'search',
-                            seq: (prev?.seq ?? 0) + 1
-                          }))
-                          setRightPane('code')
-                        } else if (tab.kind === 'files' || tab.kind === 'file') {
-                          setActiveFileTabPathByBot((prev) => ({
-                            ...prev,
-                            [bot.id]: null
-                          }))
-                          setRequestedSidebarMode((prev) => ({
-                            mode: 'files',
-                            seq: (prev?.seq ?? 0) + 1
-                          }))
-                          setRightPane('code')
-                        } else {
-                          setRightPane(tab.kind)
-                        }
-                      }}
-                      title={`${tab.path || tab.label}${tab.nodeId ? ` · node:${tab.nodeId}` : ''}`}
-                      className={`group relative flex max-w-[180px] shrink-0 cursor-pointer select-none items-center gap-1 rounded-md py-1 pl-2 pr-1 transition-all duration-150 ${
-                        isActive
-                          ? 'bg-black/[0.06] font-medium text-neutral-950 dark:bg-white/[0.1] dark:text-neutral-100'
-                          : 'text-neutral-500 hover:bg-black/[0.035] hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-white/[0.05] dark:hover:text-neutral-100'
-                      } ${isDraggingFileTab ? 'scale-[0.96] opacity-45' : ''}`}
-                    >
-                      {isDropTargetFileTab && (
-                        <span
-                          aria-hidden="true"
-                          className="pointer-events-none absolute -left-0.5 bottom-1 top-1 w-0.5 rounded-full bg-sky-500 shadow-[0_0_6px_rgba(14,165,233,0.75)]"
-                        />
-                      )}
-                      {tab.kind === 'review' ? (
-                        <GitMerge className="h-3 w-3 shrink-0" />
-                      ) : tab.kind === 'preview' ? (
-                        <Eye className="h-3 w-3 shrink-0" />
-                      ) : tab.kind === 'terminal' ? (
-                        <Terminal className="h-3 w-3 shrink-0" />
-                      ) : tab.kind === 'search' ? (
-                        <Search className="h-3 w-3 shrink-0" />
-                      ) : tab.kind === 'files' ? (
-                        <Code2 className="h-3 w-3 shrink-0" />
-                      ) : (
-                        <FileText className="h-3 w-3 shrink-0 opacity-75" />
-                      )}
-                      <span className="truncate">{tab.label}</span>
-                      {showNodeBadge && (
-                        <span className="shrink-0 rounded bg-sky-500/12 px-1 font-mono text-[9px] font-medium text-sky-700 dark:text-sky-300">
-                          {tab.nodeId}
-                        </span>
-                      )}
-                      {isDirtyFileTab && (
-                        <span
-                          className="h-1.5 w-1.5 shrink-0 rounded-full bg-amber-500"
-                          title="Unsaved changes"
-                        />
-                      )}
-                      {tab.kind === 'review' && (bot.diff_files ?? 0) > 0 && (
-                        <span className="rounded bg-black/[0.06] px-1 font-mono text-[10px] dark:bg-white/[0.1]">
-                          {bot.diff_files}
-                        </span>
-                      )}
-                      {tab.kind === 'file' && tab.path && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation()
-                            const targetPath = tab.path!
-                            const targetNode = tab.nodeId || bot.node_id || undefined
-                            if (window.flockNative?.openFileWindow) {
-                              void window.flockNative.openFileWindow({
-                                botId: bot.id,
-                                filePath: targetPath,
-                                botName: bot.name,
-                                theme,
-                                nodeId: targetNode
-                              })
-                            } else {
-                              const url = new URL(window.location.href)
-                              url.searchParams.set('standalone', 'file')
-                              url.searchParams.set('botId', bot.id)
-                              url.searchParams.set('filePath', targetPath)
-                              url.searchParams.set('botName', bot.name)
-                              url.searchParams.set('theme', theme)
-                              if (targetNode) url.searchParams.set('nodeId', targetNode)
-                              window.open(
-                                url.toString(),
-                                '_blank',
-                                'popup=yes,width=980,height=740'
-                              )
-                            }
-                          }}
-                          className={`ml-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded transition-opacity hover:bg-black/[0.08] hover:text-neutral-950 dark:hover:bg-white/[0.12] dark:hover:text-white ${
-                            isActive
-                              ? 'opacity-65 hover:opacity-100'
-                              : 'opacity-0 group-hover:opacity-65 hover:!opacity-100'
-                          }`}
-                          title={`Open ${tab.label} in new window`}
-                        >
-                          <ExternalLink className="h-2.5 w-2.5" />
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          closeDynamicTab(tab.id)
-                        }}
-                        className={`ml-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded transition-opacity hover:bg-black/[0.08] hover:text-neutral-950 dark:hover:bg-white/[0.12] dark:hover:text-white ${
-                          isActive
-                            ? 'opacity-70 hover:opacity-100'
-                            : 'opacity-0 group-hover:opacity-70 hover:!opacity-100'
-                        }`}
-                        title={`Close ${tab.label}`}
-                      >
-                        <X className="h-2.5 w-2.5" />
-                      </button>
-                    </div>
-                  )
-                })}
-
-                {/* + Add Tab Launcher (multi-device switcher + ADE views) */}
-                <div ref={addTabMenuRef} className="relative shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setAddTabMenuOpen((v) => !v)}
-                    className="flock-press flex h-6 w-6 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
-                    title="Open a tab (Files, Terminal, Search, Review, Preview)"
-                  >
-                    <Plus className="h-3.5 w-3.5" />
-                  </button>
-                  {addTabMenuOpen && (
-                    <div className="flock-pop-in absolute left-0 top-7 z-50 w-56 overflow-hidden rounded-xl border border-black/[0.09] bg-white p-1.5 shadow-xl dark:border-white/[0.1] dark:bg-[#111114]">
-                      {nodes.length > 1 && (
-                        <div className="mb-1.5 border-b border-black/[0.06] pb-1.5 dark:border-white/[0.08]">
-                          <div className="mb-1 px-1.5 text-[9.5px] font-medium uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
-                            Target Device
-                          </div>
-                          <div className="flex flex-wrap gap-1 px-1">
-                            {nodes.map((node) => {
-                              const selectedNode = launcherNodeId === node.id
-                              return (
-                                <button
-                                  key={node.id}
-                                  type="button"
-                                  onClick={() => setLauncherNodeId(node.id)}
-                                  className={`flock-press inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono text-[10px] transition-colors ${
-                                    selectedNode
-                                      ? 'bg-neutral-950 font-medium text-white dark:bg-neutral-100 dark:text-neutral-950'
-                                      : 'bg-black/[0.04] text-neutral-600 hover:bg-black/[0.08] dark:bg-white/[0.06] dark:text-neutral-300 dark:hover:bg-white/[0.1]'
-                                  }`}
-                                >
-                                  <span
-                                    className={`h-1.5 w-1.5 rounded-full ${
-                                      node.online ? 'bg-emerald-500' : 'bg-neutral-400'
-                                    }`}
-                                  />
-                                  {node.name}
-                                </button>
-                              )
-                            })}
-                          </div>
-                        </div>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAddTabMenuOpen(false)
-                          openDynamicTab({
-                            id: 'files',
-                            kind: 'files',
-                            label: 'Files',
-                            nodeId: launcherNodeId
-                          })
-                          setActiveFileTabPathByBot((prev) => ({
-                            ...prev,
-                            [bot.id]: null
-                          }))
-                          setRequestedSidebarMode((prev) => ({
-                            mode: 'files',
-                            seq: (prev?.seq ?? 0) + 1
-                          }))
-                          setRightPane('code')
-                        }}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-neutral-700 hover:bg-black/[0.045] hover:text-neutral-950 dark:text-neutral-200 dark:hover:bg-white/[0.07] dark:hover:text-white"
-                      >
-                        <Code2 className="h-3.5 w-3.5 text-neutral-400" />
-                        Browse Files
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAddTabMenuOpen(false)
-                          openDynamicTab({
-                            id: 'files',
-                            kind: 'files',
-                            label: 'Files',
-                            nodeId: launcherNodeId
-                          })
-                          setActiveFileTabPathByBot((prev) => ({
-                            ...prev,
-                            [bot.id]: null
-                          }))
-                          setRightPane('code')
-                          setRequestedQuickOpenSeq((n) => n + 1)
-                        }}
-                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-neutral-700 hover:bg-black/[0.045] hover:text-neutral-950 dark:text-neutral-200 dark:hover:bg-white/[0.07] dark:hover:text-white"
-                      >
-                        <span className="flex items-center gap-2">
-                          <FileText className="h-3.5 w-3.5 text-neutral-400" />
-                          Quick Open File…
-                        </span>
-                        <kbd className="font-mono text-[9.5px] text-neutral-400">
-                          ⌘P
-                        </kbd>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAddTabMenuOpen(false)
-                          openDynamicTab({
-                            id: 'terminal',
-                            kind: 'terminal',
-                            label: 'Terminal',
-                            nodeId: launcherNodeId
-                          })
-                          setRightPane('terminal')
-                        }}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-neutral-700 hover:bg-black/[0.045] hover:text-neutral-950 dark:text-neutral-200 dark:hover:bg-white/[0.07] dark:hover:text-white"
-                      >
-                        <Terminal className="h-3.5 w-3.5 text-neutral-400" />
-                        Terminal
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAddTabMenuOpen(false)
-                          openDynamicTab({
-                            id: 'search',
-                            kind: 'search',
-                            label: 'Search',
-                            nodeId: launcherNodeId
-                          })
-                          setActiveFileTabPathByBot((prev) => ({
-                            ...prev,
-                            [bot.id]: null
-                          }))
-                          setRequestedSidebarMode((prev) => ({
-                            mode: 'search',
-                            seq: (prev?.seq ?? 0) + 1
-                          }))
-                          setRightPane('code')
-                        }}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-neutral-700 hover:bg-black/[0.045] hover:text-neutral-950 dark:text-neutral-200 dark:hover:bg-white/[0.07] dark:hover:text-white"
-                      >
-                        <Search className="h-3.5 w-3.5 text-neutral-400" />
-                        Search in Workspace
-                      </button>
-                      <div className="my-1 border-t border-black/[0.06] dark:border-white/[0.07]" />
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAddTabMenuOpen(false)
-                          openDynamicTab({
-                            id: 'review',
-                            kind: 'review',
-                            label: 'Review',
-                            nodeId: launcherNodeId
-                          })
-                          setRightPane('review')
-                        }}
-                        className="flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-neutral-700 hover:bg-black/[0.045] hover:text-neutral-950 dark:text-neutral-200 dark:hover:bg-white/[0.07] dark:hover:text-white"
-                      >
-                        <span className="flex items-center gap-2">
-                          <GitMerge className="h-3.5 w-3.5 text-neutral-400" />
-                          Review & Diff
-                        </span>
-                        {(bot.diff_files ?? 0) > 0 && (
-                          <span className="rounded bg-black/[0.06] px-1 font-mono text-[10px] dark:bg-white/[0.1]">
-                            {bot.diff_files}
-                          </span>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setAddTabMenuOpen(false)
-                          openDynamicTab({
-                            id: 'preview',
-                            kind: 'preview',
-                            label: 'Preview',
-                            nodeId: launcherNodeId
-                          })
-                          setRightPane('preview')
-                        }}
-                        className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-neutral-700 hover:bg-black/[0.045] hover:text-neutral-950 dark:text-neutral-200 dark:hover:bg-white/[0.07] dark:hover:text-white"
-                      >
-                        <Eye className="h-3.5 w-3.5 text-neutral-400" />
-                        Live Preview
-                      </button>
-                    </div>
-                  )}
-                </div>
-              </div>
-
-              <div className="titlebar-no-drag flex items-center gap-0.5">
-                <button
-                  type="button"
-                  onClick={() => setInspectorMaximized((v) => !v)}
-                  className="flex h-6 w-6 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
-                  title={inspectorMaximized ? 'Restore split view' : 'Expand panel'}
-                >
-                  {inspectorMaximized ? (
-                    <Minimize2 className="h-3.5 w-3.5" />
-                  ) : (
-                    <Maximize2 className="h-3.5 w-3.5" />
-                  )}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setRightPane('hidden')}
-                  className="flex h-6 w-6 items-center justify-center rounded-md text-neutral-400 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
-                  title="Collapse right sidebar (⌘\)"
-                >
-                  <PanelRightClose className="h-3.5 w-3.5" />
-                </button>
-              </div>
-            </div>
-
-            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <ErrorBoundary label="Inspector" resetKey={`${bot.id}:${rightPane}`}>
-            <React.Suspense fallback={<PaneLoadingFallback label={rightPane} />}>
-            {rightPane === 'memory' ? (
-              <BotSettingsPane
-                bot={bot}
-                parentBotName={rootBot.name}
-                onOpenParentBot={
-                  bot.parent_bot_id
-                    ? () => onSelectBot(rootBot.id)
-                    : undefined
-                }
-                modelOptions={(() => {
-                  const runtimeModels = getModelsForRuntime(
-                    bot.runtime,
-                    runtimes
-                  )
-                  return [
-                    { value: '', label: 'Default' },
-                    ...(bot.model && !runtimeModels.includes(bot.model)
-                      ? [
-                          {
-                            value: bot.model,
-                            label: formatModelDisplayLabel(bot.model)
-                          }
-                        ]
-                      : []),
-                    ...runtimeModels.map((m) => ({
-                      value: m,
-                      label: formatModelDisplayLabel(m)
-                    }))
-                  ]
-                })()}
-                memoryRevision={memoryRevision}
-                onFetchMemory={onFetchBotMemory}
-                onSaveFile={onSaveBotMemoryFile}
-                onDeleteFile={onDeleteBotMemoryFile}
-                onTriggerTidy={onTriggerBotMemoryTidy}
-                onFetchHistory={onFetchBotMemoryHistory}
-                onUndo={onUndoBotMemory}
-                onUpdateModel={onUpdateModel}
-                onUpdateModelConfig={onUpdateModelConfig}
-                onUpdateSandbox={onUpdateSandbox}
-                onUpdateCoordinatorMode={onUpdateCoordinatorMode}
-                onSetPreviewUrl={onSetPreviewUrl}
-                onCompact={onCompact}
-                onOpenGlobalMemorySettings={onOpenBotMemorySettings}
-              />
-            ) : rightPane === 'tasks' ? (
-              <TasksInspectorPane
-                parentBot={rootBot}
-                activeBotId={bot.id}
-                tasks={childTasks}
-                runtimes={runtimes}
-                onOpenFullTask={onSelectBot}
-                onDelegateTask={onDelegateTask}
-                onReuseTask={onReuseTask}
-                onStopTask={onStopBot}
-                onRemoveTask={onRemoveBot}
-                onRespondApproval={onRespondBotApproval}
-              />
-            ) : rightPane === 'review' ? (
-              <div className="flex h-full flex-col bg-white dark:bg-[#09090B]">
-                <div className="flex shrink-0 items-center justify-between gap-2 border-b border-black/[0.05] px-3 py-2 dark:border-white/[0.06]">
-                  <div className="flex min-w-0 items-center gap-1.5">
-                    {diffSummary?.branch ? (
-                      <span className="truncate rounded bg-black/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-neutral-600 dark:bg-white/[0.06] dark:text-neutral-300">
-                        {diffSummary.branch}
-                      </span>
-                    ) : (
-                      <span className="text-[11px] text-neutral-500">
-                        Workspace changes
-                      </span>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    disabled={diffLoading}
-                    onClick={() => void loadReviewData()}
-                    className="flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-900 disabled:opacity-50 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
-                    title="Refresh diff & visual trace"
-                  >
-                    <RefreshCw
-                      className={`h-3 w-3 ${diffLoading ? 'animate-spin' : ''}`}
-                    />
-                    Refresh
-                  </button>
-                </div>
-
-                <div className="flex-1 overflow-y-auto p-3">
-                  {traceFrames.length > 0 && (
-                    <div className="mb-4 overflow-hidden rounded-xl border border-black/[0.08] bg-[#FAFAFA] dark:border-white/[0.08] dark:bg-[#121216]">
-                      <div className="flex items-center justify-between border-b border-black/[0.06] px-3 py-1.5 dark:border-white/[0.06]">
-                        <span className="flex items-center gap-1.5 text-[11px] font-medium text-neutral-700 dark:text-neutral-300">
-                          <Film className="h-3.5 w-3.5 text-neutral-500" />
-                          Visual Trace ({traceIdx + 1}/{traceFrames.length})
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => setTracePlaying((p) => !p)}
-                          className="flex items-center gap-1 rounded-md border border-black/[0.08] bg-white px-2 py-0.5 text-[10px] font-medium text-neutral-700 hover:bg-neutral-50 dark:border-white/[0.1] dark:bg-white/[0.06] dark:text-neutral-200"
-                        >
-                          {tracePlaying ? (
-                            <>
-                              <Pause className="h-2.5 w-2.5" /> Pause
-                            </>
-                          ) : (
-                            <>
-                              <Play className="h-2.5 w-2.5" /> Replay
-                            </>
-                          )}
-                        </button>
-                      </div>
-                      <div className="bg-neutral-100 dark:bg-black">
-                        <img
-                          src={`data:${traceFrames[traceIdx].mime};base64,${traceFrames[traceIdx].data_base64}`}
-                          alt="Visual trace frame"
-                          className="max-h-52 w-full object-contain"
-                        />
-                      </div>
-                      {traceFrames.length > 1 && (
-                        <div className="px-3 py-2">
-                          <input
-                            type="range"
-                            min={0}
-                            max={traceFrames.length - 1}
-                            value={traceIdx}
-                            onChange={(e) => {
-                              setTracePlaying(false)
-                              setTraceIdx(Number(e.target.value))
-                            }}
-                            className="w-full accent-neutral-900 dark:accent-neutral-100"
-                          />
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {diffLoading ? (
-                    <p className="text-xs text-neutral-500">
-                      Inspecting changes…
-                    </p>
-                  ) : !diffSummary || !diffSummary.has_changes ? (
-                    <p className="text-xs text-neutral-500">
-                      No file changes detected in this Bot&apos;s workspace yet.
-                    </p>
-                  ) : (
-                    <div className="flex flex-col gap-3">
-                      <div className="flex flex-col gap-1">
-                        {diffSummary.files.map((f) => (
-                          <div
-                            key={f.path}
-                            className="flex items-center justify-between rounded-lg border border-black/[0.06] bg-[#FAFAFA] px-2.5 py-1.5 text-[11px] dark:border-white/[0.08] dark:bg-[#121216]"
-                          >
-                            <span className="truncate font-mono text-neutral-800 dark:text-neutral-200">
-                              {f.path}
-                            </span>
-                            <span className="ml-3 shrink-0 font-mono text-[10px]">
-                              <span className="text-emerald-600 dark:text-emerald-400">
-                                +{f.additions}
-                              </span>{' '}
-                              <span className="text-rose-600 dark:text-rose-400">
-                                -{f.deletions}
-                              </span>
-                            </span>
-                          </div>
-                        ))}
-                      </div>
-
-                      {diffSummary.unified_diff && (
-                        <DiffViewer
-                          unifiedDiff={diffSummary.unified_diff}
-                          onSubmitComment={onSendDiffComment}
-                          onOpenFile={(p) => openFileTab(p, true)}
-                        />
-                      )}
-                    </div>
-                  )}
-
-                  {verifyResult && (
-                    <div
-                      className={`mt-3 rounded-xl border p-2.5 text-xs ${
-                        verifyResult.passed
-                          ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-200'
-                          : 'border-rose-300 bg-rose-50 text-rose-800 dark:border-rose-500/40 dark:bg-rose-500/10 dark:text-rose-200'
-                      }`}
-                    >
-                      <div className="font-medium">
-                        {!verifyResult.ran
-                          ? 'Verify Hooks'
-                          : verifyResult.passed
-                            ? `Verify passed (${verifyResult.commands.join(', ')})`
-                            : `Verify failed — sent to Bot to self-heal`}
-                      </div>
-                      {verifyResult.output && (
-                        <pre className="mt-1.5 max-h-36 overflow-auto whitespace-pre-wrap font-mono text-[11px] opacity-90">
-                          {verifyResult.output}
-                        </pre>
-                      )}
-                    </div>
-                  )}
-
-                  {prResult && (
-                    <div
-                      className={`mt-3 rounded-xl border p-2.5 text-xs ${
-                        prResult.created
-                          ? 'border-violet-300 bg-violet-50 text-violet-900 dark:border-violet-500/40 dark:bg-violet-500/10 dark:text-violet-200'
-                          : 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200'
-                      }`}
-                    >
-                      <div>{prResult.message}</div>
-                      {prResult.url && (
-                        <a
-                          href={prResult.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="mt-1 inline-flex items-center gap-1 font-medium underline"
-                        >
-                          <ExternalLink className="h-3 w-3" />
-                          Open Pull Request
-                        </a>
-                      )}
-                    </div>
-                  )}
-
-                  {mergeResult && (
-                    <div
-                      className={`mt-3 rounded-xl border p-2.5 text-xs ${
-                        mergeResult.merged
-                          ? 'border-emerald-300 bg-emerald-50 text-emerald-800 dark:border-emerald-500/40 dark:bg-emerald-500/10 dark:text-emerald-200'
-                          : 'border-amber-300 bg-amber-50 text-amber-800 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200'
-                      }`}
-                    >
-                      {mergeResult.message}
-                    </div>
-                  )}
-                </div>
-
-                <div className="flex shrink-0 items-center justify-end gap-2 border-t border-black/[0.06] px-3 py-2.5 dark:border-white/[0.08]">
-                  <button
-                    type="button"
-                    disabled={prBusy || !diffSummary?.has_changes}
-                    onClick={() => void handleCreatePr()}
-                    className="flex items-center gap-1.5 rounded-lg border border-black/[0.1] bg-white px-2.5 py-1.5 text-xs font-medium text-neutral-700 hover:border-black/25 hover:text-neutral-950 disabled:opacity-40 dark:border-white/[0.12] dark:bg-[#141417] dark:text-neutral-200"
-                  >
-                    <GitPullRequest className="h-3.5 w-3.5" />
-                    {prBusy ? 'Creating PR…' : 'Create PR'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={mergeBusy || !diffSummary?.has_changes}
-                    onClick={() => void handleMerge()}
-                    className="flex items-center gap-1.5 rounded-lg bg-neutral-950 px-3 py-1.5 text-xs font-medium text-white shadow-xs hover:bg-neutral-800 disabled:opacity-40 dark:bg-neutral-100 dark:text-neutral-950 dark:hover:bg-white"
-                  >
-                    <GitMerge className="h-3.5 w-3.5" />
-                    {mergeBusy ? 'Merging…' : 'Merge to Main'}
-                  </button>
-                </div>
-              </div>
-            ) : rightPane === 'preview' ? (
-              <>
-                <div className="flex h-10 shrink-0 items-center gap-2 border-b border-slate-200/80 bg-white px-3 dark:border-white/10 dark:bg-slate-900/70">
-                  <form
-                    onSubmit={handleUrlSubmit}
-                    className="flex min-w-0 flex-1 items-center gap-1.5 rounded-lg border border-slate-200/90 bg-[#FAFAFA] px-2 py-1 dark:border-white/10 dark:bg-slate-950/80"
-                  >
-                    <Globe className="h-3 w-3 shrink-0 text-slate-400" />
-                    <input
-                      value={urlInput}
-                      onChange={(e) => setUrlInput(e.target.value)}
-                      placeholder="http://localhost:5173"
-                      className="w-full bg-transparent text-[11px] text-slate-800 placeholder:text-slate-400 focus:outline-none dark:text-slate-200"
-                    />
-                  </form>
-
-                  <div className="flex shrink-0 items-center rounded-md border border-slate-200/90 bg-[#FAFAFA] p-0.5 text-[10px] dark:border-white/10 dark:bg-slate-900">
-                    <button
-                      type="button"
-                      onClick={() => setInteractMode('interact')}
-                      title="Forward clicks & wheel to page (hold Alt + wheel to scroll panel)"
-                      className={`flex items-center gap-1 rounded px-1.5 py-0.5 ${
-                        interactMode === 'interact'
-                          ? 'bg-white font-medium text-neutral-900 dark:text-neutral-100 shadow-2xs dark:bg-white/10 dark:text-white'
-                          : 'text-slate-500'
-                      }`}
-                    >
-                      <MousePointerClick className="h-2.5 w-2.5" />
-                      Click
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setInteractMode('annotate')}
-                      title="Draw visual annotations (wheel scrolls preview panel)"
-                      className={`flex items-center gap-1 rounded px-1.5 py-0.5 ${
-                        interactMode === 'annotate'
-                          ? 'bg-neutral-950 dark:bg-neutral-100 dark:text-neutral-950 font-medium text-white'
-                          : 'text-slate-500'
-                      }`}
-                    >
-                      <Crosshair className="h-2.5 w-2.5" />
-                      Draw
-                    </button>
-                  </div>
-
-                  {viewportFrame && (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setPreviewScale((s) => (s === 'fit' ? 'actual' : 'fit'))
-                      }
-                      className="shrink-0 rounded-md border border-slate-200/90 bg-[#FAFAFA] px-1.5 py-0.5 font-mono text-[10px] text-slate-600 transition-colors hover:bg-slate-100 hover:text-slate-900 dark:border-white/10 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-white/10"
-                      title="Toggle between Fit-to-pane and scrollable 100% viewport"
-                    >
-                      {previewScale === 'fit' ? 'Fit' : '100%'}
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (bot.cdp_connected) {
-                        onBrowserInteract({ action: 'reload' })
-                      } else {
-                        setReloadKey((k) => k + 1)
-                      }
-                    }}
-                    className="rounded-md p-1 text-zinc-500 hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-white/5"
-                    title="Reload preview"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" />
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setRightPane('hidden')}
-                    className="rounded-md p-1 text-zinc-400 hover:bg-zinc-100 hover:text-zinc-800 dark:hover:bg-white/5"
-                    title="Hide right panel"
-                  >
-                    <PanelRightClose className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-
-                <div
-                  ref={viewportRef}
-                  tabIndex={0}
-                  onKeyDown={handleCdpKeyDown}
-                  className={`relative flex min-h-0 flex-1 overflow-auto bg-zinc-100 outline-none dark:bg-[#09090B] ${
-                    previewScale === 'actual' && viewportFrame
-                      ? 'items-start justify-start p-3'
-                      : 'items-center justify-center'
-                  }`}
-                >
-                  {viewportFrame ? (
-                    <div
-                      className={
-                        previewScale === 'actual'
-                          ? 'relative aspect-[16/10] w-[1024px] shrink-0'
-                          : 'relative aspect-[16/10] max-h-full w-full'
-                      }
-                    >
-                      <img
-                        src={viewportFrame}
-                        alt={`${bot.name} CDP viewport`}
-                        onClick={handleCdpClick}
-                        onWheel={handleCdpWheel}
-                        draggable={false}
-                        className={`h-full w-full select-none object-fill ${
-                          interactMode === 'interact'
-                            ? 'cursor-pointer'
-                            : 'cursor-crosshair'
-                        }`}
-                      />
-                      <AnnotationCanvas
-                        active={interactMode === 'annotate'}
-                        annotations={bot.annotations}
-                        botHighlights={bot.bot_highlights ?? []}
-                        onClearHighlights={onClearHighlights}
-                        onSubmit={(rect, note) =>
-                          onSendAnnotation(rect, note, bot.preview_url)
-                        }
-                      />
-                    </div>
-                  ) : hasLiveUrl ? (
-                    <div className="relative h-full w-full min-h-[320px]">
-                      <iframe
-                        key={`${bot.preview_url}-${reloadKey}`}
-                        src={bot.preview_url}
-                        title={bot.name}
-                        className="h-full w-full border-0 bg-white"
-                      />
-                      <AnnotationCanvas
-                        active={interactMode === 'annotate'}
-                        annotations={bot.annotations}
-                        botHighlights={bot.bot_highlights ?? []}
-                        onClearHighlights={onClearHighlights}
-                        onSubmit={(rect, note) =>
-                          onSendAnnotation(rect, note, bot.preview_url)
-                        }
-                      />
-                    </div>
-                  ) : (
-                    <div className="flex flex-col items-center justify-center gap-2 px-6 text-center text-zinc-400">
-                      <Globe className="h-8 w-8 opacity-40" />
-                      <p className="text-xs font-medium text-zinc-600 dark:text-zinc-300">
-                        Attach a Live Preview URL
-                      </p>
-                      <p className="max-w-xs text-[11px] text-zinc-500">
-                        Enter your local dev server URL above (e.g.{' '}
-                        <code>http://localhost:5173</code>) to inspect and draw
-                        visual annotations straight into the AI chat.
-                      </p>
-                    </div>
-                  )}
-                </div>
-              </>
-            ) : rightPane === 'terminal' ? (
-              <div className="relative flex h-full min-h-0 flex-1 flex-col bg-[#0A0A0C]">
-                <TerminalPane
-                  log={terminalLog}
-                  theme={theme}
-                  onInput={onSendTerminalInput}
-                  onResize={onResizeTerminal}
-                />
-              </div>
-            ) : (
-              <div className="relative flex h-full flex-col">
-                <CodeWorkspace
-                  botId={bot.id}
-                  theme={theme}
-                  maximized={inspectorMaximized}
-                  requestedFile={requestedCodeFile}
-                  requestedSidebarMode={requestedSidebarMode}
-                  requestedQuickOpenSeq={requestedQuickOpenSeq}
-                  hideInternalTabs
-                  onDirtyPathsChange={(paths) =>
-                    setDirtyFilePathsByBot((prev) => ({
-                      ...prev,
-                      [bot.id]: paths
-                    }))
-                  }
-                  onFetchTree={fetchFileTreeCached}
-                  onReadFile={onReadFile}
-                  onWriteFile={onWriteFile}
-                  onDeleteFile={onDeleteFile}
-                  onRenameFile={onRenameFile}
-                  onCreateDir={onCreateDir}
-                  onSearchFiles={onSearchFiles}
-                  onFileOpened={(p) => openFileTab(p, false)}
-                />
-              </div>
-            )}
-            </React.Suspense>
-            </ErrorBoundary>
-            </div>
-          </aside>
-        )}
+        {/* RIGHT COLLAPSIBLE INSPECTOR (Declarative Registry Shell) */}
+        <InspectorShell
+          splitContainerRef={splitContainerRef}
+          rightPane={rightPane}
+          inspectorMaximized={inspectorMaximized}
+          leftSidebarOpen={leftSidebarOpen}
+          isMacDesktop={isMacDesktop}
+          botNodeId={botNodeId}
+          dynamicTabs={dynamicTabs}
+          activeFileTabPath={activeFileTabPath}
+          dirtyFilePathSet={dirtyFilePathSet}
+          launcherNodeId={launcherNodeId}
+          setLauncherNodeId={setLauncherNodeId}
+          onSelectPane={setRightPane}
+          onCloseTab={closeTab}
+          onReorderTab={reorderTab}
+          onToggleMaximize={() => setInspectorMaximized((v) => !v)}
+          launcherActions={inspectorLauncherActions}
+          panelContext={{
+            bot,
+            rootBot,
+            childTasks,
+            nodes,
+            runtimes,
+            theme,
+            inspectorMaximized,
+            setRightPane,
+            openFileTab,
+            onSelectBot,
+            onDelegateTask,
+            onReuseTask,
+            onStopBot,
+            onRemoveBot,
+            onRespondBotApproval,
+            memoryRevision,
+            onFetchBotMemory,
+            onSaveBotMemoryFile,
+            onDeleteBotMemoryFile,
+            onTriggerBotMemoryTidy,
+            onFetchBotMemoryHistory,
+            onUndoBotMemory,
+            onUpdateModel,
+            onUpdateModelConfig,
+            onUpdateSandbox,
+            onUpdateCoordinatorMode,
+            onSetPreviewUrl,
+            onCompact,
+            onOpenBotMemorySettings,
+            diffSummary,
+            diffLoading,
+            traceFrames,
+            traceIdx,
+            tracePlaying,
+            setTraceIdx,
+            setTracePlaying,
+            verifyResult,
+            prResult,
+            prBusy,
+            mergeResult,
+            mergeBusy,
+            onRefreshReview: loadReviewData,
+            onSendDiffComment,
+            onCreatePr: handleCreatePr,
+            onMerge: handleMerge,
+            urlInput,
+            setUrlInput,
+            handleUrlSubmit,
+            interactMode,
+            setInteractMode,
+            previewScale,
+            setPreviewScale,
+            reloadKey,
+            setReloadKey,
+            viewportFrame,
+            viewportRef,
+            hasLiveUrl: Boolean(hasLiveUrl),
+            handleCdpClick,
+            handleCdpWheel,
+            handleCdpKeyDown,
+            onBrowserInteract,
+            onClearHighlights,
+            onSendAnnotation,
+            terminalLog,
+            onSendTerminalInput,
+            onResizeTerminal,
+            requestedCodeFile,
+            requestedSidebarMode,
+            requestedQuickOpenSeq,
+            onDirtyPathsChange: setDirtyFilePaths,
+            onFetchFileTree: fetchFileTreeCached,
+            onReadFile,
+            onWriteFile,
+            onDeleteFile,
+            onRenameFile,
+            onCreateDir,
+            onSearchFiles
+          } satisfies InspectorPanelContext}
+        />
     </div>
   )
 }

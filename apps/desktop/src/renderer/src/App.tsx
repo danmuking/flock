@@ -1184,6 +1184,8 @@ export const App: React.FC = () => {
               }}
               onToggleTheme={handleToggleTheme}
               onEnterHud={handleEnterHud}
+              onOpenInspectorPanel={handleChangeRightPane}
+              onToggleInspector={toggleRightSidebar}
               onRespondApproval={respondApproval}
               onVerifyBot={(id) => void verifyBot(id, true)}
               onCreatePr={(id) => void createPr(id)}

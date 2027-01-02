@@ -727,6 +727,15 @@ declare global {
         nodeId?: string
       }) => Promise<void>
       onWindowActivity?: (cb: (active: boolean) => void) => () => void
+      openFileWindow?: (opts: {
+        botId: string
+        path: string
+        title?: string
+        mode?: 'preview' | 'code'
+        theme?: 'light' | 'dark'
+      }) => Promise<{ opened: boolean; reused?: boolean }>
+      toggleWindowFullscreen?: () => Promise<boolean>
+      onWindowFullscreen?: (cb: (fullscreen: boolean) => void) => () => void
     }
   }
 }

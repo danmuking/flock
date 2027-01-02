@@ -9,6 +9,7 @@ import {
   GitPullRequest,
   Minimize2,
   Moon,
+  PanelRight,
   PauseCircle,
   Plus,
   Search,
@@ -19,6 +20,7 @@ import {
   X
 } from 'lucide-react'
 import type { BotState } from '../types/protocol'
+import { INSPECTOR_PANELS, type InspectorPanelId } from './inspector'
 
 interface CommandPaletteProps {
   open: boolean
@@ -34,6 +36,8 @@ interface CommandPaletteProps {
   onOpenSettings: () => void
   onToggleTheme: () => void
   onEnterHud: () => void
+  onOpenInspectorPanel?: (panelId: InspectorPanelId) => void
+  onToggleInspector?: () => void
   onRespondApproval: (botId: string, approve: boolean) => void
   onVerifyBot: (botId: string) => void
   onCreatePr: (botId: string) => void
@@ -65,6 +69,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onOpenSettings,
   onToggleTheme,
   onEnterHud,
+  onOpenInspectorPanel,
+  onToggleInspector,
   onRespondApproval,
   onVerifyBot,
   onCreatePr,
@@ -161,6 +167,33 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           run: () => onStopBot(focusedBot.id)
         }
       )
+    }
+
+    // Inspector panels (generated from declarative registry)
+    if (focusedBot && (onOpenInspectorPanel || onToggleInspector)) {
+      if (onToggleInspector) {
+        list.push({
+          id: 'inspector-toggle',
+          group: 'Inspector',
+          label: 'Toggle Right Sidebar',
+          hint: '⌘\\',
+          icon: <PanelRight className="h-3.5 w-3.5 opacity-70" />,
+          run: onToggleInspector
+        })
+      }
+      if (onOpenInspectorPanel) {
+        for (const panel of INSPECTOR_PANELS) {
+          const Icon = panel.icon
+          list.push({
+            id: `inspector-${panel.id}`,
+            group: 'Inspector',
+            label: `Open Inspector: ${panel.label}`,
+            hint: panel.pinned ? 'Pinned' : 'Panel',
+            icon: <Icon className="h-3.5 w-3.5 opacity-70" />,
+            run: () => onOpenInspectorPanel(panel.id)
+          })
+        }
+      }
     }
 
     // Switch to any Bot
@@ -266,6 +299,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onOpenSettings,
     onToggleTheme,
     onEnterHud,
+    onOpenInspectorPanel,
+    onToggleInspector,
     onRespondApproval,
     onVerifyBot,
     onCreatePr,

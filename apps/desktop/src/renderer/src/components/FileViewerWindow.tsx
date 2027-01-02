@@ -31,6 +31,7 @@ import {
   getLanguageLabel,
   loadLanguageExtension
 } from './code-workspace/langLoader'
+import { isGeneratingFileError, subscribeFileSaved } from '../utils/fileSync'
 const SERVER_URL_KEY = 'flock:server_url'
 const AUTH_TOKEN_KEY = 'flock:auth_token'
 const THEME_STORAGE_KEY = 'flock:theme'
@@ -183,6 +184,29 @@ export const FileViewerWindow: React.FC = () => {
   useEffect(() => {
     void loadFile()
   }, [loadFile])
+
+  // Keep popped-out viewer live in sync when the same file is saved in the main window.
+  useEffect(() => {
+    if (!botId || !path) return
+    return subscribeFileSaved(botId, path, () => {
+      void loadFile()
+    })
+  }, [botId, path, loadFile])
+
+  // Gently poll when a newly dispatched file has not landed on disk yet (max 20 tries = ~60s).
+  useEffect(() => {
+    if (loading || file || !isGeneratingFileError(error)) return
+    let attempts = 0
+    const timer = window.setInterval(() => {
+      attempts += 1
+      if (attempts > 20) {
+        window.clearInterval(timer)
+        return
+      }
+      void loadFile()
+    }, 3000)
+    return () => window.clearInterval(timer)
+  }, [loading, file, error, loadFile])
 
   const fileKind = file?.kind ?? 'text'
   const isBinaryPreview = fileKind !== 'text'

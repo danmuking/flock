@@ -74,6 +74,7 @@ import { McpSettingsPanel } from './McpSettingsPanel'
 interface DaemonSettingsInfo {
   max_concurrency: number
   idle_hibernate_minutes: number
+  acp_idle_timeout_secs?: number
   chrome_available: boolean
   version: string
   auth_required?: boolean
@@ -114,6 +115,7 @@ interface SettingsPageProps {
   onUpdateDaemonSettings: (patch: {
     max_concurrency?: number
     idle_hibernate_minutes?: number
+    acp_idle_timeout_secs?: number
   }) => Promise<DaemonSettingsInfo>
   onFetchMcpServers: () => Promise<McpServerConfig[]>
   onCreateMcpServer: (req: CreateMcpServerRequest) => Promise<McpServerConfig>
@@ -580,6 +582,18 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
     try {
       const updated = await onUpdateDaemonSettings({
         idle_hibernate_minutes: minutes
+      })
+      setDaemonInfo(updated)
+    } finally {
+      setSavingConcurrency(false)
+    }
+  }
+
+  const handleAcpIdleTimeoutChange = async (secs: number) => {
+    setSavingConcurrency(true)
+    try {
+      const updated = await onUpdateDaemonSettings({
+        acp_idle_timeout_secs: secs
       })
       setDaemonInfo(updated)
     } finally {
@@ -2233,6 +2247,32 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({
                                 <option value={480}>8 hours</option>
                                 <option value={1440}>24 hours</option>
                                 <option value={0}>Never</option>
+                              </select>
+                            }
+                          />
+
+                          <SettingRow
+                            title="ACP Stall Timeout"
+                            description="Terminate an active CLI/ACP turn if no streaming output arrives within this window."
+                            control={
+                              <select
+                                aria-label="ACP Stall Timeout"
+                                disabled={!connected || savingConcurrency}
+                                value={daemonInfo?.acp_idle_timeout_secs ?? 600}
+                                onChange={(e) =>
+                                  void handleAcpIdleTimeoutChange(
+                                    Number(e.target.value)
+                                  )
+                                }
+                                className="rounded-lg border border-black/[0.09] bg-white px-2.5 py-1.5 text-xs font-medium text-neutral-800 outline-none hover:border-black/20 disabled:opacity-40 dark:border-white/[0.09] dark:bg-[#0B0B0E] dark:text-neutral-200 dark:hover:border-white/20"
+                              >
+                                <option value={180}>3 min</option>
+                                <option value={300}>5 min</option>
+                                <option value={600}>10 min (default)</option>
+                                <option value={900}>15 min</option>
+                                <option value={1200}>20 min</option>
+                                <option value={1800}>30 min</option>
+                                <option value={3600}>60 min</option>
                               </select>
                             }
                           />

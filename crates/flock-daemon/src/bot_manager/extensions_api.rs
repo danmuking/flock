@@ -9,6 +9,27 @@ impl BotManager {
         servers
     }
 
+    /// Returns MCP servers for internal runtime/ACP/probe execution.
+    /// Injects the daemon access token into built-in `flock-core` so authenticated
+    /// Hubs do not return 401 during CLI MCP initialization. Never expose this via REST.
+    pub fn list_mcp_servers_for_runtime(&self) -> Vec<crate::extensions::McpServerConfig> {
+        let mut servers = self.list_mcp_servers();
+        let token = self
+            .daemon_auth_token
+            .lock()
+            .ok()
+            .and_then(|g| g.clone());
+        if let Some(tok) = token {
+            if let Some(builtin) = servers.iter_mut().find(|s| s.id == "builtin-flock-mcp") {
+                builtin
+                    .headers
+                    .entry("Authorization".to_string())
+                    .or_insert_with(|| format!("Bearer {tok}"));
+            }
+        }
+        servers
+    }
+
     pub fn create_mcp_server(
         &self,
         req: crate::extensions::CreateMcpServerRequest,
@@ -124,7 +145,7 @@ impl BotManager {
         &self,
         id: &str,
     ) -> Result<crate::extensions::McpProbeResult, String> {
-        let servers = self.list_mcp_servers();
+        let servers = self.list_mcp_servers_for_runtime();
         let srv = servers
             .into_iter()
             .find(|s| s.id == id)

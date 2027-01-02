@@ -1329,6 +1329,7 @@ export function useDaemon() {
     return (await res.json()) as {
       max_concurrency: number
       idle_hibernate_minutes: number
+      acp_idle_timeout_secs?: number
       chrome_available: boolean
       version: string
       auth_required?: boolean
@@ -1337,7 +1338,11 @@ export function useDaemon() {
   }, [apiFetch])
 
   const updateDaemonSettings = useCallback(
-    async (patch: { max_concurrency?: number; idle_hibernate_minutes?: number }) => {
+    async (patch: {
+      max_concurrency?: number
+      idle_hibernate_minutes?: number
+      acp_idle_timeout_secs?: number
+    }) => {
       const res = await apiFetch('/api/settings', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -1347,6 +1352,7 @@ export function useDaemon() {
       return (await res.json()) as {
         max_concurrency: number
         idle_hibernate_minutes: number
+        acp_idle_timeout_secs?: number
         chrome_available: boolean
         version: string
         auth_required?: boolean

@@ -97,6 +97,10 @@ pub struct BotManager {
     /// Minutes an idle, settled Bot retains its live ACP/PTY subprocess (default 30, 0 = never).
     /// Matches Orca's `DEFAULT_NATIVE_CHAT_IDLE_STOP_MINUTES = 30`.
     idle_hibernate_minutes: Arc<AtomicUsize>,
+    /// Seconds an active ACP turn may produce no streaming output before watchdog termination (default 600, clamped 60..=3600).
+    acp_idle_timeout_secs: Arc<AtomicUsize>,
+    /// Optional Hub access token injected into built-in `flock-core` MCP calls (never returned via REST).
+    daemon_auth_token: Arc<StdMutex<Option<String>>>,
     /// Lease-counted shared ACP server pool (Orca-aligned, 60s idle stop).
     acp_pool: crate::acp_pool::AcpSharedServerPool,
     /// Bounded warm sidecar pool for short tool-free tasks (max 2 workers, 5m idle, circuit breaker).
@@ -198,6 +202,19 @@ impl BotManager {
                     .and_then(|v| v.trim().parse::<usize>().ok())
             })
             .unwrap_or(Self::DEFAULT_IDLE_HIBERNATE_MINUTES);
+        let persisted_acp_timeout = storage
+            .get_app_setting("acp_idle_timeout_secs")
+            .ok()
+            .flatten()
+            .and_then(|v| v.trim().parse::<usize>().ok());
+        let acp_idle_timeout_secs = persisted_acp_timeout
+            .or_else(|| {
+                std::env::var("FLOCK_ACP_IDLE_TIMEOUT_SECS")
+                    .ok()
+                    .and_then(|v| v.trim().parse::<usize>().ok())
+            })
+            .unwrap_or(Self::DEFAULT_ACP_IDLE_TIMEOUT_SECS)
+            .clamp(Self::MIN_ACP_IDLE_TIMEOUT_SECS, Self::MAX_ACP_IDLE_TIMEOUT_SECS);
         let memory = crate::bot_memory::BotMemoryManager::new(storage.clone(), events.clone());
         Self {
             bots: Arc::new(RwLock::new(initial_map)),
@@ -206,6 +223,8 @@ impl BotManager {
             daemon_port,
             max_concurrency: Arc::new(AtomicUsize::new(max_concurrency.max(1))),
             idle_hibernate_minutes: Arc::new(AtomicUsize::new(idle_hibernate_minutes)),
+            acp_idle_timeout_secs: Arc::new(AtomicUsize::new(acp_idle_timeout_secs)),
+            daemon_auth_token: Arc::new(StdMutex::new(None)),
             acp_pool: crate::acp_pool::AcpSharedServerPool::default(),
             warm_sidecar_pool: crate::acp_pool::AcpWarmSidecarPool::default(),
             viewed_counts: Arc::new(StdMutex::new(HashMap::new())),
@@ -213,6 +232,29 @@ impl BotManager {
             memory,
             relay: Arc::new(RwLock::new(None)),
         }
+    }
+
+    pub const DEFAULT_ACP_IDLE_TIMEOUT_SECS: usize = 600;
+    pub const MIN_ACP_IDLE_TIMEOUT_SECS: usize = 60;
+    pub const MAX_ACP_IDLE_TIMEOUT_SECS: usize = 3600;
+
+    pub fn set_daemon_auth_token(&self, token: Option<String>) {
+        let normalized = token.map(|t| t.trim().to_string()).filter(|t| !t.is_empty());
+        if let Ok(mut guard) = self.daemon_auth_token.lock() {
+            *guard = normalized;
+        }
+    }
+
+    pub fn acp_idle_timeout_secs(&self) -> usize {
+        self.acp_idle_timeout_secs.load(Ordering::Relaxed)
+    }
+
+    pub fn set_acp_idle_timeout_secs(&self, secs: usize) {
+        let clamped = secs.clamp(Self::MIN_ACP_IDLE_TIMEOUT_SECS, Self::MAX_ACP_IDLE_TIMEOUT_SECS);
+        self.acp_idle_timeout_secs.store(clamped, Ordering::Relaxed);
+        let _ = self
+            .storage
+            .set_app_setting("acp_idle_timeout_secs", &clamped.to_string());
     }
 
     pub async fn set_orchestration_relay(
@@ -383,7 +425,7 @@ impl BotManager {
             )
         };
 
-        let all_mcp = self.list_mcp_servers();
+        let all_mcp = self.list_mcp_servers_for_runtime();
         let filtered_mcp = crate::extensions::filter_host_mcp_servers_for_runtime(
             &all_mcp, &runtime, &workdir,
         );
@@ -497,7 +539,7 @@ impl BotManager {
                 .map(str::trim)
                 .filter(|id| !id.is_empty())
                 .and_then(|id| list.iter().position(|b| b.id == id))
-                .or_else(|| if list.is_empty() { None } else { Some(0) });
+                .or(if list.is_empty() { None } else { Some(0) });
 
             let mut needs_db: Option<(usize, String)> = None;
             if let Some(idx) = target_idx {
@@ -1215,7 +1257,7 @@ impl BotManager {
             }
         }
 
-        // Sync enabled MCP servers into worktree `.flock/mcp.json`
+        // Sync enabled MCP servers into worktree `.flock/mcp.json` (never write auth tokens to disk)
         let mcp_servers = self.list_mcp_servers();
         let _ = crate::extensions::write_worktree_mcp_config(&workdir, &mcp_servers);
 
@@ -1458,12 +1500,17 @@ impl BotManager {
     ) {
         let manager = self.clone();
         tokio::spawn(async move {
-            // 0. Resolve Orca-aligned anti-shadowed MCP servers and compute digest
-            let all_mcp = manager.list_mcp_servers();
+            // 0. Resolve Orca-aligned anti-shadowed MCP servers and compute digest.
+            // Keep `.flock/mcp.json` on disk secret-free; inject auth token only in-memory for ACP.
+            let disk_mcp = manager.list_mcp_servers();
+            let disk_filtered = crate::extensions::filter_host_mcp_servers_for_runtime(
+                &disk_mcp, &runtime, &workdir,
+            );
+            let _ = crate::extensions::write_worktree_mcp_config(&workdir, &disk_filtered);
+            let all_mcp = manager.list_mcp_servers_for_runtime();
             let filtered_mcp = crate::extensions::filter_host_mcp_servers_for_runtime(
                 &all_mcp, &runtime, &workdir,
             );
-            let _ = crate::extensions::write_worktree_mcp_config(&workdir, &filtered_mcp);
             let current_mcp_digest = crate::extensions::compute_mcp_digest(&filtered_mcp);
 
             // 0.5 If a background prewarm_bot is already connecting this Bot's ACP session,
@@ -1571,15 +1618,26 @@ impl BotManager {
                         }
                         if err.starts_with("ACP_MODEL_ERROR:") {
                             let clean = err.trim_start_matches("ACP_MODEL_ERROR:").trim();
+                            let queued_count = {
+                                let map = manager.bots.read().await;
+                                map.get(&bot_id)
+                                    .map(|e| e.state.queued_prompts.len())
+                                    .unwrap_or(0)
+                            };
                             warn!(
-                                "ACP model selection rejected for {:?} (bot {}): {}",
-                                runtime, bot_id, clean
+                                "ACP model selection rejected for {:?} (bot {}, queued={}): {}",
+                                runtime, bot_id, queued_count, clean
                             );
+                            let queue_note = if queued_count > 0 {
+                                format!(" ({queued_count} queued message(s) remain paused — switch to a supported model and resend or clear queue)")
+                            } else {
+                                String::new()
+                            };
                             manager
                                 .push_step(
                                     &bot_id,
                                     "error",
-                                    format!("Model switch rejected by ACP: {clean}"),
+                                    format!("Model switch rejected by ACP: {clean}{queue_note}"),
                                     Some(BotStatus::Error),
                                     Some(format!("Model error: {}", truncate(clean, 80))),
                                 )
@@ -1657,7 +1715,8 @@ impl BotManager {
                 .checked_sub(std::time::Duration::from_millis(200))
                 .unwrap_or_else(std::time::Instant::now);
             let mut turn_result: Option<Result<serde_json::Value, String>> = None;
-            let acp_idle_timeout = std::time::Duration::from_secs(600);
+            let acp_idle_timeout =
+                std::time::Duration::from_secs(manager.acp_idle_timeout_secs() as u64);
             let idle_sleep = tokio::time::sleep(acp_idle_timeout);
             tokio::pin!(idle_sleep);
 

@@ -53,6 +53,7 @@ import {
   getLanguageLabel,
   loadLanguageExtension
 } from './code-workspace/langLoader'
+import { isGeneratingFileError, notifyFileSaved } from '../utils/fileSync'
 
 interface CodeWorkspaceProps {
   botId: string
@@ -535,6 +536,7 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
         })
       }
       setJustSaved(true)
+      notifyFileSaved(botId, targetPath)
       void loadTree(true)
       window.setTimeout(() => setJustSaved(false), 1500)
     } catch (err) {
@@ -542,7 +544,7 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
     } finally {
       setSaving(false)
     }
-  }, [activeFileKind, activeMimeType, activePath, content, isBinaryPreview, isDirty, loadTree, onWriteFile, saving, viewMode])
+  }, [activeFileKind, activeMimeType, activePath, botId, content, isBinaryPreview, isDirty, loadTree, onWriteFile, saving, viewMode])
 
   useEffect(() => {
     if (!autoSave || !activePath || isBinaryPreview || !isDirty || saving || loadingFile) {
@@ -553,6 +555,23 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
     }, 800)
     return () => window.clearTimeout(timer)
   }, [autoSave, activePath, content, isBinaryPreview, isDirty, saving, loadingFile, handleSave])
+
+  // Auto-retry missing/generating files (e.g. clicked while a worker Bot is still writing `.flock/*.html`).
+  useEffect(() => {
+    if (activePath || loadingFile || !failedFilePath || !isGeneratingFileError(fileError)) {
+      return
+    }
+    let attempts = 0
+    const timer = window.setInterval(() => {
+      attempts += 1
+      if (attempts > 20) {
+        window.clearInterval(timer)
+        return
+      }
+      void openFile(failedFilePath, true)
+    }, 3000)
+    return () => window.clearInterval(timer)
+  }, [activePath, failedFilePath, fileError, loadingFile, openFile])
 
   const handleCreateFile = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -1534,6 +1553,11 @@ export const CodeWorkspace: React.FC<CodeWorkspaceProps> = React.memo(({
                 <p className="max-w-sm text-[11px] text-rose-600 dark:text-rose-300">
                   {fileError}
                 </p>
+                {isGeneratingFileError(fileError) && (
+                  <p className="text-[10.5px] text-neutral-400 dark:text-neutral-500">
+                    Auto-checking every 3s…
+                  </p>
+                )}
               </div>
               <button
                 type="button"

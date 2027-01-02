@@ -282,6 +282,7 @@ async fn main() {
     }
 
     manager.set_orchestration_relay(Arc::new(hub.clone())).await;
+    manager.set_daemon_auth_token(auth_token.clone());
     {
         let outbox_mgr = manager.clone();
         tokio::spawn(async move {
@@ -620,12 +621,14 @@ async fn workspace_info_handler(Query(q): Query<WorkspaceInfoQuery>) -> impl Int
 struct UpdateSettingsBody {
     max_concurrency: Option<usize>,
     idle_hibernate_minutes: Option<usize>,
+    acp_idle_timeout_secs: Option<usize>,
 }
 
 async fn get_settings_handler(State(state): State<AppState>) -> impl IntoResponse {
     Json(serde_json::json!({
         "max_concurrency": state.manager.max_concurrency(),
         "idle_hibernate_minutes": state.manager.idle_hibernate_minutes(),
+        "acp_idle_timeout_secs": state.manager.acp_idle_timeout_secs(),
         "acp_pool": state.manager.pool_stats(),
         "chrome_available": cdp::find_chrome_binary().is_some(),
         "version": env!("CARGO_PKG_VERSION"),
@@ -644,9 +647,13 @@ async fn update_settings_handler(
     if let Some(mins) = body.idle_hibernate_minutes {
         state.manager.set_idle_hibernate_minutes(mins);
     }
+    if let Some(secs) = body.acp_idle_timeout_secs {
+        state.manager.set_acp_idle_timeout_secs(secs);
+    }
     Json(serde_json::json!({
         "max_concurrency": state.manager.max_concurrency(),
         "idle_hibernate_minutes": state.manager.idle_hibernate_minutes(),
+        "acp_idle_timeout_secs": state.manager.acp_idle_timeout_secs(),
         "acp_pool": state.manager.pool_stats(),
         "chrome_available": cdp::find_chrome_binary().is_some(),
         "version": env!("CARGO_PKG_VERSION"),
@@ -663,6 +670,7 @@ async fn health_handler(State(state): State<AppState>) -> impl IntoResponse {
         "chrome_available": cdp::find_chrome_binary().is_some(),
         "max_concurrency": state.manager.max_concurrency(),
         "idle_hibernate_minutes": state.manager.idle_hibernate_minutes(),
+        "acp_idle_timeout_secs": state.manager.acp_idle_timeout_secs(),
         "acp_pool": state.manager.pool_stats(),
         "mcp_endpoint": "/mcp",
         "auth_required": state.auth_token.is_some(),
@@ -1675,7 +1683,15 @@ async fn handle_socket(
         .list_bots_for_snapshot(active_bot_id.as_deref(), steps_window::DEFAULT_STEPS_WINDOW_LIMIT)
         .await;
     let local_count = all_bots.len();
-    all_bots.extend(hub.list_remote_bots().await);
+    let remote_bots = hub.list_remote_bots().await;
+    all_bots.extend(remote_bots.into_iter().map(|b| {
+        let keep = match active_bot_id.as_deref() {
+            Some(aid) if aid == b.id => steps_window::DEFAULT_STEPS_WINDOW_LIMIT,
+            Some(_) => 0,
+            None => steps_window::DEFAULT_STEPS_WINDOW_LIMIT,
+        };
+        steps_window::window_bot_state(&b, keep)
+    }));
     all_bots.sort_by_key(|b| std::cmp::Reverse(b.created_at));
 
     let snapshot = ServerEvent::Snapshot {
@@ -1707,15 +1723,20 @@ async fn handle_socket(
                     Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                 }
             };
-            {
-                let filter = sub_bot_send.lock().ok().and_then(|g| g.clone());
-                if !should_forward_ws_event(&event, filter.as_deref()) {
-                    continue;
-                }
+            let active_filter = sub_bot_send.lock().ok().and_then(|g| g.clone());
+            if !should_forward_ws_event(&event, active_filter.as_deref()) {
+                continue;
             }
             let wire_event = match event {
                 ServerEvent::BotUpdated { bot } => {
-                    if bot.steps.len() > steps_window::DEFAULT_STEPS_WINDOW_LIMIT {
+                    let is_background = active_filter
+                        .as_deref()
+                        .is_some_and(|aid| aid != bot.id);
+                    if is_background && !bot.steps.is_empty() {
+                        ServerEvent::BotUpdated {
+                            bot: steps_window::window_bot_state(&bot, 0),
+                        }
+                    } else if bot.steps.len() > steps_window::DEFAULT_STEPS_WINDOW_LIMIT {
                         ServerEvent::BotUpdated {
                             bot: steps_window::window_bot_state(
                                 &bot,

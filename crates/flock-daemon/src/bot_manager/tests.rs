@@ -2213,4 +2213,53 @@ async fn cross_node_worker_done_outbox_retry_and_dedup() {
     let _ = std::fs::remove_dir_all(&tmp);
 }
 
+#[test]
+fn builtin_mcp_runtime_auth_and_acp_timeout_persistence() {
+    let tmp = std::env::temp_dir().join(format!("flock-auth-timeout-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&tmp).unwrap();
+    let db_path = tmp.join("test.db");
+
+    {
+        let storage = Arc::new(Storage::open_path(&db_path).unwrap());
+        let mgr = BotManager::new(storage, 17420);
+
+        // Default timeout is 600s; clamping enforces [60, 3600]
+        assert_eq!(mgr.acp_idle_timeout_secs(), 600);
+        mgr.set_acp_idle_timeout_secs(10);
+        assert_eq!(mgr.acp_idle_timeout_secs(), 60);
+        mgr.set_acp_idle_timeout_secs(9999);
+        assert_eq!(mgr.acp_idle_timeout_secs(), 3600);
+        mgr.set_acp_idle_timeout_secs(900);
+        assert_eq!(mgr.acp_idle_timeout_secs(), 900);
+
+        // Public REST list never leaks auth token; internal runtime list injects it on builtin-flock-mcp
+        mgr.set_daemon_auth_token(Some("secret-hub-tok".into()));
+        let public_builtin = mgr
+            .list_mcp_servers()
+            .into_iter()
+            .find(|s| s.id == "builtin-flock-mcp")
+            .unwrap();
+        assert!(!public_builtin.headers.contains_key("Authorization"));
+
+        let runtime_builtin = mgr
+            .list_mcp_servers_for_runtime()
+            .into_iter()
+            .find(|s| s.id == "builtin-flock-mcp")
+            .unwrap();
+        assert_eq!(
+            runtime_builtin.headers.get("Authorization").map(String::as_str),
+            Some("Bearer secret-hub-tok")
+        );
+    }
+
+    // Reload verifies acp_idle_timeout_secs persists across restarts
+    {
+        let storage = Arc::new(Storage::open_path(&db_path).unwrap());
+        let mgr = BotManager::new(storage, 17420);
+        assert_eq!(mgr.acp_idle_timeout_secs(), 900);
+    }
+
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
 

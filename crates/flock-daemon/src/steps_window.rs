@@ -52,14 +52,21 @@ pub fn hydrate_step_for_wire(step: &BotTimelineStep) -> BotTimelineStep {
 /// Returns a wire-safe bounded copy of `BotState` containing the latest `limit` steps,
 /// with `steps_total` and `steps_has_more` populated and oversized inline attachment
 /// `data_url`s stripped (without ever cloning steps outside the window).
+/// When `limit == 0`, returns a metadata-only copy with `steps: []` while preserving
+/// `steps_total` and `steps_has_more`.
 pub fn window_bot_state(bot: &BotState, limit: usize) -> BotState {
-    let total = bot.steps.len();
-    let keep = limit.max(1);
-    let start = total.saturating_sub(keep);
-    let windowed_steps = bot.steps[start..]
-        .iter()
-        .map(hydrate_step_for_wire)
-        .collect();
+    let total = bot.steps.len().max(bot.steps_total);
+    let (windowed_steps, steps_has_more) = if limit == 0 {
+        (Vec::new(), total > 0 || bot.steps_has_more)
+    } else {
+        let start = bot.steps.len().saturating_sub(limit);
+        let steps: Vec<BotTimelineStep> = bot.steps[start..]
+            .iter()
+            .map(hydrate_step_for_wire)
+            .collect();
+        let has_more = start > 0 || bot.steps_has_more || total > steps.len();
+        (steps, has_more)
+    };
     BotState {
         id: bot.id.clone(),
         node_id: bot.node_id.clone(),
@@ -94,8 +101,8 @@ pub fn window_bot_state(bot: &BotState, limit: usize) -> BotState {
         reasoning_effort: bot.reasoning_effort,
         model_config_values: bot.model_config_values.clone(),
         steps: windowed_steps,
-        steps_total: total.max(bot.steps_total),
-        steps_has_more: start > 0 || bot.steps_has_more,
+        steps_total: total,
+        steps_has_more,
         hibernated: bot.hibernated,
         resuming: bot.resuming,
         checkpoints: bot.checkpoints.clone(),

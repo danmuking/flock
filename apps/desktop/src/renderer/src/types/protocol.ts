@@ -719,13 +719,6 @@ declare global {
       readLocalFile?: (
         filePath: string
       ) => Promise<{ filename: string; base64: string; size: number }>
-      openFileWindow?: (opts: {
-        botId: string
-        filePath: string
-        botName?: string
-        theme?: 'light' | 'dark'
-        nodeId?: string
-      }) => Promise<void>
       onWindowActivity?: (cb: (active: boolean) => void) => () => void
       openFileWindow?: (opts: {
         botId: string

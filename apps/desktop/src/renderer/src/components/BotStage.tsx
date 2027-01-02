@@ -795,6 +795,7 @@ const BotStageInner: React.FC<BotStageProps> = ({
           const tRect = target.getBoundingClientRect()
           container.scrollTop = container.scrollTop + (tRect.top - cRect.top) + anchorOffsetPx
           scrollTopByBotRef.current[bot.id] = container.scrollTop
+          suppressOlderAutoLoadUntilRef.current = Date.now() + 500
           restoreInFlightRef.current = false
           setRestoreInFlight(false)
           return
@@ -811,6 +812,7 @@ const BotStageInner: React.FC<BotStageProps> = ({
         container.scrollTop = container.scrollHeight
       }
       scrollTopByBotRef.current[bot.id] = container.scrollTop
+      suppressOlderAutoLoadUntilRef.current = Date.now() + 500
       restoreInFlightRef.current = false
       setRestoreInFlight(false)
     }
@@ -1408,11 +1410,13 @@ const BotStageInner: React.FC<BotStageProps> = ({
 
   const [loadingOlderSteps, setLoadingOlderSteps] = useState(false)
   const [olderStepsError, setOlderStepsError] = useState(false)
+  const [olderAutoLoadPaused, setOlderAutoLoadPaused] = useState(false)
   const [showJumpToBottom, setShowJumpToBottom] = useState(false)
   const [jumpToBottomSeq, setJumpToBottomSeq] = useState(0)
   const jumpToBottomRafRef = useRef<number | null>(null)
-  const autoLoadCountByBotRef = useRef<Record<string, number>>({})
-  const MAX_AUTO_LOAD_PAGES = 5
+  const initialHydratedBotRef = useRef<Record<string, boolean>>({})
+  const olderLoadGenRef = useRef(0)
+  const suppressOlderAutoLoadUntilRef = useRef(0)
   const isBotActive =
     bot.status === 'thinking' ||
     bot.status === 'coding' ||
@@ -1420,39 +1424,56 @@ const BotStageInner: React.FC<BotStageProps> = ({
 
   const handleLoadOlderSteps = async (isManualRetry = false) => {
     if (!onLoadOlderSteps || loadingOlderSteps || !bot.steps_has_more) return
+    const gen = olderLoadGenRef.current
+    const targetBotId = bot.id
     const el = chatScrollRef.current
     const prevScrollHeight = el?.scrollHeight ?? 0
     const prevScrollTop = el?.scrollTop ?? 0
     setLoadingOlderSteps(true)
     if (isManualRetry) {
       setOlderStepsError(false)
+      setOlderAutoLoadPaused(false)
     }
     try {
       const loaded = await onLoadOlderSteps()
+      if (olderLoadGenRef.current !== gen) return
       if (!loaded) {
         setOlderStepsError(true)
         return
       }
       setOlderStepsError(false)
+      suppressOlderAutoLoadUntilRef.current = Date.now() + 650
       if (el) {
         window.requestAnimationFrame(() => {
-          const delta = el.scrollHeight - prevScrollHeight
+          if (olderLoadGenRef.current !== gen) return
+          const container = chatScrollRef.current
+          if (!container) return
+          const delta = container.scrollHeight - prevScrollHeight
           if (delta > 0) {
-            el.scrollTop = prevScrollTop + delta
-            scrollTopByBotRef.current[bot.id] = el.scrollTop
+            container.scrollTop = prevScrollTop + delta
+            scrollTopByBotRef.current[targetBotId] = container.scrollTop
+          } else if (!isManualRetry) {
+            setOlderAutoLoadPaused(true)
           }
         })
       }
     } catch {
+      if (olderLoadGenRef.current !== gen) return
       setOlderStepsError(true)
     } finally {
-      setLoadingOlderSteps(false)
+      if (olderLoadGenRef.current === gen) {
+        setLoadingOlderSteps(false)
+      }
     }
   }
 
-  // Reset error flag and update jump-to-bottom visibility when switching bots
+  // Reset older-history state and update jump-to-bottom visibility when switching bots
   useEffect(() => {
+    olderLoadGenRef.current += 1
+    setLoadingOlderSteps(false)
     setOlderStepsError(false)
+    setOlderAutoLoadPaused(false)
+    suppressOlderAutoLoadUntilRef.current = Date.now() + 500
     const el = chatScrollRef.current
     if (!el) {
       setShowJumpToBottom(false)
@@ -1462,17 +1483,18 @@ const BotStageInner: React.FC<BotStageProps> = ({
     setShowJumpToBottom(distFromBottom > 240)
   }, [bot.id, centerTab])
 
-  // Row 47: Bounded auto-load of earlier steps on Bot open/switch when idle
+  // Lazy initial hydration: only auto-fetch the latest page when a historical Bot
+  // was loaded metadata-only (steps.length === 0 && steps_has_more). Older pages
+  // load on demand when scrolling upward near the top or clicking "Load earlier messages".
   useEffect(() => {
     if (centerTab !== 'chat') return
     if (!onLoadOlderSteps || !bot.steps_has_more || loadingOlderSteps || olderStepsError) return
-    if (isBotActive) return
-    const count = autoLoadCountByBotRef.current[bot.id] ?? 0
-    if (count >= MAX_AUTO_LOAD_PAGES) return
-    autoLoadCountByBotRef.current[bot.id] = count + 1
+    if (bot.steps.length > 0) return
+    if (initialHydratedBotRef.current[bot.id]) return
+    initialHydratedBotRef.current[bot.id] = true
     void handleLoadOlderSteps(false)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bot.id, centerTab, bot.steps_has_more, bot.steps.length, isBotActive, olderStepsError, loadingOlderSteps])
+  }, [bot.id, centerTab, bot.steps_has_more, bot.steps.length, olderStepsError, loadingOlderSteps])
 
   const scrollToChatBottom = () => {
     const el = chatScrollRef.current
@@ -2080,6 +2102,7 @@ const BotStageInner: React.FC<BotStageProps> = ({
                 ref={chatScrollRef}
                 onScroll={(e) => {
                   const el = e.currentTarget
+                  const prevScrollTop = scrollTopByBotRef.current[bot.id]
                   scrollTopByBotRef.current[bot.id] = el.scrollTop
                   if (!restoreInFlightRef.current) {
                     const anchor = findAnchorStepInContainer(el)
@@ -2099,13 +2122,21 @@ const BotStageInner: React.FC<BotStageProps> = ({
                   if (jumpToBottomRafRef.current === null) {
                     setShowJumpToBottom(hasHiddenBottom || distFromBottom > 240)
                   }
+                  const isScrollingUp =
+                    typeof prevScrollTop === 'number' && el.scrollTop < prevScrollTop
+                  const hasScrollableOverflow = el.scrollHeight > el.clientHeight + 80
                   if (
                     !restoreInFlightRef.current &&
-                    el.scrollTop < 160 &&
+                    Date.now() >= suppressOlderAutoLoadUntilRef.current &&
+                    bot.steps.length > 0 &&
+                    hasScrollableOverflow &&
+                    isScrollingUp &&
+                    el.scrollTop < 120 &&
                     !isBotActive &&
                     bot.steps_has_more &&
                     !loadingOlderSteps &&
                     !olderStepsError &&
+                    !olderAutoLoadPaused &&
                     onLoadOlderSteps
                   ) {
                     void handleLoadOlderSteps(false)
@@ -2114,8 +2145,18 @@ const BotStageInner: React.FC<BotStageProps> = ({
                 className="relative flex-1 overflow-x-hidden overflow-y-auto px-6 py-6"
               >
                 <div className="mx-auto flex w-full max-w-3xl min-w-0 flex-col gap-4">
+                  {/* Subtle loading state while a historical Bot's latest steps hydrate on demand */}
+                  {bot.steps.length === 0 && (bot.steps_has_more || (bot.steps_total ?? 0) > 0) && (
+                    <div className="flex flex-col items-center justify-center py-16 text-center">
+                      <div className="mb-2.5 h-4 w-4 animate-spin rounded-full border-2 border-neutral-300 border-t-neutral-700 dark:border-neutral-700 dark:border-t-neutral-300" />
+                      <p className="text-xs text-neutral-500 dark:text-neutral-400">
+                        Loading conversation…
+                      </p>
+                    </div>
+                  )}
+
                   {/* Empty state for newly created Bots with no messages yet */}
-                  {bot.steps.length === 0 && (
+                  {bot.steps.length === 0 && !bot.steps_has_more && (bot.steps_total ?? 0) === 0 && (
                     <div className="flex flex-col items-center justify-center py-16 text-center">
                       <div className="mb-3 flex h-9 w-9 items-center justify-center rounded-xl border border-black/[0.08] bg-[#FAFAFA] text-neutral-600 dark:border-white/[0.08] dark:bg-[#141417] dark:text-neutral-300">
                         <Bot className="h-4 w-4" />

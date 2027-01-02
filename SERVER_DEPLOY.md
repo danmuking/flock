@@ -64,6 +64,25 @@ flock.yourdomain.com {
 
 浏览器访问 `https://flock.yourdomain.com` 时，前端会自动识别 `https://` 与 `wss://` 同源地址，无需手动配置端口。
 
+若只能挂在已有站点的子路径下（例如 `https://yourdomain.com/flock/`），反向代理需要剥掉前缀后再转给 Hub：
+
+```nginx
+location = /flock {
+    return 301 /flock/;
+}
+location /flock/ {
+    proxy_pass http://127.0.0.1:17420/;
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_set_header Host $host;
+    proxy_read_timeout 86400;
+    proxy_send_timeout 86400;
+}
+```
+
+前端会把当前页面的子路径当作 Hub base，因此 `/flock/api/*`、`/flock/ws`、`/flock/ws/node` 都会打到同一前缀。
+
 ---
 
 ## 环境变量说明

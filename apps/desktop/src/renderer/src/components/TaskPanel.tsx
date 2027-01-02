@@ -14,7 +14,6 @@ import {
   Plus,
   Search,
   Square,
-  Trash2,
   X,
   XCircle
 } from 'lucide-react'
@@ -473,10 +472,10 @@ const TasksInspectorPaneInner: React.FC<TasksInspectorPaneProps> = ({
                         <button
                           type="button"
                           onClick={() => onRemoveTask(task.id)}
-                          className="flex h-5 w-5 items-center justify-center rounded-md text-neutral-400 hover:bg-black/[0.06] hover:text-rose-500 dark:hover:bg-white/[0.08]"
-                          title="Delete task"
+                          className="flex h-5 w-5 items-center justify-center rounded-md text-neutral-400 hover:bg-black/[0.06] hover:text-neutral-700 dark:hover:bg-white/[0.08] dark:hover:text-neutral-200"
+                          title="Remove task"
                         >
-                          <Trash2 className="h-3 w-3" />
+                          <X className="h-3 w-3" />
                         </button>
                       </div>
                     </div>
@@ -628,10 +627,10 @@ const TasksInspectorPaneInner: React.FC<TasksInspectorPaneProps> = ({
                       <button
                         type="button"
                         onClick={() => onRemoveTask(task.id)}
-                        className="flex h-5 w-5 items-center justify-center rounded-md text-neutral-400 hover:bg-black/[0.06] hover:text-rose-500 dark:hover:bg-white/[0.08]"
-                        title="Delete task"
+                        className="flex h-5 w-5 items-center justify-center rounded-md text-neutral-400 hover:bg-black/[0.06] hover:text-neutral-700 dark:hover:bg-white/[0.08] dark:hover:text-neutral-200"
+                        title="Remove task"
                       >
-                        <Trash2 className="h-3 w-3" />
+                        <X className="h-3 w-3" />
                       </button>
                     </div>
                   </div>

@@ -97,7 +97,7 @@ impl BotManager {
                 .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
 
             entry.state.annotations.push(annotation.clone());
-            entry.state.steps.push(step.clone());
+            entry.push_step(step.clone());
             entry.state.status = BotStatus::InspectingUi;
             entry.state.summary = format!("Inspecting highlighted UI: {}", truncate(&note, 52));
             entry.state.updated_at = now;

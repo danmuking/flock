@@ -54,6 +54,9 @@ struct PtyHandle {
 
 struct LiveBotEntry {
     state: BotState,
+    /// Whether all historical `bot_steps` rows from SQLite have been loaded into `state.steps`.
+    /// False for cold-booted historical Bots until hydrated on demand.
+    steps_loaded: bool,
     custom_command: Option<String>,
     enable_cdp: Option<bool>,
     pty: Option<PtyHandle>,
@@ -74,6 +77,14 @@ struct LiveBotEntry {
     mcp_digest: Option<String>,
     /// Cached parent Bot display name (forwarded by Hub for cross-node workers).
     parent_name: Option<String>,
+}
+
+impl LiveBotEntry {
+    pub(super) fn push_step(&mut self, step: BotTimelineStep) {
+        self.state.steps.push(step);
+        self.state.steps_total = (self.state.steps_total + 1).max(self.state.steps.len());
+        self.state.steps_has_more = self.state.steps_total > self.state.steps.len();
+    }
 }
 
 #[derive(Clone)]
@@ -128,16 +139,17 @@ impl BotManager {
         let mut initial_map = HashMap::new();
 
         let persisted_sids = storage.load_all_bot_cli_session_ids().unwrap_or_default();
-        match storage.load_all_bots() {
+        let mut latest_dispatches = storage.load_latest_dispatch_ids().unwrap_or_default();
+        match storage.load_all_bots_summary() {
             Ok(persisted) => {
                 info!(
-                    "Restored {} persisted Bot(s) from SQLite (max_concurrency={})",
+                    "Restored {} persisted Bot(s) metadata from SQLite (max_concurrency={})",
                     persisted.len(),
                     max_concurrency
                 );
                 for mut bot in persisted {
                     let already_done = bot.status == BotStatus::Done;
-                    let had_steps = !bot.steps.is_empty();
+                    let had_steps = bot.steps_total > 0;
                     let restored_sid = persisted_sids.get(&bot.id).cloned();
                     bot.hibernated = restored_sid
                         .as_deref()
@@ -145,15 +157,14 @@ impl BotManager {
                         && Self::is_resumable_runtime(&bot.runtime)
                         && matches!(bot.status, BotStatus::Done | BotStatus::Idle);
                     bot.resuming = false;
-                    let restored_dispatch_id = storage
-                        .latest_dispatch_id_for_worker(&bot.id)
-                        .ok()
-                        .flatten()
+                    let restored_dispatch_id = latest_dispatches
+                        .remove(&bot.id)
                         .unwrap_or_else(|| format!("disp-{}", &Uuid::new_v4().to_string()[..8]));
                     initial_map.insert(
                         bot.id.clone(),
                         LiveBotEntry {
                             state: bot,
+                            steps_loaded: !had_steps,
                             custom_command: None,
                             enable_cdp: None,
                             pty: None,
@@ -466,6 +477,93 @@ impl BotManager {
         list
     }
 
+    /// Cold-start / WS snapshot fast path: returns metadata-only (`steps: []`) for all Bots
+    /// except the single `active_bot_id` (or newest Bot if omitted/missing), which is hydrated
+    /// with up to `limit` latest steps (reading directly from SQLite if not yet in memory).
+    pub async fn list_bots_for_snapshot(
+        &self,
+        active_bot_id: Option<&str>,
+        limit: usize,
+    ) -> Vec<BotState> {
+        let (mut list, target_needs_db_page) = {
+            let map = self.bots.read().await;
+            let mut list: Vec<BotState> = map
+                .values()
+                .map(|e| crate::steps_window::window_bot_state(&e.state, 0))
+                .collect();
+            list.sort_by_key(|a| std::cmp::Reverse(a.created_at));
+
+            let target_idx = active_bot_id
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .and_then(|id| list.iter().position(|b| b.id == id))
+                .or_else(|| if list.is_empty() { None } else { Some(0) });
+
+            let mut needs_db: Option<(usize, String)> = None;
+            if let Some(idx) = target_idx {
+                if limit > 0 && list[idx].steps_total > 0 {
+                    let target_id = list[idx].id.clone();
+                    if let Some(entry) = map.get(&target_id) {
+                        if entry.steps_loaded {
+                            list[idx] = crate::steps_window::window_bot_state(&entry.state, limit);
+                        } else {
+                            needs_db = Some((idx, target_id));
+                        }
+                    }
+                }
+            }
+            (list, needs_db)
+        };
+
+        if let Some((idx, target_id)) = target_needs_db_page {
+            if let Ok(page) = self.storage.load_bot_steps_page(&target_id, None, limit) {
+                list[idx].steps = page.steps;
+                list[idx].steps_total = page.total;
+                list[idx].steps_has_more = page.has_more;
+            }
+        }
+
+        list
+    }
+
+    /// Hydrates all historical `bot_steps` from SQLite into memory for a Bot when an operation
+    /// requires the full timeline (such as `/compact` or checkpoint rewind).
+    async fn ensure_bot_steps_loaded(&self, bot_id: &str) -> Result<(), String> {
+        {
+            let map = self.bots.read().await;
+            let entry = map
+                .get(bot_id)
+                .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+            if entry.steps_loaded {
+                return Ok(());
+            }
+        }
+        let db_steps = self.storage.load_all_steps_for_bot(bot_id)?;
+        let mut map = self.bots.write().await;
+        let entry = map
+            .get_mut(bot_id)
+            .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+        if !entry.steps_loaded {
+            if entry.state.steps.is_empty() {
+                entry.state.steps = db_steps;
+            } else {
+                let mut existing_ids: std::collections::HashSet<String> =
+                    db_steps.iter().map(|s| s.id.clone()).collect();
+                let mut merged = db_steps;
+                for s in entry.state.steps.drain(..) {
+                    if existing_ids.insert(s.id.clone()) {
+                        merged.push(s);
+                    }
+                }
+                entry.state.steps = merged;
+            }
+            entry.state.steps_total = entry.state.steps.len();
+            entry.state.steps_has_more = false;
+            entry.steps_loaded = true;
+        }
+        Ok(())
+    }
+
     pub async fn get_bot(&self, bot_id: &str) -> Option<BotState> {
         self.bots.read().await.get(bot_id).map(|e| e.state.clone())
     }
@@ -478,15 +576,20 @@ impl BotManager {
         before_step_id: Option<&str>,
         limit: usize,
     ) -> Result<crate::steps_window::StepsPageResponse, String> {
-        let map = self.bots.read().await;
-        let entry = map
-            .get(bot_id)
-            .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
-        Ok(crate::steps_window::paginate_steps(
-            &entry.state.steps,
-            before_step_id,
-            limit,
-        ))
+        {
+            let map = self.bots.read().await;
+            let entry = map
+                .get(bot_id)
+                .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+            if entry.steps_loaded {
+                return Ok(crate::steps_window::paginate_steps(
+                    &entry.state.steps,
+                    before_step_id,
+                    limit,
+                ));
+            }
+        }
+        self.storage.load_bot_steps_page(bot_id, before_step_id, limit)
     }
 
     /// Returns a single full timeline step (including unstripped attachment `data_url`) for
@@ -496,17 +599,22 @@ impl BotManager {
         bot_id: &str,
         step_id: &str,
     ) -> Result<BotTimelineStep, String> {
-        let map = self.bots.read().await;
-        let entry = map
-            .get(bot_id)
-            .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
-        entry
-            .state
-            .steps
-            .iter()
-            .find(|s| s.id == step_id)
-            .cloned()
-            .ok_or_else(|| format!("Step not found: {step_id}"))
+        let steps_loaded = {
+            let map = self.bots.read().await;
+            let entry = map
+                .get(bot_id)
+                .ok_or_else(|| format!("Bot not found: {bot_id}"))?;
+            if let Some(found) = entry.state.steps.iter().find(|s| s.id == step_id) {
+                return Ok(found.clone());
+            }
+            entry.steps_loaded
+        };
+        if !steps_loaded {
+            if let Some(step) = self.storage.get_step(bot_id, step_id)? {
+                return Ok(step);
+            }
+        }
+        Err(format!("Step not found: {step_id}"))
     }
 
     pub async fn get_workdir(&self, bot_id: &str) -> Result<PathBuf, String> {
@@ -681,7 +789,7 @@ impl BotManager {
                         reply_to: None,
                         timestamp: cancel_now,
                     };
-                    old_entry.state.steps.push(cancel_step.clone());
+                    old_entry.push_step(cancel_step.clone());
                     let snap = old_entry.state.clone();
                     let _ = self.storage.upsert_bot(&snap);
                     let _ = self.storage.insert_step(&old_id, &cancel_step);
@@ -916,6 +1024,7 @@ impl BotManager {
                 bot_id.clone(),
                 LiveBotEntry {
                     state: bot_state.clone(),
+                    steps_loaded: true,
                     custom_command: req.command.clone(),
                     enable_cdp: req.enable_cdp,
                     pty: None,
@@ -1012,7 +1121,7 @@ impl BotManager {
                     reply_to: None,
                     timestamp: entry.state.updated_at,
                 };
-                entry.state.steps.push(step.clone());
+                entry.push_step(step.clone());
                 let _ = self.storage.insert_step(bot_id, &step);
             }
             let snapshot = entry.state.clone();
@@ -2330,7 +2439,7 @@ impl BotManager {
                     text.clone()
                 };
             }
-            entry.state.steps.push(step.clone());
+            entry.push_step(step.clone());
             if let Some(ckpt) = &checkpoint {
                 entry.state.checkpoints.push(ckpt.clone());
                 let _ = self.storage.insert_checkpoint(bot_id, ckpt);
@@ -2604,6 +2713,7 @@ impl BotManager {
     /// Compacts a Bot's conversation context: resets the live session / token counter and injects
     /// a distilled summary of recent turns into a fresh context window.
     pub async fn compact_bot(&self, bot_id: &str) -> Result<BotState, String> {
+        self.ensure_bot_steps_loaded(bot_id).await?;
         let (summary_prompt, snapshot) = {
             let mut map = self.bots.write().await;
             let entry = map
@@ -2646,7 +2756,7 @@ impl BotManager {
                 reply_to: None,
                 timestamp: now,
             };
-            entry.state.steps.push(step.clone());
+            entry.push_step(step.clone());
             entry.state.updated_at = now;
             let snap = entry.state.clone();
             let _ = self.storage.upsert_bot(&snap);
@@ -2813,6 +2923,7 @@ impl BotManager {
         bot_id: &str,
         checkpoint_id: &str,
     ) -> Result<BotState, String> {
+        self.ensure_bot_steps_loaded(bot_id).await?;
         let (workdir, commit_sha, ckpt_step_id, ckpt_label) = {
             let map = self.bots.read().await;
             let entry = map
@@ -2842,6 +2953,8 @@ impl BotManager {
 
             if let Some(step_pos) = entry.state.steps.iter().position(|s| s.id == ckpt_step_id) {
                 entry.state.steps.truncate(step_pos);
+                entry.state.steps_total = entry.state.steps.len();
+                entry.state.steps_has_more = false;
             }
             if let Some(ckpt_pos) = entry
                 .state
@@ -2853,7 +2966,7 @@ impl BotManager {
             }
 
             let now = Utc::now();
-            entry.state.steps.push(BotTimelineStep {
+            entry.push_step(BotTimelineStep {
                 id: Uuid::new_v4().to_string(),
                 kind: "system".to_string(),
                 text: format!("Rewound workspace to before: {ckpt_label}"),
@@ -2940,7 +3053,7 @@ impl BotManager {
                 reply_to: None,
                 timestamp: Utc::now(),
             };
-            entry.state.steps.push(step.clone());
+            entry.push_step(step.clone());
             entry.state.status = if approve {
                 BotStatus::Coding
             } else {
@@ -3553,7 +3666,7 @@ impl BotManager {
             reply_to: None,
             timestamp: now,
         };
-        entry.state.steps.push(step.clone());
+        entry.push_step(step.clone());
         let snapshot = entry.state.clone();
         let _ = self.storage.upsert_bot(&snapshot);
         let _ = self.storage.insert_step(bot_id, &step);
@@ -3601,7 +3714,7 @@ impl BotManager {
                         reply_to: None,
                         timestamp: now,
                     };
-                    existing.state.steps.push(step.clone());
+                    existing.push_step(step.clone());
                     let _ = self.storage.insert_step(&child_id, &step);
                 } else if task.completed {
                     existing.state.summary = "Sub-agent task completed".into();
@@ -3685,6 +3798,7 @@ impl BotManager {
                     child_id.clone(),
                     LiveBotEntry {
                         state: child_state.clone(),
+                        steps_loaded: true,
                         custom_command: None,
                         enable_cdp: Some(false),
                         pty: None,
@@ -3767,7 +3881,7 @@ impl BotManager {
                         reply_to: None,
                         timestamp: now,
                     };
-                    entry.state.steps.push(step.clone());
+                    entry.push_step(step.clone());
                     let _ = self.storage.insert_step(bot_id, &step);
                 }
 
@@ -3823,7 +3937,7 @@ impl BotManager {
                     reply_to: None,
                     timestamp: now,
                 };
-                entry.state.steps.push(step.clone());
+                entry.push_step(step.clone());
                 if let Some(st) = status {
                     entry.state.status = st;
                     if st != BotStatus::NeedsInput {

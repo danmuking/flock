@@ -247,10 +247,26 @@ export const App: React.FC = () => {
     setRightPane((cur) => (cur === 'hidden' ? lastRightPane : 'hidden'))
   }, [lastRightPane])
   const [runtimes, setRuntimes] = useState<RuntimeInfo[]>([])
-  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
-    const saved = window.localStorage.getItem(THEME_STORAGE_KEY)
-    return saved === 'dark' ? 'dark' : 'light'
-  })
+  const [systemDark, setSystemDark] = useState<boolean>(() =>
+    typeof window !== 'undefined'
+      ? window.matchMedia('(prefers-color-scheme: dark)').matches
+      : false
+  )
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const mq = window.matchMedia('(prefers-color-scheme: dark)')
+    const onChange = (e: MediaQueryListEvent) => setSystemDark(e.matches)
+    mq.addEventListener('change', onChange)
+    return () => mq.removeEventListener('change', onChange)
+  }, [])
+
+  const theme: 'light' | 'dark' =
+    settings.themeMode === 'system'
+      ? systemDark
+        ? 'dark'
+        : 'light'
+      : settings.themeMode
 
   const pendingAutoSelectRef = useRef(false)
   const prevBotIdsRef = useRef<Set<string>>(new Set())
@@ -555,8 +571,11 @@ export const App: React.FC = () => {
     []
   )
   const handleToggleTheme = useCallback(
-    () => setTheme((t) => (t === 'light' ? 'dark' : 'light')),
-    []
+    () =>
+      updateSettings({
+        themeMode: theme === 'light' ? 'dark' : 'light'
+      }),
+    [theme, updateSettings]
   )
   const handleOpenPalette = useCallback(() => {
     if (isMobile) setLeftSidebarOpen(false)
@@ -686,7 +705,7 @@ export const App: React.FC = () => {
           <div className="titlebar-no-drag flex items-center gap-1">
             <button
               type="button"
-              onClick={() => setTheme((t) => (t === 'light' ? 'dark' : 'light'))}
+              onClick={handleToggleTheme}
               className="flex h-6 w-6 items-center justify-center rounded-md text-neutral-500 transition-colors hover:bg-black/[0.05] hover:text-neutral-950 dark:text-neutral-400 dark:hover:bg-white/[0.06] dark:hover:text-neutral-100"
               title={
                 theme === 'light'
@@ -915,8 +934,7 @@ export const App: React.FC = () => {
                 )
               }
               onOpenBotMemorySettings={() => {
-                setSettingsTab('memory')
-                setSettingsOpen(true)
+                handleChangeRightPane('memory')
               }}
             />
             </div>
@@ -1015,13 +1033,14 @@ export const App: React.FC = () => {
               open={settingsOpen}
               initialTab={settingsTab}
               theme={theme}
+              themeMode={settings.themeMode}
               connected={connected}
               serverUrl={serverUrl}
               customServerUrl={customServerUrl}
               authToken={authToken}
               runtimes={runtimes}
               settings={settings}
-              onChangeTheme={setTheme}
+              onChangeThemeMode={(mode) => updateSettings({ themeMode: mode })}
               onUpdateSettings={updateSettings}
               onResetSettings={resetSettings}
               onSaveConnection={setConnectionConfig}
@@ -1042,15 +1061,6 @@ export const App: React.FC = () => {
               onSkillsChanged={setSkills}
               accountUsage={accountUsage}
               onRefreshAccountUsage={refreshAccountUsage}
-              bots={bots}
-              selectedBotId={selectedBot?.id ?? null}
-              memoryRevisions={memoryRevisions}
-              onFetchBotMemory={fetchBotMemory}
-              onSaveBotMemoryFile={saveBotMemoryFile}
-              onDeleteBotMemoryFile={deleteBotMemoryFile}
-              onTriggerBotMemoryTidy={triggerBotMemoryTidy}
-              onFetchBotMemoryHistory={fetchBotMemoryHistory}
-              onUndoBotMemory={undoBotMemory}
               onFetchChannels={fetchChannels}
               onCreateChannel={createChannel}
               onUpdateChannel={updateChannel}

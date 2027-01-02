@@ -1,24 +1,17 @@
-import React, { useMemo, useState, useEffect } from 'react'
-import { AnimatePresence, motion } from 'framer-motion'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  Brain,
-  CheckCircle2,
-  ChevronDown,
   ChevronRight,
-  Crosshair,
   FilePenLine,
   FileText,
   FolderOpen,
   GitFork,
   Globe,
-  Loader2,
   Search,
   ShieldAlert,
   Terminal,
-  Wrench,
-  XCircle
+  Wrench
 } from 'lucide-react'
-import { EASE_OUT_FAST } from '../../utils/motion'
+import { highlightCode } from './codeHighlight'
 import type { BotStatus, BotTimelineStep } from '../../types/protocol'
 
 /**
@@ -59,7 +52,7 @@ function parseToolStep(step: BotTimelineStep): {
     return {
       label: 'Guard',
       target: step.text,
-      icon: <ShieldAlert className="h-3 w-3 shrink-0 text-rose-500" />
+      icon: <ShieldAlert className="h-3.5 w-3.5 shrink-0 text-rose-500" />
     }
   }
   const text = step.text.trim()
@@ -79,56 +72,56 @@ function parseToolStep(step: BotTimelineStep): {
     return {
       label: rawLabel || 'Shell',
       target: target ?? text,
-      icon: <Terminal className="h-3 w-3 shrink-0 text-neutral-500 dark:text-neutral-400" />
+      icon: <Terminal className="h-3.5 w-3.5 shrink-0 text-neutral-500 dark:text-neutral-400" />
     }
   }
   if (lower.startsWith('read') || lower.startsWith('view')) {
     return {
       label: rawLabel || 'Read',
       target: target ?? text,
-      icon: <FileText className="h-3 w-3 shrink-0 text-neutral-500 dark:text-neutral-400" />
+      icon: <FileText className="h-3.5 w-3.5 shrink-0 text-neutral-400 dark:text-neutral-500" />
     }
   }
   if (lower.startsWith('edit') || lower.startsWith('write')) {
     return {
       label: rawLabel || 'Edit',
       target: target ?? text,
-      icon: <FilePenLine className="h-3 w-3 shrink-0 text-neutral-500 dark:text-neutral-400" />
+      icon: <FilePenLine className="h-3.5 w-3.5 shrink-0 text-neutral-500 dark:text-neutral-400" />
     }
   }
   if (lower.startsWith('search') || lower.startsWith('grep')) {
     return {
       label: rawLabel || 'Search',
       target: target ?? text,
-      icon: <Search className="h-3 w-3 shrink-0 text-neutral-500 dark:text-neutral-400" />
+      icon: <Search className="h-3.5 w-3.5 shrink-0 text-neutral-400 dark:text-neutral-500" />
     }
   }
   if (lower.startsWith('list') || lower.startsWith('glob')) {
     return {
       label: rawLabel || 'List',
       target: target ?? text,
-      icon: <FolderOpen className="h-3 w-3 shrink-0 text-neutral-500 dark:text-neutral-400" />
+      icon: <FolderOpen className="h-3.5 w-3.5 shrink-0 text-neutral-400 dark:text-neutral-500" />
     }
   }
   if (lower.startsWith('task') || lower.startsWith('spawned worker')) {
     return {
       label: rawLabel || 'Task',
       target: target ?? text,
-      icon: <GitFork className="h-3 w-3 shrink-0 text-neutral-500 dark:text-neutral-400" />
+      icon: <GitFork className="h-3.5 w-3.5 shrink-0 text-neutral-400 dark:text-neutral-500" />
     }
   }
   if (lower.startsWith('web') || lower.startsWith('fetch') || lower.startsWith('opened')) {
     return {
       label: rawLabel || 'Web',
       target: target ?? text,
-      icon: <Globe className="h-3 w-3 shrink-0 text-neutral-500 dark:text-neutral-400" />
+      icon: <Globe className="h-3.5 w-3.5 shrink-0 text-neutral-400 dark:text-neutral-500" />
     }
   }
 
   return {
     label: rawLabel || (step.kind === 'tool' ? 'Tool' : 'Activity'),
     target: target ?? text,
-    icon: <Wrench className="h-3 w-3 shrink-0 text-neutral-400 dark:text-neutral-500" />
+    icon: <Wrench className="h-3.5 w-3.5 shrink-0 text-neutral-400 dark:text-neutral-500" />
   }
 }
 
@@ -210,19 +203,77 @@ export function getFileTypeBadge(fileName: string): { label: string; className: 
 
 type TraceRowCategory = 'read' | 'edit' | 'command' | 'search' | 'guard' | 'other'
 
+const INLINE_STATUS_TAG_RE = /\s*\[(?:in_progress|running|pending|completed|done)\]/gi
+const IN_PROGRESS_TAG_RE = /\[(?:in_progress|running|pending)\]/i
+
+const BARE_TOOL_NAME_RE = /^(?:bash|shell|edit|write|read|view|search|grep|glob|list|tool|activity|task|web)$/i
+
+function stripStatusTags(text: string): string {
+  return text.replace(INLINE_STATUS_TAG_RE, '').replace(/\s{2,}/g, ' ').trim()
+}
+
+function isBarePlaceholder(target: string): boolean {
+  const cleaned = stripStatusTags(target)
+  return cleaned.length === 0 || BARE_TOOL_NAME_RE.test(cleaned)
+}
+
+const LEADING_TOOL_PREFIX_RE =
+  /^(?:edit(?:ed|ing)?|writ(?:e|ten|ing)|ran|run(?:ning)?|bash|shell|read(?:ing)?|view(?:ed|ing)?|search(?:ed|ing)?|grep|glob|list(?:ed|ing)?|tool|activity)\s*:?\s*/i
+
+function hasMeaningfulDetail(rawDetail: string, verb: string, target: string): boolean {
+  const cleaned = stripStatusTags(rawDetail)
+  if (!cleaned || BARE_TOOL_NAME_RE.test(cleaned)) return false
+  if (cleaned.includes('\n')) return true
+  const normDetail = cleaned.toLowerCase()
+  const normTarget = target.trim().toLowerCase()
+  const normVerb = verb.trim().toLowerCase()
+  if (normDetail === normTarget || normDetail === normVerb) return false
+  if (normDetail === `${normVerb} ${normTarget}` || normDetail === `${normVerb}: ${normTarget}`) {
+    return false
+  }
+  const strippedPrefix = cleaned.replace(LEADING_TOOL_PREFIX_RE, '').trim().toLowerCase()
+  if (strippedPrefix === normTarget || strippedPrefix.length === 0) {
+    return false
+  }
+  return cleaned.length > target.trim().length + 4
+}
+
+const SpinnerRing: React.FC<{ className?: string }> = ({ className = 'h-3 w-3' }) => (
+  <svg
+    className={`flock-spin-ring shrink-0 text-neutral-800 dark:text-neutral-200 ${className}`}
+    viewBox="0 0 24 24"
+    fill="none"
+    aria-hidden="true"
+  >
+    <circle cx="12" cy="12" r="9" stroke="currentColor" strokeOpacity="0.2" strokeWidth="2.6" />
+    <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" />
+  </svg>
+)
+
+const ThinkingEqBars: React.FC = () => (
+  <span className="flock-eq-bars shrink-0 text-neutral-700 dark:text-neutral-300" aria-hidden="true">
+    <span className="flock-eq-bar" />
+    <span className="flock-eq-bar" />
+    <span className="flock-eq-bar" />
+  </span>
+)
+
 export function classifyTraceStep(step: BotTimelineStep): {
   category: TraceRowCategory
   verb: string
   target: string
+  fullPath: string | null
   fileName: string | null
   lineRange: string | null
   added: number | null
   removed: number | null
   rawDetail: string
+  isInProgress: boolean
 } {
   const parsed = parseToolStep(step)
   const labelLower = parsed.label.toLowerCase()
-  const raw = (parsed.target ?? step.text).trim()
+  const isInProgress = IN_PROGRESS_TAG_RE.test(step.text)
+  const raw = stripStatusTags(parsed.target ?? step.text)
 
   // Extract optional diff counts like `+6 -0` or `(+12, -3)`
   const diffMatch = raw.match(/\+(\d+)\s*[-,/\s]*-(\d+)/)
@@ -243,13 +294,15 @@ export function classifyTraceStep(step: BotTimelineStep): {
   if (step.kind === 'guard') {
     return {
       category: 'guard',
-      verb: '已拦截',
+      verb: 'Blocked',
       target: raw,
+      fullPath: null,
       fileName: null,
       lineRange: null,
       added: null,
       removed: null,
-      rawDetail: step.text
+      rawDetail: step.text,
+      isInProgress
     }
   }
   if (
@@ -260,25 +313,29 @@ export function classifyTraceStep(step: BotTimelineStep): {
   ) {
     return {
       category: 'read',
-      verb: '已分析',
-      target: fileName ?? raw,
+      verb: 'Read',
+      target: fullPath ?? fileName ?? raw,
+      fullPath,
       fileName,
       lineRange,
       added: null,
       removed: null,
-      rawDetail: step.text
+      rawDetail: step.text,
+      isInProgress
     }
   }
   if (labelLower.startsWith('edit') || labelLower.startsWith('write')) {
     return {
       category: 'edit',
-      verb: '已编辑',
-      target: fileName ?? raw,
+      verb: 'Edited',
+      target: fullPath ?? fileName ?? raw,
+      fullPath,
       fileName,
       lineRange,
       added,
       removed,
-      rawDetail: step.text
+      rawDetail: step.text,
+      isInProgress
     }
   }
   if (
@@ -291,11 +348,13 @@ export function classifyTraceStep(step: BotTimelineStep): {
       category: 'search',
       verb: parsed.label,
       target: raw,
+      fullPath: null,
       fileName: null,
       lineRange: null,
       added: null,
       removed: null,
-      rawDetail: step.text
+      rawDetail: step.text,
+      isInProgress
     }
   }
   if (
@@ -306,24 +365,28 @@ export function classifyTraceStep(step: BotTimelineStep): {
   ) {
     return {
       category: 'command',
-      verb: '运行命令',
+      verb: 'Ran',
       target: raw,
+      fullPath: null,
       fileName: null,
       lineRange: null,
       added: null,
       removed: null,
-      rawDetail: step.text
+      rawDetail: step.text,
+      isInProgress
     }
   }
   return {
     category: 'other',
     verb: parsed.label,
     target: raw,
+    fullPath,
     fileName,
     lineRange,
     added,
     removed,
-    rawDetail: step.text
+    rawDetail: step.text,
+    isInProgress
   }
 }
 
@@ -339,14 +402,67 @@ export function summarizeActionCategories(categories: TraceRowCategory[]): strin
   return joined.charAt(0).toUpperCase() + joined.slice(1)
 }
 
+function summarizeExploreGroup(
+  items: Array<{ meta: ReturnType<typeof classifyTraceStep> }>
+): string {
+  let readCount = 0
+  let searchCount = 0
+  let otherCount = 0
+  for (const { meta } of items) {
+    if (meta.category === 'read') readCount += 1
+    else if (meta.category === 'search') searchCount += 1
+    else otherCount += 1
+  }
+  const parts: string[] = []
+  if (readCount > 0) {
+    parts.push(`${readCount} ${readCount === 1 ? 'file' : 'files'}`)
+  }
+  if (searchCount > 0) {
+    parts.push(`${searchCount} ${searchCount === 1 ? 'search' : 'searches'}`)
+  }
+  if (otherCount > 0) {
+    parts.push(`${otherCount} ${otherCount === 1 ? 'step' : 'steps'}`)
+  }
+  if (parts.length === 0) return 'Explored workspace'
+  return `Explored ${parts.join(', ')}`
+}
+
+function guessHighlightLang(rawDetail: string, fileName: string | null, category: TraceRowCategory): string {
+  if (/^([+-]|@@ )/m.test(rawDetail)) return 'diff'
+  if (category === 'command') return 'bash'
+  const ext = fileName?.split('.').pop()?.toLowerCase()
+  return ext || ''
+}
+
+const HighlightedTraceDetail: React.FC<{
+  detail: string
+  fileName: string | null
+  category: TraceRowCategory
+}> = React.memo(({ detail, fileName, category }) => {
+  const highlighted = useMemo(() => {
+    const lang = guessHighlightLang(detail, fileName, category)
+    return highlightCode(detail, lang)
+  }, [detail, fileName, category])
+
+  return (
+    <pre className="max-h-56 overflow-auto rounded-md border border-black/[0.06] bg-black/[0.015] px-2.5 py-2 font-mono text-[calc(var(--chat-code-size,12px)*0.92)] leading-[1.55] text-neutral-600 dark:border-white/[0.07] dark:bg-white/[0.02] dark:text-neutral-300">
+      <code dangerouslySetInnerHTML={{ __html: highlighted.html }} />
+    </pre>
+  )
+})
+HighlightedTraceDetail.displayName = 'HighlightedTraceDetail'
+
 export const ProcessTraceDisclosure: React.FC<{
   steps: BotTimelineStep[]
   isLive: boolean
 }> = ({ steps, isLive }) => {
-  const [expanded, setExpanded] = useState(false)
-  const [detailsExpanded, setDetailsExpanded] = useState(true)
-  const [expandedRowIds, setExpandedRowIds] = useState<Record<string, boolean>>({})
+  // High-signal thoughts start open; low-signal explore & diff bars start collapsed by default
+  const [thoughtOpen, setThoughtOpen] = useState(true)
+  const [exploreOpen, setExploreOpen] = useState(false)
+  const [expandedCardIds, setExpandedCardIds] = useState<Record<string, boolean>>({})
+  const [settledFlash, setSettledFlash] = useState(false)
   const [elapsedSec, setElapsedSec] = useState(0)
+  const prevLiveRef = useRef(isLive)
 
   useEffect(() => {
     if (!isLive) {
@@ -359,15 +475,126 @@ export const ProcessTraceDisclosure: React.FC<{
     return () => window.clearInterval(timer)
   }, [isLive])
 
-  const thoughtSteps = steps.filter((s) => s.kind === 'thinking')
-  const toolSteps = steps.filter((s) => s.kind !== 'thinking')
-  const hasGuard = steps.some((s) => s.kind === 'guard')
-  const latest = steps[steps.length - 1]
+  // Tactile settle flash when a live trace finishes
+  useEffect(() => {
+    if (prevLiveRef.current && !isLive) {
+      setSettledFlash(true)
+      const t = window.setTimeout(() => setSettledFlash(false), 700)
+      prevLiveRef.current = isLive
+      return () => window.clearTimeout(t)
+    }
+    prevLiveRef.current = isLive
+    return undefined
+  }, [isLive])
+
+  const thoughtSteps = useMemo(
+    () => steps.filter((s) => s.kind === 'thinking'),
+    [steps]
+  )
+  const toolSteps = useMemo(
+    () => steps.filter((s) => s.kind !== 'thinking'),
+    [steps]
+  )
 
   const classifiedTools = useMemo(
     () => toolSteps.map((s) => ({ step: s, meta: classifyTraceStep(s) })),
     [toolSteps]
   )
+
+  // Partition into low-signal (auto-collapsed) vs high-signal (visible inline, cards collapsed by default)
+  const lowSignalTools = useMemo(
+    () =>
+      classifiedTools.filter(
+        ({ meta }) =>
+          meta.category === 'read' ||
+          meta.category === 'search' ||
+          meta.category === 'other'
+      ),
+    [classifiedTools]
+  )
+  const highSignalTools = useMemo(() => {
+    const rawHigh = classifiedTools.filter(
+      ({ meta }) =>
+        meta.category === 'edit' ||
+        meta.category === 'command' ||
+        meta.category === 'guard'
+    )
+
+    // 1. Suppress bare placeholder steps (e.g. `Edit [in_progress]`) when a concrete step of
+    //    the same category follows, or when settled with concrete siblings in the same group.
+    const concreteCategories = new Set(
+      rawHigh
+        .filter(({ meta }) => !isBarePlaceholder(meta.target))
+        .map(({ meta }) => meta.category)
+    )
+
+    const filtered = rawHigh.filter(({ step, meta }, idx) => {
+      if (!isBarePlaceholder(meta.target)) return true
+      const isRowLive = isLive && step.id === steps[steps.length - 1]?.id
+      if (isRowLive) return true
+      const next = rawHigh[idx + 1]
+      if (next && next.meta.category === meta.category && !isBarePlaceholder(next.meta.target)) {
+        return false
+      }
+      if (meta.category === 'edit' && concreteCategories.has('edit')) {
+        return false
+      }
+      return true
+    })
+
+    // 2. Fold consecutive identical rows (same category + target + no distinct diff/detail)
+    const folded: Array<{
+      step: BotTimelineStep
+      meta: ReturnType<typeof classifyTraceStep>
+      count: number
+      hasDetail: boolean
+      cleanDetail: string
+      displayTarget: string
+    }> = []
+
+    for (const item of filtered) {
+      const bare = isBarePlaceholder(item.meta.target)
+      const displayTarget = bare
+        ? item.meta.category === 'command'
+          ? 'shell command'
+          : item.meta.category === 'edit'
+            ? 'file'
+            : item.meta.target
+        : item.meta.target
+      const cleanDetail = stripStatusTags(item.meta.rawDetail)
+      const hasDetail = hasMeaningfulDetail(item.meta.rawDetail, item.meta.verb, item.meta.target)
+      const prev = folded[folded.length - 1]
+      const canFold =
+        prev &&
+        !hasDetail &&
+        !prev.hasDetail &&
+        prev.meta.category === item.meta.category &&
+        prev.displayTarget === displayTarget &&
+        prev.meta.added === null &&
+        item.meta.added === null &&
+        prev.meta.removed === null &&
+        item.meta.removed === null
+
+      if (canFold) {
+        prev.count += 1
+        prev.step = item.step
+        prev.meta = item.meta
+      } else {
+        folded.push({
+          step: item.step,
+          meta: item.meta,
+          count: 1,
+          hasDetail,
+          cleanDetail,
+          displayTarget
+        })
+      }
+    }
+
+    return folded
+  }, [classifiedTools, isLive, steps])
+
+  const latest = steps[steps.length - 1]
 
   const durationLabel = useMemo(() => {
     if (isLive) return formatTraceDuration(elapsedSec)
@@ -380,206 +607,279 @@ export const ProcessTraceDisclosure: React.FC<{
     return formatTraceDuration(Math.max(1, Math.round((lastMs - firstMs) / 1000)))
   }, [isLive, elapsedSec, steps])
 
-  const groupSummary = useMemo(
-    () => summarizeActionCategories(classifiedTools.map((c) => c.meta.category)),
-    [classifiedTools]
+  const exploreSummary = useMemo(
+    () => summarizeExploreGroup(lowSignalTools),
+    [lowSignalTools]
   )
 
-  let headerText: string
-  if (isLive) {
-    if (latest.kind === 'thinking') {
-      headerText = durationLabel ? `思考中 ${durationLabel}` : '思考中…'
-    } else {
-      headerText = durationLabel ? `工作中 ${durationLabel}` : '工作中…'
-    }
-  } else if (hasGuard) {
-    headerText =
-      steps.length === 1 ? '已拦截操作' : `已工作${durationLabel ? ` ${durationLabel}` : ''} · 1 项已拦截`
-  } else if (toolSteps.length > 0) {
-    headerText = durationLabel ? `已工作 ${durationLabel}` : `已工作 · ${toolSteps.length} 步`
-  } else {
-    headerText =
-      thoughtSteps.length > 1
-        ? `思考过程 (${thoughtSteps.length})`
-        : '思考过程'
-  }
+  const isExploringLive =
+    isLive &&
+    lowSignalTools.length > 0 &&
+    lowSignalTools[lowSignalTools.length - 1].step.id === latest?.id
+
+  const isThinkingLive = isLive && latest?.kind === 'thinking'
 
   return (
-    <div className="ml-10 min-w-0 -my-1">
-      {/* Top quiet header: 已工作 3m ⌄ */}
-      <button
-        type="button"
-        aria-expanded={expanded}
-        onClick={() => setExpanded((v) => !v)}
-        className={`group inline-flex max-w-full items-center gap-1 rounded-md py-0.5 text-left text-[12.5px] transition-colors ${
-          hasGuard
-            ? 'text-rose-600 hover:text-rose-700 dark:text-rose-400 dark:hover:text-rose-300'
-            : 'text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200'
-        }`}
-      >
-        {isLive && !hasGuard ? (
-          <Loader2 className="mr-0.5 h-3 w-3 shrink-0 animate-spin text-emerald-500" />
-        ) : hasGuard ? (
-          <ShieldAlert className="mr-0.5 h-3 w-3 shrink-0 text-rose-500" />
-        ) : null}
-        <span className="truncate font-normal">{headerText}</span>
-        {expanded ? (
-          <ChevronDown className="h-3.5 w-3.5 shrink-0 opacity-60 transition-opacity group-hover:opacity-100" />
-        ) : (
-          <ChevronRight className="h-3.5 w-3.5 shrink-0 opacity-60 transition-opacity group-hover:opacity-100" />
-        )}
-      </button>
-
-      <AnimatePresence initial={false}>
-        {expanded && (
-          <motion.div
-            key="trace-body"
-            initial={{ height: 0, opacity: 0 }}
-            animate={{ height: 'auto', opacity: 1 }}
-            exit={{ height: 0, opacity: 0 }}
-            transition={EASE_OUT_FAST}
-            className="overflow-hidden"
+    <div
+      className={`min-w-0 flex flex-col gap-1.5 rounded-lg text-[var(--chat-trace-size,12px)] ${
+        settledFlash ? 'flock-settle-flash' : ''
+      }`}
+    >
+      {/* 1. Low-signal exploration (reads, searches, listings) — auto-collapsed by default */}
+      {lowSignalTools.length > 0 && (
+        <div className="min-w-0">
+          <button
+            type="button"
+            data-trace-explore-toggle="1"
+            aria-expanded={exploreOpen}
+            onClick={() => setExploreOpen((v) => !v)}
+            className="group inline-flex max-w-full items-center gap-1.5 rounded-md py-0.5 text-left text-neutral-500 transition-colors hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-100"
           >
-            <div className="mt-1 flex flex-col gap-1 pl-3">
-          {/* Optional thinking paragraphs */}
-          {thoughtSteps.map((s) => (
-            <div
-              key={s.id}
-              className="flex min-w-0 items-start gap-2 py-0.5 text-[12px] text-neutral-500 dark:text-neutral-400"
-            >
-              <Brain className="mt-1 h-3 w-3 shrink-0 opacity-50" />
-              <p className="min-w-0 flex-1 whitespace-pre-wrap break-words leading-relaxed [overflow-wrap:anywhere]">
-                {s.text}
-              </p>
+            {isExploringLive ? <SpinnerRing className="h-3 w-3" /> : null}
+            <span className={`truncate ${isExploringLive ? 'flock-shimmer-text' : ''}`}>
+              {isExploringLive
+                ? `Exploring${durationLabel ? ` · ${durationLabel}` : '…'}`
+                : `${exploreSummary}${durationLabel && thoughtSteps.length === 0 ? ` · ${durationLabel}` : ''}`}
+            </span>
+            <ChevronRight
+              className={`flock-chevron-spin h-3 w-3 shrink-0 opacity-50 group-hover:opacity-100 ${
+                exploreOpen ? 'is-open' : ''
+              }`}
+            />
+          </button>
+
+          <div
+            className={`flock-smooth-drawer ${exploreOpen ? 'is-open' : ''}`}
+            aria-hidden={!exploreOpen}
+          >
+            <div className="flock-smooth-drawer-inner">
+              <div className="mt-1 flex flex-col gap-0.5 border-l border-black/[0.07] pl-2.5 dark:border-white/[0.09]">
+                {lowSignalTools.map(({ step: s, meta }, idx) => {
+                  const isRowLive = isLive && (s.id === latest?.id || meta.isInProgress)
+                  return (
+                    <div
+                      key={s.id}
+                      style={{ animationDelay: `${Math.min(idx * 24, 140)}ms` }}
+                      className="flock-step-enter flex min-w-0 items-center gap-2 px-1 py-0.5 leading-5 text-neutral-500 dark:text-neutral-400"
+                    >
+                      {isRowLive ? (
+                        <SpinnerRing className="h-3 w-3" />
+                      ) : meta.category === 'search' ? (
+                        <Search className="h-3 w-3 shrink-0 text-neutral-400/75 dark:text-neutral-500" />
+                      ) : (
+                        <FileText className="h-3 w-3 shrink-0 text-neutral-400/75 dark:text-neutral-500" />
+                      )}
+                      <span
+                        className={`shrink-0 text-[11.5px] ${
+                          isRowLive
+                            ? 'font-medium text-neutral-800 dark:text-neutral-200'
+                            : 'text-neutral-400 dark:text-neutral-500'
+                        }`}
+                      >
+                        {meta.verb}
+                      </span>
+                      <span
+                        className={`truncate font-mono text-[11px] ${
+                          isRowLive
+                            ? 'flock-shimmer-text text-neutral-800 dark:text-neutral-200'
+                            : 'text-neutral-500 dark:text-neutral-400'
+                        }`}
+                      >
+                        {meta.target}
+                      </span>
+                      {meta.lineRange && (
+                        <span className="shrink-0 font-mono text-[10.5px] text-neutral-400/75 dark:text-neutral-500">
+                          {meta.lineRange}
+                        </span>
+                      )}
+                    </div>
+                  )
+                })}
+              </div>
             </div>
-          ))}
+          </div>
+        </div>
+      )}
 
-          {/* Nested semantic action group */}
-          {classifiedTools.length > 0 && (
-            <div className="flex flex-col gap-0.5">
-              <button
-                type="button"
-                aria-expanded={detailsExpanded}
-                onClick={() => setDetailsExpanded((v) => !v)}
-                className="group inline-flex w-fit max-w-full items-center gap-1 py-0.5 text-left text-[12px] text-neutral-500 transition-colors hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-200"
+      {/* 2. Effective reasoning (thinking steps) — visible inline with subtle left rail & live flow */}
+      {thoughtSteps.length > 0 && (
+        <div className="min-w-0">
+          <button
+            type="button"
+            data-trace-thought-toggle="1"
+            aria-expanded={thoughtOpen}
+            onClick={() => setThoughtOpen((v) => !v)}
+            className="group inline-flex max-w-full items-center gap-1.5 rounded-md py-0.5 text-left text-neutral-500 transition-colors hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-100"
+          >
+            {isThinkingLive && <ThinkingEqBars />}
+            <span className={`truncate ${isThinkingLive ? 'flock-shimmer-text' : ''}`}>
+              {isThinkingLive
+                ? `Thinking${durationLabel ? ` · ${durationLabel}` : '…'}`
+                : durationLabel
+                  ? `Thought for ${durationLabel}`
+                  : 'Thought process'}
+            </span>
+            <ChevronRight
+              className={`flock-chevron-spin h-3 w-3 shrink-0 opacity-50 group-hover:opacity-100 ${
+                thoughtOpen ? 'is-open' : ''
+              }`}
+            />
+          </button>
+
+          <div
+            className={`flock-smooth-drawer ${thoughtOpen ? 'is-open' : ''}`}
+            aria-hidden={!thoughtOpen}
+          >
+            <div className="flock-smooth-drawer-inner">
+              <div
+                className={`flock-thinking-rail mt-1 flex flex-col gap-1.5 ${
+                  isThinkingLive ? 'is-live' : ''
+                }`}
               >
-                <span className="truncate">{groupSummary}</span>
-                {detailsExpanded ? (
-                  <ChevronDown className="h-3 w-3 shrink-0 opacity-55 transition-opacity group-hover:opacity-100" />
+                {thoughtSteps.map((s, idx) => (
+                  <p
+                    key={s.id}
+                    style={{ animationDelay: `${Math.min(idx * 30, 120)}ms` }}
+                    className="flock-step-enter min-w-0 whitespace-pre-wrap break-words leading-[1.55] text-neutral-500 [overflow-wrap:anywhere] dark:text-neutral-400"
+                  >
+                    {s.text}
+                  </p>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 3. High-signal action trace — borderless, single-icon, whisper-light rail */}
+      {highSignalTools.length > 0 && (
+        <div className="flex min-w-0 flex-col gap-0.5 border-l border-black/[0.07] pl-2.5 dark:border-white/[0.09]">
+          {highSignalTools.map(({ step: s, meta, count, hasDetail, cleanDetail, displayTarget }, idx) => {
+            const isCardOpen = hasDetail && Boolean(expandedCardIds[s.id])
+            const isRowLive = isLive && (s.id === latest?.id || meta.isInProgress)
+            const isGuard = meta.category === 'guard'
+            const isEdit = meta.category === 'edit'
+
+            const rowContent = (
+              <div className="flex min-w-0 items-center gap-2">
+                {isRowLive ? (
+                  <SpinnerRing className="h-3 w-3" />
+                ) : isGuard ? (
+                  <ShieldAlert className="h-3 w-3 shrink-0 text-rose-500" />
+                ) : isEdit ? (
+                  <FilePenLine className="h-3 w-3 shrink-0 text-neutral-400/75 dark:text-neutral-500" />
                 ) : (
-                  <ChevronRight className="h-3 w-3 shrink-0 opacity-55 transition-opacity group-hover:opacity-100" />
+                  <Terminal className="h-3 w-3 shrink-0 text-neutral-400/75 dark:text-neutral-500" />
                 )}
-              </button>
 
-              {detailsExpanded && (
-                <div className="mt-0.5 flex flex-col gap-1 pl-2.5">
-                  {classifiedTools.map(({ step: s, meta }, idx) => {
-                    const isRowLive = isLive && s.id === latest.id && idx === classifiedTools.length - 1
-                    const badge = meta.fileName ? getFileTypeBadge(meta.fileName) : null
-                    const isRowOpen = Boolean(expandedRowIds[s.id])
-                    const isExpandable =
-                      meta.category === 'command' ||
-                      meta.category === 'search' ||
-                      meta.rawDetail.length > 64
+                <span
+                  className={`shrink-0 text-[11.5px] ${
+                    isGuard
+                      ? 'font-medium text-rose-600 dark:text-rose-400'
+                      : isRowLive
+                        ? 'font-medium text-neutral-900 dark:text-neutral-100'
+                        : 'text-neutral-400 dark:text-neutral-500'
+                  }`}
+                >
+                  {meta.verb}
+                </span>
 
-                    if (meta.category === 'read' || meta.category === 'edit') {
-                      return (
-                        <div
-                          key={s.id}
-                          className="flex min-w-0 items-center gap-1.5 py-0.5 text-[12px] leading-5"
-                        >
-                          {isRowLive ? (
-                            <Loader2 className="h-3 w-3 shrink-0 animate-spin text-emerald-500" />
-                          ) : (
-                            <span className="shrink-0 text-neutral-400 dark:text-neutral-500">
-                              {meta.verb}
-                            </span>
-                          )}
-                          {badge && (
-                            <span
-                              className={`inline-flex h-4 min-w-[16px] shrink-0 items-center justify-center rounded px-1 font-mono text-[9px] font-semibold leading-none ${badge.className}`}
-                            >
-                              {badge.label}
-                            </span>
-                          )}
-                          <span className="truncate font-normal text-neutral-700 dark:text-neutral-200">
-                            {meta.target}
-                          </span>
-                          {meta.lineRange && meta.category === 'read' && (
-                            <span className="shrink-0 font-mono text-[11px] text-neutral-400 dark:text-neutral-500">
-                              {meta.lineRange}
-                            </span>
-                          )}
-                          {meta.category === 'edit' &&
-                            (meta.added !== null || meta.removed !== null) && (
-                              <span className="ml-0.5 inline-flex shrink-0 items-center gap-1 font-mono text-[11px] tabular-nums">
-                                <span className="text-emerald-600 dark:text-emerald-400">
-                                  +{meta.added ?? 0}
-                                </span>
-                                <span className="text-rose-500 dark:text-rose-400">
-                                  -{meta.removed ?? 0}
-                                </span>
-                              </span>
-                            )}
-                        </div>
-                      )
-                    }
+                <span
+                  className={`truncate font-mono text-[11px] ${
+                    isGuard
+                      ? 'text-rose-700 dark:text-rose-300'
+                      : isRowLive
+                        ? 'flock-shimmer-text text-neutral-900 dark:text-neutral-100'
+                        : 'text-neutral-500 dark:text-neutral-400'
+                  }`}
+                >
+                  {displayTarget}
+                </span>
 
-                    return (
-                      <div key={s.id} className="flex min-w-0 flex-col">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            if (!isExpandable) return
-                            setExpandedRowIds((prev) => ({
-                              ...prev,
-                              [s.id]: !prev[s.id]
-                            }))
-                          }}
-                          className={`group flex min-w-0 items-center gap-1.5 py-0.5 text-left text-[12px] leading-5 ${
-                            isExpandable ? 'cursor-pointer' : 'cursor-default'
-                          }`}
-                        >
-                          {isRowLive && (
-                            <Loader2 className="h-3 w-3 shrink-0 animate-spin text-emerald-500" />
-                          )}
-                          <span
-                            className={`truncate ${
-                              meta.category === 'guard'
-                                ? 'text-rose-600 dark:text-rose-400'
-                                : 'text-neutral-600 group-hover:text-neutral-950 dark:text-neutral-300 dark:group-hover:text-white'
-                            }`}
-                          >
-                            {meta.category === 'command' && meta.target.length <= 68
-                              ? meta.target
-                              : meta.verb !== meta.target
-                                ? `${meta.verb}: ${meta.target}`
-                                : meta.target}
-                          </span>
-                          {isExpandable && (
-                            isRowOpen ? (
-                              <ChevronDown className="h-3 w-3 shrink-0 text-neutral-400" />
-                            ) : (
-                              <ChevronRight className="h-3 w-3 shrink-0 text-neutral-400 opacity-60 group-hover:opacity-100" />
-                            )
-                          )}
-                        </button>
-                        {isRowOpen && (
-                          <pre className="mt-1 max-h-40 overflow-auto rounded-lg bg-black/[0.03] px-2.5 py-2 font-mono text-[10.5px] leading-relaxed text-neutral-600 dark:bg-white/[0.04] dark:text-neutral-300">
-                            {meta.rawDetail}
-                          </pre>
+                {count > 1 && (
+                  <span className="shrink-0 font-mono text-[10.5px] text-neutral-400/80 dark:text-neutral-500">
+                    ×{count}
+                  </span>
+                )}
+
+                {isEdit && (meta.added !== null || meta.removed !== null) && (
+                  <span className="inline-flex shrink-0 items-center gap-1 font-mono text-[10.5px] tabular-nums">
+                    <span className="text-emerald-600/85 dark:text-emerald-400/85">
+                      +{meta.added ?? 0}
+                    </span>
+                    <span className="text-rose-500/85 dark:text-rose-400/85">
+                      -{meta.removed ?? 0}
+                    </span>
+                  </span>
+                )}
+              </div>
+            )
+
+            return (
+              <div
+                key={s.id}
+                data-trace-card={meta.category}
+                style={{ animationDelay: `${Math.min(idx * 28, 140)}ms` }}
+                className="flock-step-enter min-w-0"
+              >
+                {hasDetail ? (
+                  <>
+                    <button
+                      type="button"
+                      aria-expanded={isCardOpen}
+                      onClick={() =>
+                        setExpandedCardIds((prev) => ({
+                          ...prev,
+                          [s.id]: !prev[s.id]
+                        }))
+                      }
+                      className={`group flex w-full min-w-0 items-center justify-between gap-2 rounded-md px-1.5 py-1 text-left transition-colors ${
+                        isGuard
+                          ? 'text-rose-700 hover:bg-rose-500/[0.06] dark:text-rose-300'
+                          : 'hover:bg-black/[0.035] dark:hover:bg-white/[0.045]'
+                      }`}
+                    >
+                      {rowContent}
+                      <ChevronRight
+                        className={`flock-chevron-spin h-3 w-3 shrink-0 text-neutral-400 transition-opacity ${
+                          isCardOpen
+                            ? 'is-open opacity-75'
+                            : 'opacity-0 group-hover:opacity-60'
+                        }`}
+                      />
+                    </button>
+
+                    <div
+                      className={`flock-smooth-drawer ${isCardOpen ? 'is-open' : ''}`}
+                      aria-hidden={!isCardOpen}
+                    >
+                      <div className="flock-smooth-drawer-inner">
+                        {isCardOpen && (
+                          <div className="my-1 ml-5">
+                            <HighlightedTraceDetail
+                              detail={cleanDetail}
+                              fileName={meta.fileName}
+                              category={meta.category}
+                            />
+                          </div>
                         )}
                       </div>
-                    )
-                  })}
-                </div>
-              )}
-            </div>
-          )}
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+                    </div>
+                  </>
+                ) : (
+                  <div
+                    className={`flex w-full min-w-0 items-center justify-between gap-2 rounded-md px-1.5 py-1 ${
+                      isGuard ? 'text-rose-700 dark:text-rose-300' : ''
+                    }`}
+                  >
+                    {rowContent}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      )}
     </div>
   )
 }
@@ -605,11 +905,17 @@ export const LiveStatusIndicator: React.FC<{
         : 'Thinking…'
 
   return (
-    <div className="flock-fade-up ml-10 flex items-center gap-2 py-0.5 text-[12px] text-neutral-400 dark:text-neutral-500">
-      <Loader2 className="h-3 w-3 shrink-0 animate-spin text-emerald-500" />
+    <div className="flock-fade-up flex items-center gap-2 py-0.5 text-[var(--chat-trace-size,12px)] text-neutral-500 dark:text-neutral-400">
+      {status === 'thinking' ? (
+        <ThinkingEqBars />
+      ) : (
+        <SpinnerRing className="h-3 w-3" />
+      )}
       <span className="flock-shimmer-text">{label}</span>
       {elapsedSec > 0 && (
-        <span className="font-mono text-[10px] opacity-70">{elapsedSec}s</span>
+        <span className="font-mono text-[0.85em] tabular-nums opacity-65">
+          {elapsedSec}s
+        </span>
       )}
     </div>
   )

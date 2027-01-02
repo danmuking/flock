@@ -1,32 +1,15 @@
-import React, { Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useEffect, useMemo, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowUpRight,
-  Bot,
-  Brain,
   Check,
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
   Copy,
   CornerUpLeft,
   Crosshair,
-  FilePenLine,
-  FileText,
-  FolderOpen,
-  GitFork,
-  Globe,
   Image as ImageIcon,
   Loader2,
-  MessageSquare,
   RotateCcw,
-  Search,
-  ShieldAlert,
-  Terminal,
-  User,
-  Wrench,
-  X,
-  XCircle
+  X
 } from 'lucide-react'
 import type {
   BotCheckpoint,
@@ -107,6 +90,15 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
   const [confirmRewindId, setConfirmRewindId] = useState<string | null>(null)
   const [lightboxAtt, setLightboxAtt] = useState<StepAttachment | null>(null)
   const [hydratingLightbox, setHydratingLightbox] = useState(false)
+  const [copiedStepId, setCopiedStepId] = useState<string | null>(null)
+
+  const handleCopyStep = (stepId: string, text: string) => {
+    void navigator.clipboard?.writeText(text)
+    setCopiedStepId(stepId)
+    window.setTimeout(() => {
+      setCopiedStepId((curr) => (curr === stepId ? null : curr))
+    }, 1500)
+  }
 
   const handleOpenAttachment = (stepId: string, att: StepAttachment) => {
     setLightboxAtt(att)
@@ -307,26 +299,33 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
         </div>
       )}
 
-      {stepsHasMore && loadingOlderSteps && (
-        <div className="flex justify-center py-1 text-[11px] text-neutral-400 dark:text-neutral-500">
-          <span className="inline-flex items-center gap-1.5">
-            <Loader2 className="h-3 w-3 animate-spin" />
-            Loading earlier messages…
-          </span>
-        </div>
-      )}
-
-      {stepsHasMore && olderStepsError && !loadingOlderSteps && onLoadOlderSteps && (
-        <div className="flex justify-center py-1">
-          <button
-            type="button"
-            onClick={() => void onLoadOlderSteps()}
-            className="inline-flex items-center gap-1.5 rounded-full border border-rose-200/80 bg-rose-50/80 px-3 py-1 text-[11px] font-medium text-rose-700 transition-colors hover:bg-rose-100 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300 dark:hover:bg-rose-500/20"
-          >
-            <RotateCcw className="h-3 w-3" />
-            Retry loading earlier messages
-            {remainingOlderCount ? ` (${remainingOlderCount} more)` : ''}
-          </button>
+      {steps.length > 0 && stepsHasMore && (
+        <div className="flex h-8 items-center justify-center">
+          {loadingOlderSteps ? (
+            <span className="inline-flex items-center gap-1.5 text-[11px] text-neutral-400 dark:text-neutral-500">
+              <Loader2 className="h-3 w-3 animate-spin" />
+              Loading earlier messages…
+            </span>
+          ) : olderStepsError && onLoadOlderSteps ? (
+            <button
+              type="button"
+              onClick={() => void onLoadOlderSteps()}
+              className="inline-flex items-center gap-1.5 rounded-full border border-rose-200/80 bg-rose-50/80 px-3 py-1 text-[11px] font-medium text-rose-700 transition-colors hover:bg-rose-100 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-300 dark:hover:bg-rose-500/20"
+            >
+              <RotateCcw className="h-3 w-3" />
+              Retry loading earlier messages
+              {remainingOlderCount ? ` (${remainingOlderCount} more)` : ''}
+            </button>
+          ) : onLoadOlderSteps ? (
+            <button
+              type="button"
+              onClick={() => void onLoadOlderSteps()}
+              className="inline-flex items-center gap-1.5 rounded-full border border-black/[0.07] bg-[#FAFAFA] px-3 py-1 text-[11px] font-medium text-neutral-500 transition-colors hover:border-black/[0.12] hover:bg-neutral-100 hover:text-neutral-900 dark:border-white/[0.08] dark:bg-[#141417] dark:text-neutral-400 dark:hover:border-white/[0.14] dark:hover:bg-[#1C1C20] dark:hover:text-neutral-100"
+            >
+              Load earlier messages
+              {remainingOlderCount ? ` (${remainingOlderCount})` : ''}
+            </button>
+          ) : null}
         </div>
       )}
 
@@ -366,7 +365,7 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
                   ? { contentVisibility: 'auto', containIntrinsicSize: '0 72px' }
                   : undefined
               }
-              className={`group flex min-w-0 flex-col items-end gap-1 rounded-2xl transition-all duration-300 ${
+              className={`group flex min-w-0 flex-col gap-1 rounded-xl transition-all duration-300 ${
                 isNewlyAppended ? 'flock-fade-up' : ''
               } ${
                 isHighlighted
@@ -376,7 +375,7 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
             >
               <div
                 data-user-bubble="1"
-                className="flex max-w-[84%] min-w-0 flex-col gap-2 overflow-hidden rounded-2xl rounded-tr-sm bg-neutral-950 px-3.5 py-2.5 text-sm text-white shadow-xs selection:bg-white/30 selection:text-white dark:bg-neutral-100 dark:text-neutral-950 dark:selection:bg-neutral-900/25 dark:selection:text-neutral-950"
+                className="flex w-full min-w-0 flex-col gap-2 overflow-hidden rounded-xl border border-black/[0.08] bg-[#F7F7F8] px-4 py-3 text-[var(--chat-font-size,14px)] leading-[var(--chat-line-height,1.65)] text-neutral-900 dark:border-white/[0.08] dark:bg-[#19191D] dark:text-neutral-100"
               >
                 {step.reply_to && (
                   <button
@@ -384,20 +383,20 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
                     data-inline-quote="1"
                     onClick={() => onJumpToStep?.(step.reply_to!.step_id)}
                     title="Jump to quoted message"
-                    className="flex w-full min-w-0 items-start justify-between gap-2 rounded-xl bg-white/[0.09] px-3 py-2 text-left transition-colors hover:bg-white/[0.14] dark:bg-black/[0.07] dark:hover:bg-black/[0.11]"
+                    className="flex w-full min-w-0 items-start justify-between gap-2 rounded-lg border border-black/[0.06] bg-white/80 px-3 py-2 text-left transition-colors hover:bg-white dark:border-white/[0.07] dark:bg-white/[0.04] dark:hover:bg-white/[0.07]"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-1.5 text-[10px] font-medium text-white/75 dark:text-neutral-600">
+                      <div className="flex items-center gap-1.5 text-[10.5px] font-medium text-neutral-600 dark:text-neutral-300">
                         <CornerUpLeft className="h-2.5 w-2.5 shrink-0" />
                         <span className="truncate">
                           {step.reply_to.author_label}
                         </span>
                       </div>
-                      <p className="mt-0.5 line-clamp-2 break-words text-[11px] leading-snug text-white/60 [overflow-wrap:anywhere] dark:text-neutral-600">
+                      <p className="mt-0.5 line-clamp-2 break-words text-[11.5px] leading-snug text-neutral-500 [overflow-wrap:anywhere] dark:text-neutral-400">
                         {step.reply_to.excerpt}
                       </p>
                     </div>
-                    <ArrowUpRight className="mt-0.5 h-3 w-3 shrink-0 text-white/45 dark:text-neutral-500" />
+                    <ArrowUpRight className="mt-0.5 h-3 w-3 shrink-0 text-neutral-400 dark:text-neutral-500" />
                   </button>
                 )}
 
@@ -408,7 +407,7 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
                         key={att.id}
                         type="button"
                         onClick={() => handleOpenAttachment(step.id, att)}
-                        className="group/img relative overflow-hidden rounded-lg border border-white/15 bg-white/10 dark:border-black/15 dark:bg-black/10"
+                        className="group/img relative overflow-hidden rounded-lg border border-black/[0.09] bg-white dark:border-white/[0.1] dark:bg-white/[0.05]"
                         title={`View ${att.filename}`}
                       >
                         {att.data_url ? (
@@ -418,7 +417,7 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
                             className="h-16 w-20 object-cover transition-transform group-hover/img:scale-105"
                           />
                         ) : (
-                          <div className="flex items-center gap-1.5 px-2.5 py-1.5 text-[11px]">
+                          <div className="flex items-center gap-1.5 px-2.5 py-1.5 text-[11px] text-neutral-700 dark:text-neutral-300">
                             <ImageIcon className="h-3.5 w-3.5 opacity-80" />
                             <span className="max-w-[140px] truncate font-mono">
                               {att.filename}
@@ -430,12 +429,9 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
                   </div>
                 )}
 
-                <div className="flex min-w-0 items-start gap-2.5">
-                  <p className="min-w-0 whitespace-pre-wrap break-words leading-relaxed [overflow-wrap:anywhere]">
-                    {step.text}
-                  </p>
-                  <User className="mt-0.5 h-4 w-4 shrink-0 opacity-70" />
-                </div>
+                <p className="min-w-0 whitespace-pre-wrap break-words [overflow-wrap:anywhere]">
+                  {step.text}
+                </p>
               </div>
 
               {/* Per-turn Reply & Checkpoint Rewind triggers (bottom-right) */}
@@ -532,6 +528,7 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
         const isNewlyAppended =
           !initialStepIdsRef.current?.has(step.id) &&
           idx >= visibleItems.length - 4
+        const isSpecialSurface = isError || isOutboundCard || isAnnotation
         return (
           <div
             key={step.id}
@@ -542,7 +539,7 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
                 ? { contentVisibility: 'auto', containIntrinsicSize: '0 96px' }
                 : undefined
             }
-            className={`group flex min-w-0 items-start gap-3 rounded-2xl transition-all duration-300 ${
+            className={`group flex min-w-0 flex-col rounded-xl transition-all duration-300 ${
               isNewlyAppended ? 'flock-fade-up' : ''
             } ${
               isHighlighted
@@ -551,42 +548,30 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
             }`}
           >
             <div
-              className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border ${
+              className={`min-w-0 overflow-hidden ${
                 isError
-                  ? 'border-rose-200/80 bg-rose-50 text-rose-600 dark:border-rose-500/30 dark:bg-rose-500/15 dark:text-rose-400'
+                  ? 'rounded-xl border border-rose-200/80 bg-rose-50/70 px-4 py-3 text-rose-900 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-100'
                   : isOutboundCard
-                    ? 'border-dashed border-black/[0.18] bg-[#FAFAFA] text-neutral-600 dark:border-white/[0.2] dark:bg-[#141417] dark:text-neutral-300'
-                    : 'border-black/[0.08] bg-[#FAFAFA] text-neutral-600 dark:border-white/[0.1] dark:bg-[#141417] dark:text-neutral-300'
+                    ? 'rounded-xl border border-dashed border-black/[0.14] bg-[#FAFAFA]/80 px-4 py-3 text-neutral-700 dark:border-white/[0.16] dark:bg-[#121216] dark:text-neutral-200'
+                    : isAnnotation
+                      ? 'rounded-xl border border-black/[0.1] bg-[#FAFAFA] px-4 py-3 text-neutral-800 dark:border-white/[0.12] dark:bg-[#141417] dark:text-neutral-100'
+                      : 'px-0.5 py-0.5 text-neutral-800 dark:text-neutral-200'
               }`}
             >
-              {isError ? (
-                <AlertTriangle className="h-3.5 w-3.5" />
-              ) : isAnnotation ? (
-                <Crosshair className="h-3.5 w-3.5" />
-              ) : isOutboundCard ? (
-                <ArrowUpRight className="h-3.5 w-3.5" />
-              ) : (
-                <Bot className="h-3.5 w-3.5" />
-              )}
-            </div>
-            <div className="flex min-w-0 flex-1 flex-col">
-              <div
-                className={`min-w-0 overflow-hidden rounded-2xl border px-4 py-3 text-sm leading-relaxed ${
-                  isError
-                    ? 'border-rose-200/80 bg-rose-50/70 text-rose-900 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-100'
-                    : isOutboundCard
-                      ? 'border-dashed border-black/[0.14] bg-[#FAFAFA]/80 text-neutral-700 dark:border-white/[0.16] dark:bg-[#121216] dark:text-neutral-200'
-                      : isAnnotation
-                        ? 'border-black/[0.1] bg-[#FAFAFA] text-neutral-800 dark:border-white/[0.12] dark:bg-[#141417] dark:text-neutral-100'
-                        : 'border-black/[0.07] bg-white text-neutral-800 shadow-2xs dark:border-white/[0.08] dark:bg-[#0F0F12] dark:text-neutral-200'
-                }`}
-              >
-                <div className="mb-1.5 flex items-center justify-between gap-2 text-[10px] font-medium uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
+              {isSpecialSurface && (
+                <div className="mb-1.5 flex items-center gap-1.5 text-[11px] font-medium text-neutral-500 dark:text-neutral-400">
+                  {isError ? (
+                    <AlertTriangle className="h-3.5 w-3.5 text-rose-500" />
+                  ) : isAnnotation ? (
+                    <Crosshair className="h-3.5 w-3.5" />
+                  ) : (
+                    <ArrowUpRight className="h-3.5 w-3.5" />
+                  )}
                   <span
                     className={
                       isError
                         ? 'text-rose-600 dark:text-rose-400'
-                        : 'text-neutral-600 dark:text-neutral-300'
+                        : 'text-neutral-700 dark:text-neutral-300'
                     }
                   >
                     {isError
@@ -594,41 +579,56 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
                       : isAnnotation
                         ? 'Visual / Diff Feedback'
                         : isDispatch
-                          ? 'Dispatched Worker →'
-                          : isHandoff
-                            ? 'Task Handoff →'
-                            : botName}
-                  </span>
-                  <span className="font-mono font-normal">
-                    {new Date(step.timestamp).toLocaleTimeString([], {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                      second: '2-digit'
-                    })}
+                          ? 'Dispatched Worker'
+                          : 'Task Handoff'}
                   </span>
                 </div>
+              )}
 
-                <MarkdownContent
-                  text={step.text}
-                  onOpenArtifact={onOpenArtifact}
-                />
-              </div>
+              <MarkdownContent
+                text={step.text}
+                onOpenArtifact={onOpenArtifact}
+              />
+            </div>
 
+            <div
+              data-message-actions="assistant"
+              className="mt-1 flex items-center justify-end gap-1.5 px-0.5"
+            >
+              <span className="font-mono text-[10px] text-neutral-400 opacity-0 transition-opacity group-hover:opacity-100 dark:text-neutral-500">
+                {new Date(step.timestamp).toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit'
+                })}
+              </span>
+              <button
+                type="button"
+                onClick={() => handleCopyStep(step.id, step.text)}
+                className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium text-neutral-400 opacity-0 transition-all hover:bg-black/[0.05] hover:text-neutral-800 group-hover:opacity-100 dark:text-neutral-500 dark:hover:bg-white/[0.07] dark:hover:text-neutral-200"
+                title="Copy message"
+              >
+                {copiedStepId === step.id ? (
+                  <>
+                    <Check className="flock-copy-pop h-2.5 w-2.5 text-emerald-500" />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-2.5 w-2.5" />
+                    Copy
+                  </>
+                )}
+              </button>
               {onReplyToStep && (
-                <div
-                  data-message-actions="assistant"
-                  className="mt-1 flex items-center justify-end gap-1.5 px-1"
+                <button
+                  type="button"
+                  onClick={() => onReplyToStep(step)}
+                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium text-neutral-400 opacity-0 transition-all hover:bg-black/[0.05] hover:text-neutral-800 group-hover:opacity-100 dark:text-neutral-500 dark:hover:bg-white/[0.07] dark:hover:text-neutral-200"
+                  title="Quote & reply to this message"
                 >
-                  <button
-                    type="button"
-                    onClick={() => onReplyToStep(step)}
-                    className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-medium text-neutral-400 opacity-0 transition-all hover:bg-black/[0.05] hover:text-neutral-800 group-hover:opacity-100 dark:text-neutral-500 dark:hover:bg-white/[0.07] dark:hover:text-neutral-200"
-                    title="Quote & reply to this message"
-                  >
-                    <CornerUpLeft className="h-2.5 w-2.5" />
-                    Reply
-                  </button>
-                </div>
+                  <CornerUpLeft className="h-2.5 w-2.5" />
+                  Reply
+                </button>
               )}
             </div>
           </div>
@@ -637,31 +637,28 @@ export const ChatMessageStream: React.FC<ChatMessageStreamProps> = React.memo(({
 
       {/* Resumable Live Streaming Draft (survives tab switches and WS reconnects) */}
       {isActive && streamingThought && streamingThought.trim() && (
-        <div className="ml-10 flex min-w-0 items-start gap-2 border-l border-black/[0.08] pl-3 text-[11.5px] text-neutral-500 dark:border-white/[0.08] dark:text-neutral-400">
-          <Brain className="mt-0.5 h-3 w-3 shrink-0 animate-pulse text-emerald-500" />
-          <p className="min-w-0 flex-1 whitespace-pre-wrap break-words italic leading-relaxed [overflow-wrap:anywhere]">
-            {streamingThought}
-          </p>
+        <div className="flex min-w-0 flex-col gap-1 text-[var(--chat-trace-size,12.5px)]">
+          <div className="flex items-center gap-1.5 text-neutral-500 dark:text-neutral-400">
+            <span className="flock-think-dot shrink-0" />
+            <span className="flock-shimmer-text">Thinking…</span>
+          </div>
+          <div className="flock-thinking-rail is-live">
+            <p className="min-w-0 whitespace-pre-wrap break-words leading-[1.6] text-neutral-500 [overflow-wrap:anywhere] dark:text-neutral-400">
+              {streamingThought}
+            </p>
+          </div>
         </div>
       )}
 
       {isActive && streamingReply && streamingReply.trim() && (
-        <div className="flex min-w-0 items-start gap-3">
-          <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-xl border border-black/[0.08] bg-[#FAFAFA] text-neutral-600 dark:border-white/[0.1] dark:bg-[#141417] dark:text-neutral-300">
-            <Bot className="h-3.5 w-3.5" />
-          </div>
-          <div className="min-w-0 flex-1 overflow-hidden rounded-2xl border border-black/[0.07] bg-white px-4 py-3 text-sm leading-relaxed text-neutral-800 shadow-2xs dark:border-white/[0.08] dark:bg-[#0F0F12] dark:text-neutral-200">
-            <div className="mb-1.5 flex items-center justify-between gap-2 text-[10px] font-medium uppercase tracking-wider text-neutral-400 dark:text-neutral-500">
-              <span className="flex items-center gap-1.5 text-neutral-600 dark:text-neutral-300">
-                {botName}
-                <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
-              </span>
-              <span className="font-mono font-normal">Streaming</span>
-            </div>
-            <MarkdownContent
-              text={streamingReply}
-              onOpenArtifact={onOpenArtifact}
-            />
+        <div className="min-w-0 px-0.5 py-0.5 text-neutral-800 dark:text-neutral-200">
+          <MarkdownContent
+            text={streamingReply}
+            onOpenArtifact={onOpenArtifact}
+          />
+          <div className="mt-1.5 flex items-center gap-1.5 text-[10.5px] text-neutral-400 dark:text-neutral-500">
+            <span className="flock-think-dot shrink-0" />
+            <span className="flock-shimmer-text">Streaming…</span>
           </div>
         </div>
       )}

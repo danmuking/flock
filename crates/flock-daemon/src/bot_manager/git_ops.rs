@@ -50,7 +50,7 @@ impl BotManager {
                 reply_to: None,
                 timestamp: now,
             };
-            entry.state.steps.push(step.clone());
+            entry.push_step(step.clone());
             let snap = entry.state.clone();
             let _ = self.storage.upsert_bot(&snap);
             let _ = self.storage.insert_step(bot_id, &step);

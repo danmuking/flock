@@ -658,114 +658,11 @@ impl Storage {
         Ok(())
     }
 
-    /// Loads all persisted Bots from SQLite. Active transient statuses are safely downgraded
-    /// to `Idle` on cold daemon boot so the UI accurately reflects that PTYs are waiting to resume.
+    /// Loads all persisted Bots from SQLite with full steps, checkpoints, and annotations.
+    /// Active transient statuses are safely downgraded to `Idle` on cold daemon boot.
     pub fn load_all_bots(&self) -> Result<Vec<BotState>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        let mut stmt = conn
-            .prepare(
-                "
-                SELECT id, name, goal, runtime, model, sandbox_mode, coordinator_mode, status, summary,
-                       parent_bot_id, depends_on_json,
-                       repo_path, workdir, branch, is_worktree, preview_url, created_at, updated_at,
-                       context_window_override, reasoning_effort, model_config_json, queued_prompts_json
-                FROM bots
-                ORDER BY created_at DESC
-                ",
-            )
-            .map_err(|e| format!("Failed to prepare bots query: {e}"))?;
-
-        let rows = stmt
-            .query_map([], |row| {
-                let id: String = row.get(0)?;
-                let runtime_str: String = row.get(3)?;
-                let model: Option<String> = row.get(4)?;
-                let sandbox_str: String = row.get(5)?;
-                let coordinator_str: String = row.get(6)?;
-                let status_str: String = row.get(7)?;
-                let parent_bot_id: Option<String> = row.get(9)?;
-                let deps_json: String = row.get(10)?;
-                let is_wt: i64 = row.get(14)?;
-                let created_str: String = row.get(16)?;
-                let updated_str: String = row.get(17)?;
-                let context_window_override: Option<u64> = row
-                    .get::<_, Option<i64>>(18)?
-                    .and_then(|v| if v > 0 { Some(v as u64) } else { None });
-                let reasoning_effort_str: String =
-                    row.get::<_, Option<String>>(19)?.unwrap_or_else(|| "auto".into());
-                let model_config_json: String =
-                    row.get::<_, Option<String>>(20)?.unwrap_or_else(|| "{}".into());
-                let queued_prompts_json: String =
-                    row.get::<_, Option<String>>(21)?.unwrap_or_else(|| "[]".into());
-
-                let runtime = AgentRuntime::from_str(&runtime_str);
-                let context_window = context_window_override.unwrap_or_else(|| {
-                    crate::protocol::infer_context_window(&runtime, model.as_deref())
-                });
-
-                let mut status = BotStatus::from_str(&status_str);
-                if status.is_active() {
-                    status = BotStatus::Idle;
-                }
-
-                Ok(BotState {
-                    id,
-                    node_id: None,
-                    name: row.get(1)?,
-                    goal: row.get(2)?,
-                    runtime,
-                    model,
-                    sandbox_mode: if sandbox_str == "auto_approve" {
-                        SandboxMode::AutoApprove
-                    } else {
-                        SandboxMode::Standard
-                    },
-                    coordinator_mode: CoordinatorMode::from_str(&coordinator_str),
-                    status,
-                    summary: row.get(8)?,
-                    parent_bot_id,
-                    depends_on: serde_json::from_str(&deps_json).unwrap_or_default(),
-                    repo_path: row.get(11)?,
-                    workdir: row.get(12)?,
-                    branch: row.get(13)?,
-                    is_worktree: is_wt != 0,
-                    preview_url: row.get(15)?,
-                    cdp_connected: false,
-                    cdp_port: None,
-                    pending_approval: None,
-                    rate_limited: false,
-                    diff_files: 0,
-                    diff_additions: 0,
-                    diff_deletions: 0,
-                    queued_prompts: serde_json::from_str(&queued_prompts_json).unwrap_or_default(),
-                    streaming_thought: None,
-                    streaming_reply: None,
-                    context_tokens: 0,
-                    context_window,
-                    context_window_override,
-                    reasoning_effort: crate::protocol::ReasoningEffort::from_str(
-                        &reasoning_effort_str,
-                    ),
-                    model_config_values: serde_json::from_str(&model_config_json)
-                        .unwrap_or_default(),
-                    steps: Vec::new(),
-                    steps_total: 0,
-                    steps_has_more: false,
-                    hibernated: false,
-                    resuming: false,
-                    checkpoints: Vec::new(),
-                    annotations: Vec::new(),
-                    bot_highlights: Vec::new(),
-                    created_at: parse_dt(&created_str),
-                    updated_at: parse_dt(&updated_str),
-                })
-            })
-            .map_err(|e| format!("Failed to query bots: {e}"))?;
-
-        let mut bots = Vec::new();
-        for item in rows {
-            bots.push(item.map_err(|e| e.to_string())?);
-        }
+        let mut bots = load_bot_rows(&conn)?;
 
         for bot in &mut bots {
             bot.steps = load_steps(&conn, &bot.id)?;
@@ -776,6 +673,254 @@ impl Storage {
         }
 
         Ok(bots)
+    }
+
+    /// Cold-start fast path: loads all persisted Bots in O(1) bulk SQL queries without
+    /// reading any `bot_steps` rows (only per-bot `COUNT(*)`), leaving `bot.steps` empty
+    /// and `steps_total` / `steps_has_more` populated for on-demand SQLite pagination.
+    pub fn load_all_bots_summary(&self) -> Result<Vec<BotState>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut bots = load_bot_rows(&conn)?;
+        if bots.is_empty() {
+            return Ok(bots);
+        }
+
+        let mut step_counts: std::collections::HashMap<String, usize> =
+            std::collections::HashMap::new();
+        {
+            let mut stmt = conn
+                .prepare("SELECT bot_id, COUNT(*) FROM bot_steps GROUP BY bot_id")
+                .map_err(|e| format!("Failed to prepare step counts query: {e}"))?;
+            let rows = stmt
+                .query_map([], |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, i64>(1)?.max(0) as usize,
+                    ))
+                })
+                .map_err(|e| format!("Failed to query step counts: {e}"))?;
+            for r in rows {
+                let (bot_id, count) = r.map_err(|e| e.to_string())?;
+                step_counts.insert(bot_id, count);
+            }
+        }
+
+        let mut checkpoints_map: std::collections::HashMap<
+            String,
+            Vec<crate::protocol::BotCheckpoint>,
+        > = std::collections::HashMap::new();
+        {
+            let mut stmt = conn
+                .prepare(
+                    "SELECT bot_id, id, step_id, label, commit_sha, created_at FROM bot_checkpoints ORDER BY created_at ASC",
+                )
+                .map_err(|e| format!("Failed to prepare bulk checkpoints query: {e}"))?;
+            let rows = stmt
+                .query_map([], |row| {
+                    let bot_id: String = row.get(0)?;
+                    let ts: String = row.get(5)?;
+                    Ok((
+                        bot_id,
+                        crate::protocol::BotCheckpoint {
+                            id: row.get(1)?,
+                            step_id: row.get(2)?,
+                            label: row.get(3)?,
+                            commit_sha: row.get(4)?,
+                            created_at: parse_dt(&ts),
+                        },
+                    ))
+                })
+                .map_err(|e| format!("Failed to query bulk checkpoints: {e}"))?;
+            for r in rows {
+                let (bot_id, ckpt) = r.map_err(|e| e.to_string())?;
+                checkpoints_map.entry(bot_id).or_default().push(ckpt);
+            }
+        }
+
+        let mut annotations_map: std::collections::HashMap<String, Vec<VisualAnnotation>> =
+            std::collections::HashMap::new();
+        {
+            let mut stmt = conn
+                .prepare(
+                    "
+                    SELECT bot_id, id, rect_x, rect_y, rect_w, rect_h, note, url, selector,
+                           element_text, screenshot_path, console_errors_json, created_at
+                    FROM bot_annotations
+                    ORDER BY created_at ASC
+                    ",
+                )
+                .map_err(|e| format!("Failed to prepare bulk annotations query: {e}"))?;
+            let rows = stmt
+                .query_map([], |row| {
+                    let bot_id: String = row.get(0)?;
+                    let errors_json: String = row.get(11)?;
+                    let ts: String = row.get(12)?;
+                    Ok((
+                        bot_id,
+                        VisualAnnotation {
+                            id: row.get(1)?,
+                            rect: NormalizedRect {
+                                x: row.get(2)?,
+                                y: row.get(3)?,
+                                width: row.get(4)?,
+                                height: row.get(5)?,
+                            },
+                            note: row.get(6)?,
+                            url: row.get(7)?,
+                            selector: row.get(8)?,
+                            element_text: row.get(9)?,
+                            screenshot_path: row.get(10)?,
+                            console_errors: serde_json::from_str(&errors_json).unwrap_or_default(),
+                            created_at: parse_dt(&ts),
+                        },
+                    ))
+                })
+                .map_err(|e| format!("Failed to query bulk annotations: {e}"))?;
+            for r in rows {
+                let (bot_id, ann) = r.map_err(|e| e.to_string())?;
+                annotations_map.entry(bot_id).or_default().push(ann);
+            }
+        }
+
+        for bot in &mut bots {
+            let count = step_counts.get(&bot.id).copied().unwrap_or(0);
+            bot.steps = Vec::new();
+            bot.steps_total = count;
+            bot.steps_has_more = count > 0;
+            bot.checkpoints = checkpoints_map.remove(&bot.id).unwrap_or_default();
+            bot.annotations = annotations_map.remove(&bot.id).unwrap_or_default();
+        }
+
+        Ok(bots)
+    }
+
+    /// Loads all timeline steps for a single Bot in chronological order (used for on-demand
+    /// hydration before `/compact` or checkpoint rewind).
+    pub fn load_all_steps_for_bot(&self, bot_id: &str) -> Result<Vec<BotTimelineStep>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        load_steps(&conn, bot_id)
+    }
+
+    /// Loads a wire-safe bounded page of timeline steps directly from SQLite using
+    /// indexed `(bot_id, timestamp)` + `rowid` keyset pagination (chronological ASC output).
+    pub fn load_bot_steps_page(
+        &self,
+        bot_id: &str,
+        before_step_id: Option<&str>,
+        limit: usize,
+    ) -> Result<crate::steps_window::StepsPageResponse, String> {
+        use rusqlite::OptionalExtension;
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let page_size = limit.clamp(1, 200);
+        let fetch_limit = (page_size + 1) as i64;
+
+        let total: usize = conn
+            .query_row(
+                "SELECT COUNT(*) FROM bot_steps WHERE bot_id = ?1",
+                params![bot_id],
+                |row| row.get::<_, i64>(0),
+            )
+            .map_err(|e| e.to_string())?
+            .max(0) as usize;
+
+        let before_cursor = before_step_id.map(str::trim).filter(|s| !s.is_empty());
+        let mut desc_steps: Vec<BotTimelineStep> = Vec::new();
+
+        if let Some(cursor_id) = before_cursor {
+            let cursor_pos: Option<(String, i64)> = conn
+                .query_row(
+                    "SELECT timestamp, rowid FROM bot_steps WHERE bot_id = ?1 AND id = ?2 LIMIT 1",
+                    params![bot_id, cursor_id],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()
+                .map_err(|e| e.to_string())?;
+            let Some((cursor_ts, cursor_rowid)) = cursor_pos else {
+                return Ok(crate::steps_window::StepsPageResponse {
+                    steps: Vec::new(),
+                    total,
+                    has_more: false,
+                });
+            };
+            let mut stmt = conn
+                .prepare(
+                    "
+                    SELECT id, kind, text, COALESCE(attachments_json, '[]'), reply_to_json, timestamp
+                    FROM bot_steps
+                    WHERE bot_id = ?1 AND (timestamp < ?2 OR (timestamp = ?2 AND rowid < ?3))
+                    ORDER BY timestamp DESC, rowid DESC
+                    LIMIT ?4
+                    ",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(
+                    params![bot_id, cursor_ts, cursor_rowid, fetch_limit],
+                    |row| {
+                        let att_json: String = row.get(3)?;
+                        let reply_json: Option<String> = row.get(4)?;
+                        let ts: String = row.get(5)?;
+                        Ok(BotTimelineStep {
+                            id: row.get(0)?,
+                            kind: row.get(1)?,
+                            text: row.get(2)?,
+                            attachments: serde_json::from_str(&att_json).unwrap_or_default(),
+                            reply_to: reply_json.and_then(|s| serde_json::from_str(&s).ok()),
+                            timestamp: parse_dt(&ts),
+                        })
+                    },
+                )
+                .map_err(|e| e.to_string())?;
+            for r in rows {
+                desc_steps.push(r.map_err(|e| e.to_string())?);
+            }
+        } else {
+            let mut stmt = conn
+                .prepare(
+                    "
+                    SELECT id, kind, text, COALESCE(attachments_json, '[]'), reply_to_json, timestamp
+                    FROM bot_steps
+                    WHERE bot_id = ?1
+                    ORDER BY timestamp DESC, rowid DESC
+                    LIMIT ?2
+                    ",
+                )
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map(params![bot_id, fetch_limit], |row| {
+                    let att_json: String = row.get(3)?;
+                    let reply_json: Option<String> = row.get(4)?;
+                    let ts: String = row.get(5)?;
+                    Ok(BotTimelineStep {
+                        id: row.get(0)?,
+                        kind: row.get(1)?,
+                        text: row.get(2)?,
+                        attachments: serde_json::from_str(&att_json).unwrap_or_default(),
+                        reply_to: reply_json.and_then(|s| serde_json::from_str(&s).ok()),
+                        timestamp: parse_dt(&ts),
+                    })
+                })
+                .map_err(|e| e.to_string())?;
+            for r in rows {
+                desc_steps.push(r.map_err(|e| e.to_string())?);
+            }
+        }
+
+        let has_more = desc_steps.len() > page_size;
+        if has_more {
+            desc_steps.truncate(page_size);
+        }
+        desc_steps.reverse();
+        let steps = desc_steps
+            .iter()
+            .map(crate::steps_window::hydrate_step_for_wire)
+            .collect();
+
+        Ok(crate::steps_window::StepsPageResponse {
+            steps,
+            total,
+            has_more,
+        })
     }
 
     pub fn upsert_routine(&self, r: &Routine) -> Result<(), String> {
@@ -1305,6 +1450,29 @@ impl Storage {
         }
     }
 
+    /// Loads the latest dispatch ID per worker Bot in a single query (replaces N per-bot queries).
+    pub fn load_latest_dispatch_ids(
+        &self,
+    ) -> Result<std::collections::HashMap<String, String>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT worker_bot_id, id FROM bot_dispatches ORDER BY created_at DESC, rowid DESC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = std::collections::HashMap::new();
+        for r in rows {
+            let (worker_id, dispatch_id) = r.map_err(|e| e.to_string())?;
+            out.entry(worker_id).or_insert(dispatch_id);
+        }
+        Ok(out)
+    }
+
     pub fn has_worker_done_for_dispatch(
         &self,
         from_bot_id: &str,
@@ -1827,6 +1995,114 @@ fn map_orchestration_message_row(
         origin_node_id: row.get(14)?,
         target_node_id: row.get(15)?,
     })
+}
+
+fn load_bot_rows(conn: &Connection) -> Result<Vec<BotState>, String> {
+    let mut stmt = conn
+        .prepare(
+            "
+            SELECT id, name, goal, runtime, model, sandbox_mode, coordinator_mode, status, summary,
+                   parent_bot_id, depends_on_json,
+                   repo_path, workdir, branch, is_worktree, preview_url, created_at, updated_at,
+                   context_window_override, reasoning_effort, model_config_json, queued_prompts_json
+            FROM bots
+            ORDER BY created_at DESC
+            ",
+        )
+        .map_err(|e| format!("Failed to prepare bots query: {e}"))?;
+
+    let rows = stmt
+        .query_map([], |row| {
+            let id: String = row.get(0)?;
+            let runtime_str: String = row.get(3)?;
+            let model: Option<String> = row.get(4)?;
+            let sandbox_str: String = row.get(5)?;
+            let coordinator_str: String = row.get(6)?;
+            let status_str: String = row.get(7)?;
+            let parent_bot_id: Option<String> = row.get(9)?;
+            let deps_json: String = row.get(10)?;
+            let is_wt: i64 = row.get(14)?;
+            let created_str: String = row.get(16)?;
+            let updated_str: String = row.get(17)?;
+            let context_window_override: Option<u64> = row
+                .get::<_, Option<i64>>(18)?
+                .and_then(|v| if v > 0 { Some(v as u64) } else { None });
+            let reasoning_effort_str: String =
+                row.get::<_, Option<String>>(19)?.unwrap_or_else(|| "auto".into());
+            let model_config_json: String =
+                row.get::<_, Option<String>>(20)?.unwrap_or_else(|| "{}".into());
+            let queued_prompts_json: String =
+                row.get::<_, Option<String>>(21)?.unwrap_or_else(|| "[]".into());
+
+            let runtime = AgentRuntime::from_str(&runtime_str);
+            let context_window = context_window_override.unwrap_or_else(|| {
+                crate::protocol::infer_context_window(&runtime, model.as_deref())
+            });
+
+            let mut status = BotStatus::from_str(&status_str);
+            if status.is_active() {
+                status = BotStatus::Idle;
+            }
+
+            Ok(BotState {
+                id,
+                node_id: None,
+                name: row.get(1)?,
+                goal: row.get(2)?,
+                runtime,
+                model,
+                sandbox_mode: if sandbox_str == "auto_approve" {
+                    SandboxMode::AutoApprove
+                } else {
+                    SandboxMode::Standard
+                },
+                coordinator_mode: CoordinatorMode::from_str(&coordinator_str),
+                status,
+                summary: row.get(8)?,
+                parent_bot_id,
+                depends_on: serde_json::from_str(&deps_json).unwrap_or_default(),
+                repo_path: row.get(11)?,
+                workdir: row.get(12)?,
+                branch: row.get(13)?,
+                is_worktree: is_wt != 0,
+                preview_url: row.get(15)?,
+                cdp_connected: false,
+                cdp_port: None,
+                pending_approval: None,
+                rate_limited: false,
+                diff_files: 0,
+                diff_additions: 0,
+                diff_deletions: 0,
+                queued_prompts: serde_json::from_str(&queued_prompts_json).unwrap_or_default(),
+                streaming_thought: None,
+                streaming_reply: None,
+                context_tokens: 0,
+                context_window,
+                context_window_override,
+                reasoning_effort: crate::protocol::ReasoningEffort::from_str(
+                    &reasoning_effort_str,
+                ),
+                model_config_values: serde_json::from_str(&model_config_json)
+                    .unwrap_or_default(),
+                steps: Vec::new(),
+                steps_total: 0,
+                steps_has_more: false,
+                hibernated: false,
+                resuming: false,
+                checkpoints: Vec::new(),
+                annotations: Vec::new(),
+                bot_highlights: Vec::new(),
+                created_at: parse_dt(&created_str),
+                updated_at: parse_dt(&updated_str),
+            })
+        })
+        .map_err(|e| format!("Failed to query bots: {e}"))?;
+
+    let mut bots = Vec::new();
+    for item in rows {
+        bots.push(item.map_err(|e| e.to_string())?);
+    }
+    Ok(bots)
 }
 
 fn load_steps(conn: &Connection, bot_id: &str) -> Result<Vec<BotTimelineStep>, String> {
@@ -2562,5 +2838,109 @@ mod tests {
 
         store.delete_bot("bot-1").unwrap();
         assert!(store.load_all_bots().unwrap().is_empty());
+    }
+
+    #[test]
+    fn load_all_bots_summary_and_keyset_step_pagination() {
+        let tmp = tempfile::tempdir().unwrap();
+        let store = Storage::open(&tmp.path().join("flock.db")).unwrap();
+        let base_ts = Utc::now();
+
+        let bot = BotState {
+            id: "bot-lazy".into(),
+            node_id: None,
+            name: "Lazy-Bot".into(),
+            goal: "Verify lazy step loading".into(),
+            runtime: AgentRuntime::ClaudeCode,
+            model: None,
+            sandbox_mode: SandboxMode::Standard,
+            coordinator_mode: CoordinatorMode::Auto,
+            status: BotStatus::Done,
+            summary: "Done".into(),
+            parent_bot_id: None,
+            depends_on: vec![],
+            repo_path: "/tmp/repo".into(),
+            workdir: "/tmp/repo".into(),
+            branch: "main".into(),
+            is_worktree: false,
+            preview_url: None,
+            cdp_connected: false,
+            cdp_port: None,
+            pending_approval: None,
+            rate_limited: false,
+            diff_files: 0,
+            diff_additions: 0,
+            diff_deletions: 0,
+            queued_prompts: vec![],
+            streaming_thought: None,
+            streaming_reply: None,
+            context_tokens: 0,
+            context_window: 200_000,
+            context_window_override: None,
+            reasoning_effort: crate::protocol::ReasoningEffort::Auto,
+            model_config_values: std::collections::HashMap::new(),
+            steps: vec![],
+            steps_total: 0,
+            steps_has_more: false,
+            hibernated: false,
+            resuming: false,
+            checkpoints: vec![],
+            annotations: vec![],
+            bot_highlights: vec![],
+            created_at: base_ts,
+            updated_at: base_ts,
+        };
+        store.upsert_bot(&bot).unwrap();
+        for i in 0..5 {
+            store
+                .insert_step(
+                    "bot-lazy",
+                    &BotTimelineStep {
+                        id: format!("s-{i}"),
+                        kind: "bot".into(),
+                        text: format!("message {i}"),
+                        attachments: vec![],
+                        reply_to: None,
+                        timestamp: base_ts + chrono::Duration::seconds(i as i64),
+                    },
+                )
+                .unwrap();
+        }
+
+        let summary = store.load_all_bots_summary().unwrap();
+        assert_eq!(summary.len(), 1);
+        assert!(summary[0].steps.is_empty());
+        assert_eq!(summary[0].steps_total, 5);
+        assert!(summary[0].steps_has_more);
+
+        let latest = store.load_bot_steps_page("bot-lazy", None, 2).unwrap();
+        assert_eq!(latest.total, 5);
+        assert!(latest.has_more);
+        assert_eq!(
+            latest.steps.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            vec!["s-3", "s-4"]
+        );
+
+        let older = store.load_bot_steps_page("bot-lazy", Some("s-3"), 2).unwrap();
+        assert_eq!(older.total, 5);
+        assert!(older.has_more);
+        assert_eq!(
+            older.steps.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            vec!["s-1", "s-2"]
+        );
+
+        let oldest = store.load_bot_steps_page("bot-lazy", Some("s-1"), 2).unwrap();
+        assert_eq!(oldest.total, 5);
+        assert!(!oldest.has_more);
+        assert_eq!(
+            oldest.steps.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
+            vec!["s-0"]
+        );
+
+        let missing = store
+            .load_bot_steps_page("bot-lazy", Some("unknown"), 2)
+            .unwrap();
+        assert!(missing.steps.is_empty());
+        assert!(!missing.has_more);
     }
 }

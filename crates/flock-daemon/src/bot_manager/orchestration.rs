@@ -737,7 +737,7 @@ impl BotManager {
                         reply_to: None,
                         timestamp: entry.state.updated_at,
                     };
-                    entry.state.steps.push(step.clone());
+                    entry.push_step(step.clone());
                     let snapshot = entry.state.clone();
                     let _ = self.storage.upsert_bot(&snapshot);
                     let _ = self.storage.insert_step(fid, &step);
@@ -1005,7 +1005,7 @@ impl BotManager {
                     reply_to: None,
                     timestamp: now,
                 };
-                entry.state.steps.push(step.clone());
+                entry.push_step(step.clone());
                 entry.state.status = BotStatus::Thinking;
                 entry.state.pending_approval = None;
                 entry.state.rate_limited = false;

@@ -125,7 +125,7 @@ function resolveDaemonBinary(): string | null {
 async function isDaemonHealthy(): Promise<boolean> {
   try {
     const res = await fetch(DAEMON_HEALTH_URL, {
-      signal: AbortSignal.timeout(800)
+      signal: AbortSignal.timeout(300)
     })
     return res.ok
   } catch {
@@ -209,10 +209,10 @@ async function ensureRustDaemon(
     }
   }
 
-  // Wait up to 4s for the Rust daemon to accept connections before returning
-  for (let i = 0; i < 20; i++) {
+  // Poll aggressively (25ms intervals, up to 4s) so the daemon is ready as soon as it binds
+  for (let i = 0; i < 160; i++) {
     if (await isDaemonHealthy()) break
-    await new Promise((r) => setTimeout(r, 200))
+    await new Promise((r) => setTimeout(r, 25))
   }
 }
 
@@ -463,7 +463,8 @@ app.whenReady().then(async () => {
       app.dock?.setIcon(iconPath)
     }
   }
-  await ensureRustDaemon()
+  // Start the Rust daemon in parallel with opening the window so the splash renders at t=0ms
+  void ensureRustDaemon()
   createWindow()
 
   app.on('activate', () => {

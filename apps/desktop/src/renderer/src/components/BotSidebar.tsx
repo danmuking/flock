@@ -505,17 +505,6 @@ export const BotSidebar: React.FC<BotSidebarProps> = React.memo(({
                 >
                   <X className="h-3 w-3" />
                 </button>
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation()
-                    onRemoveBot(bot.id)
-                  }}
-                  className="flex h-5 w-5 items-center justify-center rounded text-neutral-400 hover:bg-black/[0.06] hover:text-rose-500 dark:hover:bg-white/[0.08] dark:hover:text-rose-400"
-                  title="Delete Task"
-                >
-                  <Trash2 className="h-3 w-3" />
-                </button>
               </div>
             </div>
           </div>

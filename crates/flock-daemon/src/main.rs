@@ -1622,12 +1622,18 @@ async fn browser_errors_handler(
     }
 }
 
+#[derive(Deserialize)]
+struct WsQuery {
+    active_bot_id: Option<String>,
+}
+
 async fn ws_handler(
     ws: WebSocketUpgrade,
+    Query(query): Query<WsQuery>,
     State(manager): State<BotManager>,
     State(hub): State<NodeHub>,
 ) -> impl IntoResponse {
-    ws.on_upgrade(move |socket| handle_socket(socket, manager, hub))
+    ws.on_upgrade(move |socket| handle_socket(socket, manager, hub, query.active_bot_id))
 }
 
 async fn ws_node_handler(
@@ -1656,12 +1662,17 @@ fn should_forward_ws_event(event: &ServerEvent, subscribed_bot_id: Option<&str>)
     }
 }
 
-async fn handle_socket(socket: WebSocket, manager: BotManager, hub: NodeHub) {
+async fn handle_socket(
+    socket: WebSocket,
+    manager: BotManager,
+    hub: NodeHub,
+    active_bot_id: Option<String>,
+) {
     let (mut sender, mut receiver) = socket.split();
     let mut rx = manager.subscribe();
 
     let mut all_bots = manager
-        .list_bots_windowed(steps_window::DEFAULT_STEPS_WINDOW_LIMIT)
+        .list_bots_for_snapshot(active_bot_id.as_deref(), steps_window::DEFAULT_STEPS_WINDOW_LIMIT)
         .await;
     let local_count = all_bots.len();
     all_bots.extend(hub.list_remote_bots().await);

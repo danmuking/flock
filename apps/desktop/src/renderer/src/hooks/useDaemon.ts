@@ -22,10 +22,14 @@ import type {
   StepsPageResponse,
   TidyResponse
 } from '../types/protocol'
+import { normalizeServerUrl, toWebSocketUrl } from '../utils/serverUrl'
 
 const SERVER_URL_KEY = 'flock:server_url'
 const AUTH_TOKEN_KEY = 'flock:auth_token'
-const LOCAL_DEFAULT_HTTP = 'http://127.0.0.1:17420'
+const BOTS_CACHE_KEY = 'flock:bots_cache_v1'
+const LAST_SELECTED_BOT_KEY = 'flock:last_selected_bot_id'
+const MAX_CACHED_BOTS = 200
+const WS_RECONNECT_DELAYS_MS = [50, 100, 200, 400, 800, 1500, 2500]
 
 const MAX_RENDERER_STEPS = 4000
 const MAX_RENDERER_STEP_CHARS = 16 * 1024 * 1024
@@ -36,6 +40,45 @@ const MAX_TERMINAL_BOTS = 16
 const STREAM_DRAFT_FLUSH_MS = 120
 const BOT_UPDATE_FLUSH_MS = 100
 const MAX_PENDING_OUTBOX = 50
+
+function isLocalHttpBase(httpBase: string): boolean {
+  try {
+    const u = new URL(httpBase)
+    return u.hostname === '127.0.0.1' || u.hostname === 'localhost' || u.hostname === '::1'
+  } catch {
+    return false
+  }
+}
+
+function loadCachedBots(): BotState[] {
+  try {
+    const raw = window.localStorage.getItem(BOTS_CACHE_KEY)
+    if (!raw) return []
+    const parsed = JSON.parse(raw)
+    if (!Array.isArray(parsed)) return []
+    return parsed as BotState[]
+  } catch {
+    return []
+  }
+}
+
+function saveCachedBots(bots: BotState[]): void {
+  try {
+    const compact: BotState[] = bots.slice(0, MAX_CACHED_BOTS).map((b) => ({
+      ...b,
+      steps: [],
+      steps_total: b.steps_total ?? b.steps.length,
+      steps_has_more: Boolean(b.steps_has_more || (b.steps_total ?? b.steps.length) > 0),
+      checkpoints: [],
+      annotations: [],
+      streaming_thought: null,
+      streaming_reply: null
+    }))
+    window.localStorage.setItem(BOTS_CACHE_KEY, JSON.stringify(compact))
+  } catch {
+    // Ignore localStorage quota / private mode errors
+  }
+}
 
 function trimStepsToBudget(steps: BotTimelineStep[]): BotTimelineStep[] {
   if (steps.length <= 1) return steps
@@ -124,6 +167,15 @@ function mergeWindowedBotUpdate(
   if (isBotSnapshotEqual(prevBot, incoming)) {
     return prevBot
   }
+  if (prevBot.steps.length > 0 && incoming.steps.length === 0 && incoming.steps_has_more) {
+    const total = Math.max(incoming.steps_total ?? prevBot.steps.length, prevBot.steps.length)
+    return {
+      ...incoming,
+      steps: prevBot.steps,
+      steps_total: total,
+      steps_has_more: prevBot.steps_has_more ?? total > prevBot.steps.length
+    }
+  }
   if (!prevBot.steps.length || !incoming.steps.length) {
     return incoming
   }
@@ -157,35 +209,6 @@ function mergeWindowedBotUpdate(
   return incoming
 }
 
-function detectDefaultServerUrl(): string {
-  if (typeof window === 'undefined') return LOCAL_DEFAULT_HTTP
-  const { protocol, hostname, port, origin } = window.location
-  // When served directly by flock-daemon (remote server or Docker) over http/https,
-  // connect to the same origin automatically (skipping Vite dev ports 5173/5174).
-  if (
-    (protocol === 'http:' || protocol === 'https:') &&
-    port !== '5173' &&
-    port !== '5174' &&
-    hostname !== ''
-  ) {
-    return origin.replace(/\/+$/, '')
-  }
-  return LOCAL_DEFAULT_HTTP
-}
-
-function normalizeServerUrl(raw: string): string {
-  const trimmed = raw.trim().replace(/\/+$/, '')
-  if (!trimmed) return detectDefaultServerUrl()
-  if (/^https?:\/\//i.test(trimmed)) return trimmed
-  return `http://${trimmed}`
-}
-
-function toWebSocketUrl(httpBase: string, token: string): string {
-  const wsBase = httpBase.replace(/^http/i, 'ws')
-  if (!token) return `${wsBase}/ws`
-  return `${wsBase}/ws?token=${encodeURIComponent(token)}`
-}
-
 export function useDaemon() {
   const [customServerUrl, setCustomServerUrl] = useState<string>(
     () => window.localStorage.getItem(SERVER_URL_KEY) ?? ''
@@ -197,7 +220,7 @@ export function useDaemon() {
   const [authError, setAuthError] = useState<string | null>(null)
   const [connected, setConnected] = useState(false)
   const [snapshotLoaded, setSnapshotLoaded] = useState(false)
-  const [bots, setBots] = useState<BotState[]>([])
+  const [bots, setBots] = useState<BotState[]>(loadCachedBots)
   const [nodes, setNodes] = useState<DeviceNode[]>([])
   const botsRef = useRef<BotState[]>([])
   botsRef.current = bots
@@ -205,7 +228,21 @@ export function useDaemon() {
   // Per-Bot subscription store & LRU background history recycler
   const botByIdRef = useRef<Map<string, BotState>>(new Map())
   const botSubscribersRef = useRef<Map<string, Set<() => void>>>(new Map())
-  const recentBotIdsRef = useRef<string[]>([])
+  const recentBotIdsRef = useRef<string[]>(
+    (() => {
+      try {
+        const saved = window.localStorage.getItem(LAST_SELECTED_BOT_KEY)
+        return saved ? [saved] : []
+      } catch {
+        return []
+      }
+    })()
+  )
+  const reconnectAttemptRef = useRef(0)
+  const loadingStepsPromiseRef = useRef<Map<string, Promise<boolean>>>(new Map())
+  const fetchOlderStepsRef = useRef<(botId: string, limit?: number) => Promise<boolean>>(
+    async () => false
+  )
 
   useEffect(() => {
     const prevMap = botByIdRef.current
@@ -273,6 +310,12 @@ export function useDaemon() {
       )
     }
 
+    // Lazy-hydrate the first window of steps immediately if this historical Bot was loaded metadata-only
+    const target = botsRef.current.find((b) => b.id === botId)
+    if (target && target.steps.length === 0 && target.steps_has_more) {
+      void fetchOlderStepsRef.current(botId, DEFAULT_WINDOW_STEPS)
+    }
+
     startTransition(() => {
       setBots((prev) => {
         let changed = false
@@ -310,7 +353,7 @@ export function useDaemon() {
     [customServerUrl]
   )
   const wsUrl = useMemo(
-    () => toWebSocketUrl(httpBase, authToken.trim()),
+    () => toWebSocketUrl(httpBase, authToken.trim(), recentBotIdsRef.current[0]),
     [httpBase, authToken]
   )
 
@@ -399,33 +442,36 @@ export function useDaemon() {
       return
     }
 
-    // Probe /api/health first so protected remote servers can prompt for token cleanly
-    try {
-      const healthRes = await fetch(`${httpBase}/api/health`)
-      if (connectGenRef.current !== gen) return
-      if (healthRes.ok) {
-        const health = (await healthRes.json()) as { auth_required?: boolean }
+    // Probe /api/health first for remote servers so protected servers can prompt for token cleanly.
+    // Skip the blocking preflight on localhost so cold-start WebSocket handshakes happen immediately.
+    if (!isLocalHttpBase(httpBase)) {
+      try {
+        const healthRes = await fetch(`${httpBase}/api/health`)
         if (connectGenRef.current !== gen) return
-        if (health.auth_required) {
-          if (!authToken.trim()) {
-            setConnected(false)
-            setAuthRequired(true)
-            return
-          }
-          const verifyRes = await apiFetch('/api/settings')
+        if (healthRes.ok) {
+          const health = (await healthRes.json()) as { auth_required?: boolean }
           if (connectGenRef.current !== gen) return
-          if (verifyRes.status === 401) {
-            setConnected(false)
-            setAuthRequired(true)
-            setAuthError('Access token rejected by server')
-            return
+          if (health.auth_required) {
+            if (!authToken.trim()) {
+              setConnected(false)
+              setAuthRequired(true)
+              return
+            }
+            const verifyRes = await apiFetch('/api/settings')
+            if (connectGenRef.current !== gen) return
+            if (verifyRes.status === 401) {
+              setConnected(false)
+              setAuthRequired(true)
+              setAuthError('Access token rejected by server')
+              return
+            }
           }
+          setAuthRequired(false)
+          setAuthError(null)
         }
-        setAuthRequired(false)
-        setAuthError(null)
+      } catch {
+        // Server may still be starting; fall through to retry timer
       }
-    } catch {
-      // Server may still be starting; fall through to retry timer
     }
 
     if (connectGenRef.current !== gen) return
@@ -436,7 +482,8 @@ export function useDaemon() {
       return
     }
 
-    const ws = new WebSocket(wsUrl)
+    const liveWsUrl = toWebSocketUrl(httpBase, authToken.trim(), recentBotIdsRef.current[0])
+    const ws = new WebSocket(liveWsUrl)
     wsRef.current = ws
 
     ws.onopen = () => {
@@ -444,6 +491,7 @@ export function useDaemon() {
         ws.close()
         return
       }
+      reconnectAttemptRef.current = 0
       setConnected(true)
       setAuthRequired(false)
       setAuthError(null)
@@ -473,10 +521,15 @@ export function useDaemon() {
       if (reconnectTimer.current !== null) {
         window.clearTimeout(reconnectTimer.current)
       }
+      const delay =
+        WS_RECONNECT_DELAYS_MS[
+          Math.min(reconnectAttemptRef.current, WS_RECONNECT_DELAYS_MS.length - 1)
+        ]
+      reconnectAttemptRef.current += 1
       reconnectTimer.current = window.setTimeout(() => {
         reconnectTimer.current = null
         void connect()
-      }, 2500)
+      }, delay)
     }
 
     ws.onerror = () => ws.close()
@@ -488,6 +541,7 @@ export function useDaemon() {
         switch (msg.type) {
           case 'snapshot':
             setBots(msg.bots)
+            saveCachedBots(msg.bots)
             if (Array.isArray(msg.nodes)) {
               setNodes(msg.nodes)
             }
@@ -1496,36 +1550,59 @@ export function useDaemon() {
 
   const fetchOlderSteps = useCallback(
     async (botId: string, limit = 60): Promise<boolean> => {
+      const inflight = loadingStepsPromiseRef.current.get(botId)
+      if (inflight) {
+        return inflight
+      }
       const currentBot = botsRef.current.find((b) => b.id === botId)
-      const beforeId = currentBot?.steps[0]?.id
-      if (!currentBot || !beforeId || !currentBot.steps_has_more) {
+      if (!currentBot || !currentBot.steps_has_more) {
         return false
       }
-      const res = await apiFetch(
-        `/api/bots/${encodeURIComponent(botId)}/steps?before=${encodeURIComponent(beforeId)}&limit=${limit}`
-      )
-      if (!res.ok) return false
-      const page = (await res.json()) as StepsPageResponse
-      setBots((prev) =>
-        prev.map((b) => {
-          if (b.id !== botId) return b
-          const existingIds = new Set(b.steps.map((s) => s.id))
-          const freshOlder = page.steps.filter((s) => !existingIds.has(s.id))
-          const combined = [...freshOlder, ...b.steps]
-          const merged = trimStepsToBudget(combined)
-          const trimmedOldest = merged.length < combined.length
-          return {
-            ...b,
-            steps: merged,
-            steps_total: Math.max(page.total, combined.length),
-            steps_has_more: trimmedOldest || (page.has_more && freshOlder.length > 0)
-          }
-        })
-      )
-      return page.steps.length > 0
+      const beforeId = currentBot.steps[0]?.id
+      const promise = (async () => {
+        const path = beforeId
+          ? `/api/bots/${encodeURIComponent(botId)}/steps?before=${encodeURIComponent(beforeId)}&limit=${limit}`
+          : `/api/bots/${encodeURIComponent(botId)}/steps?limit=${limit}`
+        const res = await apiFetch(path)
+        if (!res.ok) return false
+        const page = (await res.json()) as StepsPageResponse
+        setBots((prev) =>
+          prev.map((b) => {
+            if (b.id !== botId) return b
+            const existingIds = new Set(b.steps.map((s) => s.id))
+            const freshOlder = page.steps.filter((s) => !existingIds.has(s.id))
+            if (freshOlder.length === 0) {
+              return {
+                ...b,
+                steps_total: Math.max(page.total, b.steps.length),
+                steps_has_more: false
+              }
+            }
+            const prevFirstId = b.steps[0]?.id
+            const combined = [...freshOlder, ...b.steps]
+            const merged = trimStepsToBudget(combined)
+            const madeProgress = merged[0]?.id !== prevFirstId
+            return {
+              ...b,
+              steps: merged,
+              steps_total: Math.max(page.total, combined.length),
+              steps_has_more: madeProgress && page.has_more
+            }
+          })
+        )
+        return true
+      })()
+      const trackedPromise = promise.finally(() => {
+        if (loadingStepsPromiseRef.current.get(botId) === trackedPromise) {
+          loadingStepsPromiseRef.current.delete(botId)
+        }
+      })
+      loadingStepsPromiseRef.current.set(botId, trackedPromise)
+      return trackedPromise
     },
     [apiFetch]
   )
+  fetchOlderStepsRef.current = fetchOlderSteps
 
   const fetchBotStep = useCallback(
     async (botId: string, stepId: string): Promise<BotTimelineStep | null> => {

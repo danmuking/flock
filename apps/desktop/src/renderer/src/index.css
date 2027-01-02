@@ -2,6 +2,16 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+:root {
+  --font-sans: 'Inter', 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'JetBrains Mono', 'SF Mono', Menlo, Monaco, Consolas, monospace;
+  --chat-font-size: 13.5px;
+  --chat-line-height: 1.62;
+  --chat-code-size: 12px;
+  --chat-table-size: 12.5px;
+  --chat-trace-size: 12px;
+}
+
 @layer base {
   html,
   body,
@@ -10,6 +20,18 @@
     width: 100%;
     margin: 0;
     padding: 0;
+    font-family: var(--font-sans);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  code,
+  pre,
+  kbd,
+  .font-mono {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
   }
 }
 
@@ -159,7 +181,12 @@ select:disabled {
 [data-window-inactive='1'] .animate-spin,
 [data-window-inactive='1'] .animate-bounce,
 [data-window-inactive='1'] .flock-status-breath,
-[data-window-inactive='1'] .flock-shimmer-text {
+[data-window-inactive='1'] .flock-shimmer-text,
+[data-window-inactive='1'] .flock-think-dot,
+[data-window-inactive='1'] .flock-spin-ring,
+[data-window-inactive='1'] .flock-eq-bar,
+[data-window-inactive='1'] .flock-pulse-ring::before,
+[data-window-inactive='1'] .flock-thinking-rail.is-live::before {
   animation-play-state: paused !important;
 }
 
@@ -279,6 +306,227 @@ select:disabled {
   animation: flock-send-launch 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
+/* Cursor-inspired thinking & disclosure micro-animations */
+@keyframes flock-think-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+    box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.35);
+  }
+  50% {
+    opacity: 0.55;
+    transform: scale(0.84);
+    box-shadow: 0 0 0 4px rgba(16, 185, 129, 0);
+  }
+}
+
+@keyframes flock-rail-flow {
+  0% {
+    background-position: 0% 0%;
+  }
+  100% {
+    background-position: 0% 200%;
+  }
+}
+
+@keyframes flock-step-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@keyframes flock-bar-enter {
+  from {
+    opacity: 0;
+    transform: translate3d(0, 5px, 0) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+@keyframes flock-settle-flash {
+  0% {
+    background-color: rgba(16, 185, 129, 0.1);
+  }
+  100% {
+    background-color: transparent;
+  }
+}
+
+@keyframes flock-spin-smooth {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes flock-eq-wave {
+  0%,
+  100% {
+    transform: scaleY(0.32);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scaleY(1);
+    opacity: 0.95;
+  }
+}
+
+@keyframes flock-pulse-ring-anim {
+  0% {
+    transform: scale(0.85);
+    opacity: 0.8;
+  }
+  70% {
+    transform: scale(1.75);
+    opacity: 0;
+  }
+  100% {
+    transform: scale(1.75);
+    opacity: 0;
+  }
+}
+
+.flock-spin-ring {
+  animation: flock-spin-smooth 0.9s linear infinite;
+}
+
+.flock-eq-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 10px;
+}
+
+.flock-eq-bar {
+  width: 2px;
+  height: 10px;
+  border-radius: 9999px;
+  background-color: currentColor;
+  transform-origin: bottom;
+  animation: flock-eq-wave 0.9s ease-in-out infinite;
+}
+
+.flock-eq-bar:nth-child(2) {
+  animation-delay: 0.18s;
+}
+
+.flock-eq-bar:nth-child(3) {
+  animation-delay: 0.36s;
+}
+
+.flock-pulse-ring {
+  position: relative;
+  display: inline-flex;
+  width: 6.5px;
+  height: 6.5px;
+}
+
+.flock-pulse-ring::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background-color: #10b981;
+  animation: flock-pulse-ring-anim 1.6s cubic-bezier(0.2, 0.8, 0.2, 1) infinite;
+}
+
+.flock-pulse-ring::after {
+  content: '';
+  position: relative;
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 9999px;
+  background-color: #10b981;
+}
+
+.flock-think-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background-color: #10b981;
+  animation: flock-think-pulse 1.9s ease-in-out infinite;
+}
+
+.flock-thinking-rail {
+  position: relative;
+  padding-left: 14px;
+}
+
+.flock-thinking-rail::before {
+  content: '';
+  position: absolute;
+  left: 2px;
+  top: 4px;
+  bottom: 4px;
+  width: 1.5px;
+  border-radius: 9999px;
+  background: rgba(0, 0, 0, 0.1);
+  transition: background-color 220ms ease;
+}
+
+.dark .flock-thinking-rail::before {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.flock-thinking-rail.is-live::before {
+  background: linear-gradient(
+    180deg,
+    rgba(16, 185, 129, 0.15) 0%,
+    rgba(16, 185, 129, 0.72) 50%,
+    rgba(16, 185, 129, 0.15) 100%
+  );
+  background-size: 100% 200%;
+  animation: flock-rail-flow 1.8s linear infinite;
+}
+
+.flock-smooth-drawer {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    opacity 180ms ease;
+}
+
+.flock-smooth-drawer.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.flock-smooth-drawer-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+.flock-chevron-spin {
+  transition: transform 200ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.flock-chevron-spin.is-open {
+  transform: rotate(90deg);
+}
+
+.flock-step-enter {
+  animation: flock-step-enter 200ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.flock-bar-enter {
+  animation: flock-bar-enter 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.flock-settle-flash {
+  animation: flock-settle-flash 650ms ease-out both;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .flock-fade-up,
   .flock-pop-in,
@@ -291,11 +539,23 @@ select:disabled {
   .flock-send-launch,
   .flock-status-breath,
   .flock-shimmer-text,
+  .flock-think-dot,
+  .flock-spin-ring,
+  .flock-eq-bar,
+  .flock-pulse-ring::before,
+  .flock-thinking-rail.is-live::before,
+  .flock-step-enter,
+  .flock-bar-enter,
+  .flock-settle-flash,
   .animate-pulse,
   .animate-ping,
   .animate-spin,
   .animate-bounce {
     animation: none !important;
+  }
+  .flock-smooth-drawer,
+  .flock-chevron-spin {
+    transition: none !important;
   }
   .flock-press:active {
     transform: none !important;

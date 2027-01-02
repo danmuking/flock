@@ -35,6 +35,7 @@
 
 ## 2. 项目架构速览
 
+- **分层规范**：采用经典 MVC 三层架构（`controller → service → mapper` + `entity / constants / config / common / utils / runtime`），详见 [`specs/architecture-layering.md`](specs/architecture-layering.md)。
 - **Rust Core Daemon (`crates/flock-daemon`)**：单进程核心引擎，负责多 Bot 编排、Git worktree 隔离、PTY 终端、Headless Chromium CDP 视觉感知、SQLite 持久化、MCP Server、定时 Routines 以及服务端静态 Web UI 托管与 Token 鉴权。
 - **Desktop & Web UI (`apps/desktop`)**：Electron + React 19 + Tailwind CSS v4 + CodeMirror 6 + xterm.js。所有业务状态通过 HTTP / WebSocket 与 `flock-daemon` 通信，支持本地桌面模式和纯服务端远程模式。
 

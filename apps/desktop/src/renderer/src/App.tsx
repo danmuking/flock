@@ -613,12 +613,6 @@ export const App: React.FC = () => {
     },
     [createBot]
   )
-  const handleSendBotMessage = useCallback(
-    (id: string, text: string) => {
-      void sendMessage(id, text)
-    },
-    [sendMessage]
-  )
   const handleStopBot = useCallback(
     (id: string) => {
       void stopBot(id)
@@ -833,7 +827,6 @@ export const App: React.FC = () => {
               onReorderTabs={handleReorderTabs}
               onNewBot={handleOpenNewBot}
               onDelegateTask={handleDelegateTask}
-              onSendBotMessage={handleSendBotMessage}
               onStopBot={handleStopBot}
               onRemoveBot={handleRemoveBot}
               onRespondBotApproval={handleRespondBotApproval}

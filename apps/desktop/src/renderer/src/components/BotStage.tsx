@@ -18,33 +18,19 @@ import {
   ChevronDown,
   ChevronRight,
   Code2,
-  CornerUpLeft,
   Crosshair,
-  ExternalLink,
-  Eye,
   FileText,
-  Film,
   FolderGit2,
   GitBranch,
   GitFork,
-  GitMerge,
-  GitPullRequest,
-  Globe,
   History,
   ImagePlus,
-  ListTodo,
-  Maximize2,
   MessageSquare,
   Mic,
   MicOff,
-  Minimize2,
-  MousePointerClick,
   PanelLeft,
   PanelRight,
-  PanelRightClose,
-  Pause,
   Pencil,
-  Play,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -52,7 +38,6 @@ import {
   SlidersHorizontal,
   Sparkles,
   Square,
-  Search,
   Terminal,
   X
 } from 'lucide-react'
@@ -79,7 +64,6 @@ import type {
   RuntimeInfo,
   SkillConfig,
   StepAttachment,
-  StepReplyTo,
   TidyResponse,
   UploadAttachmentResponse,
   VisualTraceFrame
@@ -90,13 +74,9 @@ import {
   persistReplyTargets,
   type StoredReplyTarget
 } from './chat/replyUtils'
-import {
-  CONTEXT_WINDOW_PRESETS,
-  REASONING_EFFORT_OPTIONS,
-  supportsNativeReasoningEffort
-} from '../types/protocol'
+import { supportsNativeReasoningEffort } from '../types/protocol'
 import { useVoiceInput } from '../hooks/useVoiceInput'
-import { formatModelDisplayLabel, getModelsForRuntime } from '../utils/models'
+import { getModelsForRuntime } from '../utils/models'
 import { ChatMessageStream } from './ChatMessageStream'
 import {
   formatTaggedLocalFilePath,
@@ -104,7 +84,6 @@ import {
 } from './bot-stage/filePathUtils'
 import { ModelConfigPopover } from './bot-stage/ModelConfigPopover'
 import { ErrorBoundary } from './ErrorBoundary'
-import { UiSelect, type UiSelectOption } from './UiSelect'
 import {
   buildMentionOptions,
   extractMentionTrigger,
@@ -175,7 +154,6 @@ interface BotStageProps {
   onReorderTabs?: (sourceId: string, targetId: string) => void
   onNewBot: () => void
   onDelegateTask: (req: CreateBotRequest) => void
-  onSendBotMessage: (botId: string, text: string) => void
   onStopBot: (botId: string) => void
   onRemoveBot: (botId: string) => void
   onRespondBotApproval: (botId: string, approve: boolean) => void
@@ -288,7 +266,6 @@ const BotStageInner: React.FC<BotStageProps> = ({
   onReorderTabs,
   onNewBot,
   onDelegateTask,
-  onSendBotMessage,
   onStopBot,
   onRemoveBot,
   onRespondBotApproval,
@@ -1571,7 +1548,6 @@ const BotStageInner: React.FC<BotStageProps> = ({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [centerTab, bot.id])
 
-  const [isMultilineComposer, setIsMultilineComposer] = useState(false)
 
   const submitChat = () => {
     if (!chatInput.trim() && pendingAttachments.length === 0) return
@@ -1617,7 +1593,6 @@ const BotStageInner: React.FC<BotStageProps> = ({
       revokePreviewUrl(att.id)
       delete pendingFileSizesRef.current[att.id]
     }
-    setIsMultilineComposer(false)
     setMentionTrigger(null)
     if (chatInputRef.current) {
       chatInputRef.current.style.height = 'auto'
@@ -1749,10 +1724,6 @@ const BotStageInner: React.FC<BotStageProps> = ({
   }
 
 
-  const statusMeta = STATUS_BADGE[bot.status]
-  const parentBot = bot.parent_bot_id
-    ? bots.find((b) => b.id === bot.parent_bot_id) ?? null
-    : null
   const rootBot = useMemo(() => {
     let cur: BotState = bot
     const seen = new Set<string>([cur.id])
@@ -3019,9 +2990,6 @@ const BotStageInner: React.FC<BotStageProps> = ({
                           el.style.height = `${capped}px`
                           el.style.overflowY =
                             el.scrollHeight > 160 ? 'auto' : 'hidden'
-                          setIsMultilineComposer(
-                            e.target.value.includes('\n') || el.scrollHeight > 40
-                          )
                         }}
                         onKeyDown={(e) => {
                           if (

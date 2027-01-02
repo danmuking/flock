@@ -2842,8 +2842,7 @@ mod tests {
 
     #[test]
     fn load_all_bots_summary_and_keyset_step_pagination() {
-        let tmp = tempfile::tempdir().unwrap();
-        let store = Storage::open(&tmp.path().join("flock.db")).unwrap();
+        let store = Storage::open_in_memory().unwrap();
         let base_ts = Utc::now();
 
         let bot = BotState {
@@ -2854,16 +2853,16 @@ mod tests {
             runtime: AgentRuntime::ClaudeCode,
             model: None,
             sandbox_mode: SandboxMode::Standard,
-            coordinator_mode: CoordinatorMode::Auto,
+            coordinator_mode: CoordinatorMode::Strict,
             status: BotStatus::Done,
             summary: "Done".into(),
             parent_bot_id: None,
             depends_on: vec![],
             repo_path: "/tmp/repo".into(),
             workdir: "/tmp/repo".into(),
-            branch: "main".into(),
+            branch: Some("main".into()),
             is_worktree: false,
-            preview_url: None,
+            preview_url: String::new(),
             cdp_connected: false,
             cdp_port: None,
             pending_approval: None,
@@ -2878,7 +2877,7 @@ mod tests {
             context_window: 200_000,
             context_window_override: None,
             reasoning_effort: crate::protocol::ReasoningEffort::Auto,
-            model_config_values: std::collections::HashMap::new(),
+            model_config_values: Default::default(),
             steps: vec![],
             steps_total: 0,
             steps_has_more: false,
